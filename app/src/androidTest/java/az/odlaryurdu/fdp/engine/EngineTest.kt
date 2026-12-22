@@ -1,0 +1,614 @@
+package az.odlaryurdu.fdp.engine
+
+import com.artifex.mupdf.fitz.ColorSpace
+import com.artifex.mupdf.fitz.Font
+import com.artifex.mupdf.fitz.PDFDocument
+import com.artifex.mupdf.fitz.PDFObject
+import com.artifex.mupdf.fitz.Pixmap
+import com.artifex.mupdf.fitz.Rect
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.runners.model.Statement
+import java.io.File
+import kotlin.math.abs
+
+class EngineTest {
+    private lateinit var dir: File
+    private val open = ArrayList<PdfSession>()
+
+    /** Runs every test on the kind of thread the app uses for the engine. */
+    @get:Rule val engineThread = TestRule { base, _ ->
+        object : Statement() {
+            override fun evaluate() {
+                var failure: Throwable? = null
+                PdfSession.newThread("engine-test") {
+                    failure = runCatching { base.evaluate() }.exceptionOrNull()
+                }.apply { start(); join() }
+                failure?.let { throw it }
+            }
+        }
+    }
+
+    @Before fun setUp() {
+        dir = File(TestEnv.tempDir, "t${System.nanoTime()}").apply { mkdirs() }
+    }
+
+    @After fun tearDown() {
+        open.forEach { it.close() }
+        dir.deleteRecursively()
+    }
+
+    // ---- Fixtures -----------------------------------------------------------------------------
+
+    private fun session(file: File, password: String? = null) =
+        PdfSession.open(file, password, TestEnv.fonts).also { open += it }
+
+    /** Pages of text lines, 14 pt Helvetica (not embedded, like many real files), first line at y=100. */
+    private fun textPdf(vararg pages: List<String>, rotate: Int = 0, font: String? = null): File {
+        val pdf = PDFDocument()
+        val face = Font(font ?: "Helvetica")
+        pages.forEach { lines ->
+            val fonts = pdf.newDictionary()
+            fonts.put("F1", pdf.addSimpleFont(face, Font.SIMPLE_ENCODING_LATIN))
+            val res = pdf.newDictionary().apply { put("Font", fonts) }
+            val body = lines.withIndex().joinToString("\n") { (i, t) ->
+                "BT /F1 14 Tf 72 ${742 - i * 18} Td (${t.replace("(", "\\(").replace(")", "\\)")}) Tj ET"
+            }
+            pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), rotate, res, body))
+        }
+        return File(dir, "in${System.nanoTime()}.pdf").also {
+            pdf.save(it.path, "")
+            pdf.destroy()
+        }
+    }
+
+    private fun PdfSession.savedCopy(encryption: Encryption = Encryption.Keep, password: String? = null): PdfSession {
+        val out = File(dir, "out${System.nanoTime()}.pdf")
+        saver.save(out, encryption)
+        return session(out, password)
+    }
+
+    private fun PdfSession.pixels(page: Int): IntArray {
+        val pix = page(page).toPixmap(com.artifex.mupdf.fitz.Matrix(1f, 1f), ColorSpace.DeviceBGR, true, true)
+        return pix.pixels.also { pix.destroy() }
+    }
+
+    private fun jpeg(w: Int = 60, h: Int = 40): ByteArray {
+        val pix = Pixmap(ColorSpace.DeviceRGB, 0, 0, w, h, false)
+        pix.clear(90)
+        return pix.asJPEG(90, false).asByteArray()
+    }
+
+    private val style = AnnotStyle()
+
+    // ---- Reading ------------------------------------------------------------------------------
+
+    @Test fun readsPagesTextAndSearch() {
+        val s = session(textPdf(listOf("Salam dunya", "Second line"), listOf("Page two salam")))
+        assertEquals(2, s.pageCount)
+        assertEquals(PRect(0f, 0f, 595f, 842f), s.pageSizes()[0])
+        assertTrue(s.plainText(0).contains("Second line"))
+        val hits = s.search(1, "SALAM", SearchOptions())
+        assertEquals(1, hits.size)
+        assertTrue(hits[0].snippet.contains("two salam"))
+        assertEquals(0, s.search(1, "SALAM", SearchOptions(matchCase = true)).size)
+        assertEquals(1, s.search(0, "S[a-z]+d", SearchOptions(regex = true)).size)
+        assertFalse(s.isDirty)
+    }
+
+    @Test fun rotatedPageReportsRotatedSize() {
+        val s = session(textPdf(listOf("x"), rotate = 90))
+        assertEquals(PRect(0f, 0f, 842f, 595f), s.pageSizes()[0])
+    }
+
+    @Test fun selectsWordAndRange() {
+        val s = session(textPdf(listOf("Salam dunya necesen")))
+        val hit = s.search(0, "dunya", SearchOptions()).single().quads.single().bounds
+        val (a, b) = s.wordAt(0, PPoint(hit.centerX, hit.centerY))!!
+        assertEquals("dunya", s.selectionText(0, a, b).trim())
+        assertEquals(1, s.selectionQuads(0, a, b).size)
+        assertNull(s.wordAt(0, PPoint(400f, 600f)))
+    }
+
+    @Test fun trimsMargins() {
+        val b = session(textPdf(listOf("Salam"))).contentBounds(0)
+        assertTrue("$b", b.x0 in 55f..75f && b.y0 in 70f..100f && b.width < 80f)
+    }
+
+    // ---- Annotations --------------------------------------------------------------------------
+
+    @Test fun annotationsSurviveSaveAndUndo() {
+        val s = session(textPdf(listOf("Salam dunya")))
+        val quads = s.search(0, "Salam", SearchOptions()).single().quads
+        s.annotations.author = "Hacı"
+        s.annotations.addMarkup(0, AnnotKind.HIGHLIGHT, quads, style.copy(color = 0xFFFFFF00.toInt()))
+        s.annotations.addMarkup(0, AnnotKind.SQUIGGLY, quads, style)
+        s.annotations.addInk(0, listOf(listOf(PPoint(10f, 10f), PPoint(50f, 60f), PPoint(90f, 20f))), style)
+        s.annotations.addLine(0, PPoint(100f, 200f), PPoint(200f, 220f), true, style)
+        s.annotations.addShape(0, AnnotKind.SQUARE, PRect(100f, 300f, 200f, 350f), style.copy(fillColor = 0xFF00FF00.toInt()))
+        s.annotations.addShape(0, AnnotKind.CIRCLE, PRect(220f, 300f, 300f, 350f), style)
+        s.annotations.addPolygon(0, listOf(PPoint(300f, 400f), PPoint(350f, 400f), PPoint(330f, 450f)), style)
+        s.annotations.addNote(0, PPoint(300f, 100f), "Qeyd: şəkilə bax", style)
+        s.annotations.addFreeText(0, PPoint(72f, 500f), "Əlavə mətn: ğüşıöç İ", style)
+        s.annotations.addStamp(0, "Approved", PPoint(300f, 600f))
+        s.annotations.addImage(0, jpeg(), PPoint(300f, 700f), 0.3f)
+        assertTrue(s.isDirty)
+
+        val list = s.savedCopy().annotations.list(0)
+        assertEquals(
+            listOf(
+                AnnotKind.HIGHLIGHT, AnnotKind.SQUIGGLY, AnnotKind.INK, AnnotKind.LINE, AnnotKind.SQUARE, AnnotKind.CIRCLE,
+                AnnotKind.POLYGON, AnnotKind.TEXT, AnnotKind.FREE_TEXT, AnnotKind.STAMP, AnnotKind.STAMP,
+            ),
+            list.map { it.kind },
+        )
+        assertEquals("Hacı", list[0].author)
+        assertEquals(0xFFFFFF00.toInt(), list[0].color)
+        assertEquals("Qeyd: şəkilə bax", list[7].contents)
+        assertEquals(style.color, list[8].color)
+        assertEquals(0xFF00FF00.toInt(), list[4].fillColor)
+
+        repeat(11) { s.undo() }
+        assertEquals(0, s.annotations.list(0).size)
+        assertFalse(s.canUndo)
+        assertFalse(s.isDirty)
+        repeat(11) { s.redo() }
+        assertEquals(11, s.annotations.list(0).size)
+        assertTrue(s.isDirty)
+    }
+
+    @Test fun azerbaijaniFreeTextIsDrawnNotReplaced() {
+        // Bullets or missing letters would extract as something else.
+        val s = session(textPdf(listOf("x")))
+        s.annotations.addFreeText(0, PPoint(72f, 300f), "Əlifba ğışöüç", style)
+        s.annotations.flatten()
+        assertTrue(s.plainText(0), s.plainText(0).contains("Əlifba ğışöüç"))
+    }
+
+    @Test fun movesResizesRestylesAndDeletes() {
+        val s = session(textPdf(listOf("x")))
+        val line = s.annotations.addLine(0, PPoint(100f, 100f), PPoint(200f, 150f), false, style)
+        s.annotations.setRect(line, PRect(150f, 200f, 350f, 300f))
+        assertEquals(listOf(PPoint(150f, 200f), PPoint(350f, 300f)), s.annotations.get(line)!!.points)
+        val box = s.annotations.addShape(0, AnnotKind.SQUARE, PRect(10f, 10f, 50f, 50f), style)
+        s.annotations.setRect(box, PRect(20f, 20f, 80f, 90f))
+        assertEquals(PRect(20f, 20f, 80f, 90f), s.annotations.get(box)!!.rect)
+        s.annotations.setStyle(box, style.copy(color = 0xFF0000FF.toInt(), width = 5f, opacity = 0.5f))
+        val changed = s.annotations.get(box)!!
+        assertEquals(0xFF0000FF.toInt(), changed.color)
+        assertEquals(5f, changed.borderWidth)
+        assertEquals(0.5f, changed.opacity, 0.01f)
+        assertEquals(box, s.annotations.hitTest(0, PPoint(30f, 30f), 6f)?.id)
+        s.annotations.delete(line)
+        assertNull(s.annotations.get(line))
+        assertNotNull(s.annotations.get(box))
+    }
+
+    @Test fun eraserRemovesOnlyTouchedStrokes() {
+        val s = session(textPdf(listOf("x")))
+        s.annotations.addInk(0, listOf(listOf(PPoint(10f, 10f), PPoint(100f, 10f)), listOf(PPoint(10f, 60f), PPoint(100f, 60f))), style)
+        assertFalse(s.annotations.eraseInk(0, PPoint(50f, 35f), 5f))
+        assertTrue(s.annotations.eraseInk(0, PPoint(50f, 12f), 5f))
+        assertEquals(60f, s.annotations.list(0).single().rect.y0, 0.1f)
+        assertTrue(s.annotations.eraseInk(0, PPoint(50f, 60f), 5f))
+        assertTrue(s.annotations.list(0).isEmpty())
+    }
+
+    @Test fun redactionRemovesTextFromTheSavedFile() {
+        val s = session(textPdf(listOf("Public text", "Secret 12345", "More public")))
+        s.annotations.addMarkup(0, AnnotKind.REDACT, s.search(0, "12345", SearchOptions()).single().quads, style)
+        assertTrue(s.plainText(0).contains("12345"))
+        assertEquals(1, s.annotations.applyRedactions())
+        val out = s.savedCopy()
+        assertFalse(out.plainText(0).contains("12345"))
+        assertTrue(out.plainText(0).contains("Secret") && out.plainText(0).contains("More public"))
+        // The old text must not survive in any stream of the file either.
+        val pdf = PDFDocument.openDocument(out.file.path) as PDFDocument
+        for (i in 1 until pdf.countObjects()) {
+            val o = pdf.newIndirect(i, 0)
+            if (o.isStream) assertFalse(String(o.readStream(), Charsets.ISO_8859_1).contains("12345"))
+        }
+    }
+
+    // ---- Editing printed text -----------------------------------------------------------------
+
+    private fun PdfSession.editLine(find: String, change: (String) -> String, o: StyleOverride = StyleOverride()) {
+        val line = text.lines(0).single { it.text.contains(find) }
+        text.replace(line, change(line.text), o)
+    }
+
+    @Test fun replacesWordInLineAndKeepsNeighbours() {
+        val s = session(textPdf(listOf("First line here", "Total: 100 AZN paid", "Third line here")))
+        val before = s.text.lines(0).map { it.rect }
+        s.editLine("Total", { it.replace("100", "2500") })
+        val lines = s.savedCopy().text.lines(0)
+        // Same order as before: the new text sits where the old text was, not at the end of the file.
+        assertEquals(listOf("First line here", "Total: 2500 AZN paid", "Third line here"), lines.map { it.text.trim() })
+        val edited = lines.single { it.text.contains("Total") }
+        assertEquals(before[1].x0, edited.rect.x0, 0.5f)
+        assertEquals(before[1].centerY, edited.rect.centerY, 1.5f)
+        assertEquals(14f, edited.style.size, 0.01f)
+        s.undo()
+        assertTrue(s.plainText(0).contains("Total: 100 AZN paid"))
+        assertFalse(s.isDirty)
+    }
+
+    @Test fun insertsAzerbaijaniLettersTheOriginalFontLacks() {
+        val s = session(textPdf(listOf("Name: Haci", "Other")))
+        s.editLine("Name", { "Name: Hacı Əliyev, Gəncə şəhəri" })
+        val out = s.savedCopy()
+        assertTrue(out.plainText(0), out.plainText(0).contains("Name: Hacı Əliyev, Gəncə şəhəri"))
+        assertEquals(1, out.search(0, "Gəncə", SearchOptions()).size)
+    }
+
+    @Test fun repeatedEditsKeepReadingOrder() {
+        val s = session(textPdf(listOf("Alpha one", "Beta two", "Gamma three", "Delta four")))
+        s.editLine("Beta", { "Béta ikinci sətir" })
+        s.editLine("Alpha", { "Əvvəl bir" })
+        s.editLine("ikinci", { "Beta ikinci ə" })
+        s.editLine("Delta", { "Delta dörd" })
+        assertEquals(listOf("Əvvəl bir", "Beta ikinci ə", "Gamma three", "Delta dörd"), s.savedCopy().text.lines(0).map { it.text.trim() })
+        assertEquals(4, s.text.lines(0).map { it.rect.centerY.toInt() / 9 }.distinct().size)
+    }
+
+    @Test fun deletesLineAndAppliesStyle() {
+        val s = session(textPdf(listOf("Keep me", "Delete me", "Style me")))
+        s.editLine("Delete", { "" })
+        assertFalse(s.plainText(0).contains("Delete"))
+        s.editLine("Style", { it }, StyleOverride(bold = true, size = 20f, color = 0xFF0000, family = FontFamily.SERIF))
+        val line = s.text.lines(0).single { it.text.contains("Style") }
+        assertEquals(20f, line.style.size, 0.01f)
+        assertEquals(0xFF0000, line.style.color)
+        assertTrue(line.style.bold)
+        assertEquals(FontFamily.SERIF, line.style.family)
+        assertTrue(s.plainText(0).contains("Keep me"))
+    }
+
+    @Test fun paragraphReflows() {
+        val s = session(textPdf(listOf("The quick brown fox jumps over", "the lazy dog and runs away", "into the dark forest")))
+        val line = s.text.lines(0).first()
+        assertTrue(line.canEditParagraph)
+        val p = s.text.paragraph(line)
+        assertEquals("The quick brown fox jumps over the lazy dog and runs away into the dark forest", p.text)
+        s.text.replace(p, p.text.replace("quick", "extraordinarily quick and clever"))
+        val after = s.text.lines(0)
+        assertTrue(after.size >= 4)
+        assertTrue(after.all { it.rect.x1 <= p.rect.x1 + 1f && abs(it.rect.x0 - p.rect.x0) < 1f })
+        assertEquals(18f, after[1].rect.centerY - after[0].rect.centerY, 0.6f)
+        assertEquals(p.text.replace("quick", "extraordinarily quick and clever"), after.joinToString(" ") { it.text.trim() })
+    }
+
+    /** Like a browser prints: flipped space, clipped to the margins, mixed fonts, letters placed one by one. */
+    private fun browserPdf(): File {
+        val pdf = PDFDocument()
+        val fonts = pdf.newDictionary()
+        val faces = listOf("Helvetica", "Helvetica-Bold").map { Font(it) }
+        faces.forEachIndexed { i, f -> fonts.put("F$i", pdf.addSimpleFont(f, Font.SIMPLE_ENCODING_LATIN)) }
+        val ops = StringBuilder("1 0 0 -1 0 842 cm q 72 72 300 698 re W* n\n")
+        fun show(face: Int, text: String, x: Float, y: Float, space: Float = 0f): Float {
+            var pen = x
+            ops.append("BT /F$face 12 Tf 1 0 0 -1 $x $y Tm ")
+            text.forEach { c ->
+                val w = faces[face].advanceGlyph(faces[face].encodeCharacter(c.code)) * 12 + if (c == ' ') space else 0f
+                ops.append("(").append(c).append(") Tj $w 0 Td ")
+                pen += w
+            }
+            ops.append("ET\n")
+            return pen
+        }
+        fun justified(text: String, y: Float) {
+            val natural = text.sumOf { faces[0].advanceGlyph(faces[0].encodeCharacter(it.code)) * 12.0 }.toFloat()
+            show(0, text, 72f, y, (300f - natural) / text.count { it == ' ' })
+        }
+        show(1, "Contract No 128", 72f, 100f)
+        val x = show(1, "Seller", 72f, 140f)
+        show(0, " and the buyer agree on the delivery terms", x, 140f)
+        show(0, "that are listed in the table below this text.", 72f, 156f)
+        show(0, "Short one.", 72f, 172f)
+        justified("Payment is due within five bank days after the last", 210f)
+        justified("delivery and each late day costs a fixed fee that", 226f)
+        show(0, "both sides accept.", 72f, 242f)
+        ops.append("Q")
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, pdf.newDictionary().apply { put("Font", fonts) }, ops.toString()))
+        return File(dir, "browser.pdf").also {
+            pdf.save(it.path, "")
+            pdf.destroy()
+        }
+    }
+
+    @Test fun findsParagraphsInBrowserPdf() {
+        val s = session(browserPdf())
+        val lines = s.text.lines(0)
+        val texts = lines.map { s.text.paragraph(it).text }.distinct()
+        assertEquals(
+            listOf(
+                "Contract No 128",
+                "Seller and the buyer agree on the delivery terms that are listed in the table below this text.",
+                "Short one.",
+                "Payment is due within five bank days after the last delivery and each late day costs a fixed fee that both sides accept.",
+            ),
+            texts,
+        )
+    }
+
+    @Test fun editsBrowserPdfInPlace() {
+        val s = session(browserPdf())
+        s.editLine("Contract", { it.replace("128", "777/A") })
+        fun reflow(find: String, change: (String) -> String) {
+            val p = s.text.paragraph(s.text.lines(0).first { it.text.contains(find) })
+            s.text.replace(p, change(p.text))
+        }
+        reflow("Seller") { it.replace("delivery terms", "new and longer delivery terms") }
+        reflow("Payment") { it.replace("five", "ten") }
+        val out = s.savedCopy()
+        val text = out.plainText(0).split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        // Order in the file is still reading order, and no stray spaces or lines are left behind.
+        assertEquals(
+            "Contract No 777/A Seller and the buyer agree on the new and longer delivery terms that are listed in the table " +
+                "below this text. Short one. Payment is due within ten bank days after the last delivery and each late day costs a fixed fee " +
+                "that both sides accept.",
+            text,
+        )
+        val payment = out.text.lines(0).first { it.text.contains("Payment") }
+        assertEquals("justified line still ends at the margin", 372f, payment.rect.x1, 1.5f)
+        assertTrue(out.text.lines(0).all { it.rect.x1 < 374f })
+        assertTrue(out.text.lines(0).first { it.text.contains("Contract") }.style.bold)
+    }
+
+    @Test fun appendingToALineKeepsItsFont() {
+        val s = session(browserPdf())
+        s.editLine("Short one", { "$it Another." })
+        assertEquals("Short one. Another.", s.text.lines(0).single { it.text.contains("Short") }.text.trim())
+    }
+
+    @Test fun editsTextOnRotatedPage() {
+        val s = session(textPdf(listOf("Rotated words"), rotate = 90))
+        val before = s.text.lines(0).single()
+        s.text.replace(before, "Rotated letters")
+        val after = s.savedCopy().text.lines(0).single()
+        assertEquals("Rotated letters", after.text.trim())
+        assertEquals(before.rect.x0, after.rect.x0, 1.5f)
+        assertEquals(before.rect.y0, after.rect.y0, 0.5f)
+    }
+
+    @Test fun textEditKeepsLinksNotesAndPendingRedactions() {
+        val s = session(textPdf(listOf("Click here please")))
+        val word = s.search(0, "here", SearchOptions()).single().quads
+        s.edit("link") { s.pdfPage(0).createLink(word[0].bounds.toFitz(), "https://example.org") }
+        s.annotations.addFreeText(0, PPoint(80f, 88f), "note above", style)
+        s.annotations.addMarkup(0, AnnotKind.REDACT, s.search(0, "please", SearchOptions()).single().quads, style)
+        s.editLine("Click", { it.replace("Click", "Tap") })
+        assertEquals(1, s.links(0).size)
+        assertEquals(listOf(AnnotKind.FREE_TEXT, AnnotKind.REDACT).toSet(), s.annotations.list(0).map { it.kind }.toSet())
+        assertTrue(s.plainText(0).contains("Tap here please"))
+    }
+
+    @Test fun refusesLettersNoFontHasAndLeavesTextAlone() {
+        val s = session(textPdf(listOf("Hello")))
+        val e = assertThrows(UnsupportedGlyphException::class.java) { s.editLine("Hello", { "Hello 漢字" }) }
+        assertEquals("漢字", e.characters)
+        assertTrue(s.plainText(0).contains("Hello"))
+        assertFalse(s.isDirty)
+    }
+
+    @Test fun editingTwiceAfterSaveStillWorks() {
+        // The first save trims embedded fonts to the letters used so far.
+        val first = session(textPdf(listOf("Alpha")))
+        first.editLine("Alpha", { "Beta ə" })
+        val second = first.savedCopy()
+        second.editLine("Beta", { "Qrafika üçün şrift" })
+        assertTrue(second.savedCopy().plainText(0).contains("Qrafika üçün şrift"))
+    }
+
+    // ---- Pages --------------------------------------------------------------------------------
+
+    private fun PdfSession.order() = (0 until pageCount).map { plainText(it).trim() }
+
+    @Test fun reordersRotatesInsertsAndDeletesPages() {
+        val s = session(textPdf(listOf("A"), listOf("B"), listOf("C")))
+        s.pages.move(0, 2)
+        assertEquals(listOf("B", "C", "A"), s.order())
+        s.pages.delete(listOf(1))
+        assertEquals(listOf("B", "A"), s.order())
+        s.pages.insertBlank(1)
+        assertEquals(listOf("B", "", "A"), s.order())
+        s.pages.duplicate(0)
+        assertEquals(listOf("B", "B", "", "A"), s.order())
+        s.pages.rotate(listOf(0), 90)
+        assertEquals(842f, s.pageSizes()[0].width, 0.1f)
+        s.pages.insertImages(4, listOf(jpeg()))
+        assertEquals(5, s.pageCount)
+        assertEquals(5, s.savedCopy().pageCount)
+        repeat(6) { s.undo() }
+        assertEquals(listOf("A", "B", "C"), s.order())
+        assertThrows(IllegalArgumentException::class.java) { s.pages.delete(listOf(0, 1, 2)) }
+    }
+
+    @Test fun editingADuplicateLeavesTheOriginalAlone() {
+        val s = session(textPdf(listOf("Original")))
+        s.pages.duplicate(0)
+        s.editLine("Original", { "Changed" })
+        assertEquals(listOf("Changed", "Original"), s.order())
+    }
+
+    @Test fun mergesAndExtracts() {
+        val other = session(textPdf(listOf("X"), listOf("Y")))
+        other.annotations.addFreeText(0, PPoint(100f, 300f), "stamped", style)
+        other.edit("link") { other.pdfPage(1).createLink(Rect(10f, 10f, 50f, 50f), "https://example.org/a") }
+        val merged = File(dir, "other.pdf").also { other.saver.save(it) }
+        val s = session(textPdf(listOf("A"), listOf("B")))
+        assertEquals(2, s.pages.insertDocument(1, merged))
+        assertEquals(4, s.pageCount)
+        assertTrue(s.plainText(1).contains("X") && s.plainText(1).contains("stamped"))
+        assertEquals(LinkTarget.External("https://example.org/a"), s.links(2).single().target)
+        val part = File(dir, "part.pdf")
+        s.saver.extract(listOf(3, 0), part)
+        assertEquals(listOf("B", "A"), session(part).order())
+        assertEquals(4, s.pageCount)
+    }
+
+    @Test fun ocrLayerIsSearchableAndInvisible() {
+        val file = File(dir, "scan.pdf")
+        PageEditor.createFromImages(listOf(jpeg(600, 800)), file)
+        val s = session(file)
+        assertFalse(s.hasText(0))
+        val before = s.pixels(0)
+        val rect = PRect(100f, 200f, 180f, 220f)
+        s.pages.addTextLayer(mapOf(0 to listOf(OcrWord("Müqavilə", rect), OcrWord("nömrəsi", PRect(190f, 200f, 260f, 220f)))))
+        assertArrayEquals(before, s.pixels(0))
+        val hit = s.savedCopy().search(0, "müqavilə nömrəsi", SearchOptions()).single().quads.first().bounds
+        assertEquals(rect.x0, hit.x0, 2f)
+        assertTrue("$hit", hit.x1 in 176f..262f && hit.centerY in 195f..225f)
+    }
+
+    // ---- Saving -------------------------------------------------------------------------------
+
+    @Test fun undoStillWorksAfterSaving() {
+        val s = session(textPdf(listOf("One")))
+        s.editLine("One", { "Two" })
+        s.saver.save(File(dir, "a.pdf"))
+        s.saver.markSaved()
+        assertFalse(s.isDirty)
+        s.undo()
+        assertTrue(s.isDirty)
+        assertEquals("One", s.plainText(0).trim())
+        s.redo()
+        assertFalse(s.isDirty)
+        s.undo()
+        s.editLine("One", { "Three" })
+        assertTrue(s.isDirty)
+        assertEquals("Three", s.savedCopy().plainText(0).trim())
+    }
+
+    @Test fun savesLongOutlines() {
+        // Each entry points to the next one, which made a naive copy run out of stack.
+        val pdf = PDFDocument.openDocument(textPdf(listOf("x")).path) as PDFDocument
+        val items = List(30_000) { pdf.createObject() }
+        val root = pdf.createObject()
+        items.forEachIndexed { i, o ->
+            val d = pdf.newDictionary()
+            d.put("Title", pdf.newString("t$i"))
+            d.put("Parent", root)
+            if (i + 1 < items.size) d.put("Next", items[i + 1])
+            if (i > 0) d.put("Prev", items[i - 1])
+            o.writeObject(d)
+        }
+        root.writeObject(pdf.newDictionary().apply { put("First", items.first()); put("Last", items.last()); put("Count", items.size) })
+        pdf.trailer.get("Root").put("Outlines", root)
+        val s = session(File(dir, "long.pdf").also { pdf.save(it.path, "") })
+        assertTrue(s.saver.keepsHistory)
+        assertEquals(30_000, s.outline().size)
+        assertEquals(30_000, s.savedCopy().outline().size)
+    }
+
+    @Test fun passwordProtectsAndCanBeRemoved() {
+        val s = session(textPdf(listOf("Secret")))
+        val out = File(dir, "locked.pdf")
+        s.saver.save(out, Encryption.Password("şifrə 123"))
+        assertThrows(PasswordRequiredException::class.java) { session(out) }
+        assertThrows(PasswordRequiredException::class.java) { session(out, "wrong") }
+        val locked = session(out, "şifrə 123")
+        assertEquals("Secret", locked.plainText(0).trim())
+        locked.editLine("Secret", { "Changed" })
+        assertEquals("Changed", locked.savedCopy(password = "şifrə 123").plainText(0).trim())
+        assertEquals("Changed", locked.savedCopy(Encryption.Remove).plainText(0).trim())
+        assertFalse(DocumentSaver.isValidPassword("a,b"))
+    }
+
+    @Test fun editedFontsStaySmall() {
+        val s = session(textPdf(listOf("Tiny")))
+        s.editLine("Tiny", { "Kiçik fayl ə" })
+        val out = File(dir, "small.pdf").also { s.saver.save(it) }
+        assertTrue("${out.length()}", out.length() < 60_000)
+    }
+
+    @Test fun metadataRoundTrips() {
+        val s = session(textPdf(listOf("x")))
+        s.setInfo("Başlıq", "Müəllif", "", "a, b")
+        val info = s.savedCopy().info()
+        assertEquals("Başlıq", info.title)
+        assertEquals("Müəllif", info.author)
+        assertEquals("a, b", info.keywords)
+    }
+
+    // ---- Forms --------------------------------------------------------------------------------
+
+    private fun formPdf(): File {
+        val pdf = PDFDocument()
+        val page = pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, pdf.newDictionary(), "")
+        pdf.insertPage(-1, page)
+        val fields = pdf.newArray()
+        val annots = pdf.newArray()
+        fun field(name: String, type: String, y: Int, init: (PDFObject) -> Unit) {
+            val f = pdf.newDictionary()
+            f.put("Type", pdf.newName("Annot"))
+            f.put("Subtype", pdf.newName("Widget"))
+            f.put("FT", pdf.newName(type))
+            f.put("T", pdf.newString(name))
+            f.put("F", 4)
+            f.put("Rect", Rect(72f, y.toFloat(), 272f, y + 24f))
+            init(f)
+            val ref = pdf.addIndirect(f)
+            fields.append(ref)
+            annots.append(ref)
+        }
+        field("name", "Tx", 700) { it.put("DA", pdf.newString("/Helv 12 Tf 0 g")) }
+        field("agree", "Btn", 660) {
+            val on = pdf.addStream("0 0 24 24 re f", pdf.newDictionary().apply { put("Type", pdf.newName("XObject")); put("Subtype", pdf.newName("Form")); put("BBox", Rect(0f, 0f, 24f, 24f)) })
+            val n = pdf.newDictionary().apply { put("Yes", on) }
+            it.put("AP", pdf.newDictionary().apply { put("N", n) })
+            it.put("V", pdf.newName("Off"))
+            it.put("AS", pdf.newName("Off"))
+        }
+        field("city", "Ch", 620) {
+            it.put("Ff", 1 shl 17)
+            it.put("DA", pdf.newString("/Helv 12 Tf 0 g"))
+            it.put("Opt", pdf.newArray().apply { append(pdf.newString("Bakı")); append(pdf.newString("Gəncə")) })
+        }
+        page.put("Annots", annots)
+        val form = pdf.newDictionary()
+        form.put("Fields", fields)
+        form.put("DA", pdf.newString("/Helv 12 Tf 0 g"))
+        pdf.trailer.get("Root").put("AcroForm", form)
+        return File(dir, "form.pdf").also { pdf.save(it.path, ""); pdf.destroy() }
+    }
+
+    @Test fun fillsForms() {
+        val s = session(formPdf())
+        val fields = s.forms.fields(0)
+        assertEquals(listOf(FieldKind.TEXT, FieldKind.CHECKBOX, FieldKind.COMBO), fields.map { it.kind })
+        s.forms.setText(fields[0], "Əli Şükürov")
+        s.forms.toggle(fields[1])
+        s.forms.setChoice(fields[2], "Gəncə")
+        val out = s.savedCopy()
+        val saved = out.forms.fields(0)
+        assertEquals("Əli Şükürov", saved[0].value)
+        assertEquals("Yes", saved[1].value)
+        assertEquals("Gəncə", saved[2].value)
+        out.annotations.flatten()
+        assertTrue(out.plainText(0), out.plainText(0).contains("Əli Şükürov"))
+        assertEquals(0, out.forms.fields(0).size)
+    }
+
+    @Test fun listsAttachments() {
+        val pdf = PDFDocument.openDocument(textPdf(listOf("x")).path) as PDFDocument
+        val buffer = com.artifex.mupdf.fitz.Buffer().apply { writeBytes("hello".toByteArray()) }
+        val spec = pdf.addEmbeddedFile("a.txt", "text/plain", buffer, 0L, 0L, true)
+        val names = pdf.newArray().apply { append(pdf.newString("a.txt")); append(spec) }
+        pdf.trailer.get("Root").put("Names", pdf.newDictionary().apply { put("EmbeddedFiles", pdf.newDictionary().apply { put("Names", names) }) })
+        val f = File(dir, "att.pdf").also { pdf.save(it.path, "") }
+        val s = session(f)
+        assertEquals("a.txt", s.attachments().single().name)
+        assertEquals("hello", String(s.attachmentBytes(0)))
+    }
+}

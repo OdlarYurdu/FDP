@@ -1,0 +1,388 @@
+package az.odlaryurdu.fdp.engine
+
+import com.artifex.mupdf.fitz.ColorSpace
+import com.artifex.mupdf.fitz.Cookie
+import com.artifex.mupdf.fitz.Device
+import com.artifex.mupdf.fitz.Document
+import com.artifex.mupdf.fitz.Link
+import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.Outline
+import com.artifex.mupdf.fitz.PDFDocument
+import com.artifex.mupdf.fitz.PDFObject
+import com.artifex.mupdf.fitz.PDFPage
+import com.artifex.mupdf.fitz.Page
+import com.artifex.mupdf.fitz.Point
+import com.artifex.mupdf.fitz.StructuredText
+import java.io.Closeable
+import java.io.File
+
+/**
+ * One open document. MuPDF documents are not thread safe, so every call must come from the same
+ * thread; the app layer guarantees that with a single-thread dispatcher.
+ *
+ * Editing lives in the helper classes ([annotations], [text], [pages], [forms], [saver]); this
+ * class owns the document, the page cache and the undo history they all share.
+ */
+class PdfSession private constructor(
+    internal val document: Document,
+    val file: File,
+    internal val password: String?,
+    internal val fonts: FontProvider,
+) : Closeable {
+
+    /** Null for formats that can only be read (EPUB, XPS, CBZ and so on). */
+    internal val pdf: PDFDocument? = if (document.isPDF) document.asPDF() else null
+
+    val isPdf get() = pdf != null
+    val canAnnotate = pdf != null && document.hasPermission(Document.PERMISSION_ANNOTATE)
+    val canEdit = pdf != null && document.hasPermission(Document.PERMISSION_EDIT)
+    val canFillForms = pdf != null && (canAnnotate || document.hasPermission(Document.PERMISSION_FORM))
+    val canCopy = document.hasPermission(Document.PERMISSION_COPY)
+
+    val annotations by lazy { AnnotationEditor(this) }
+    val text by lazy { TextEditor(this) }
+    val pages by lazy { PageEditor(this) }
+    val forms by lazy { FormEditor(this) }
+    val saver by lazy { DocumentSaver(this) }
+
+    private val pageCache = object : LinkedHashMap<Int, Page>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Page>): Boolean {
+            if (size <= PAGE_CACHE) return false
+            eldest.value.destroy()
+            return true
+        }
+    }
+    private val textCache = object : LinkedHashMap<Int, StructuredText>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, StructuredText>): Boolean {
+            if (size <= PAGE_CACHE) return false
+            eldest.value.destroy()
+            return true
+        }
+    }
+
+    // One id per journal step, so "has unsaved changes" stays right after undo followed by new edits.
+    private val history = ArrayList<Long>()
+    private var nextStepId = 1L
+    private var savedStepId = 0L
+
+    init {
+        pdf?.enableJournal()
+    }
+
+    // ---- Undo history -------------------------------------------------------------------------
+
+    val canUndo get() = pdf?.canUndo() == true
+    val canRedo get() = pdf?.canRedo() == true
+    val isDirty get() = currentStepId() != savedStepId
+
+    private fun currentStepId(): Long {
+        val position = pdf?.undoRedoPosition() ?: 0
+        return if (position in 1..history.size) history[position - 1] else 0L
+    }
+
+    internal fun markSaved() {
+        savedStepId = currentStepId()
+    }
+
+    /** Runs [block] as a single undo step. If it throws, the document is left as it was. */
+    internal fun <T> edit(label: String, block: (PDFDocument) -> T): T {
+        val pdf = checkNotNull(pdf) { "Read-only document" }
+        val before = pdf.undoRedoPosition()
+        pdf.beginOperation(label)
+        val result = try {
+            block(pdf).also { pdf.endOperation() }
+        } catch (e: Throwable) {
+            pdf.abandonOperation()
+            dropCaches()
+            throw e
+        }
+        val after = pdf.undoRedoPosition()
+        if (after != before) {
+            while (history.size >= after) history.removeAt(history.lastIndex)
+            history.add(nextStepId++)
+        }
+        return result
+    }
+
+    fun undo() {
+        if (!canUndo) return
+        dropCaches()
+        pdf?.undo()
+    }
+
+    fun redo() {
+        if (!canRedo) return
+        dropCaches()
+        pdf?.redo()
+    }
+
+    // ---- Pages --------------------------------------------------------------------------------
+
+    val pageCount: Int get() = document.countPages()
+
+    internal fun page(index: Int): Page = pageCache[index] ?: document.loadPage(index).also { pageCache[index] = it }
+
+    internal fun pdfPage(index: Int): PDFPage = page(index) as PDFPage
+
+    /** Call after changing a page: rebuilds appearances and forgets the extracted text. */
+    internal fun pageChanged(index: Int) {
+        (page(index) as? PDFPage)?.update()
+        textCache.remove(index)?.destroy()
+    }
+
+    /** Call after changing page contents or resources directly: MuPDF has to read the page again. */
+    internal fun reloadPage(index: Int) {
+        pageCache.remove(index)?.destroy()
+        textCache.remove(index)?.destroy()
+    }
+
+    internal fun dropCaches() {
+        pageCache.values.forEach { it.destroy() }
+        pageCache.clear()
+        textCache.values.forEach { it.destroy() }
+        textCache.clear()
+    }
+
+    /** Page sizes in points. For PDF this reads only the page dictionaries, so it is fast on huge files. */
+    fun pageSizes(): List<PRect> = List(pageCount) { i -> pdf?.let { quickPageSize(it, i) } ?: loadedPageSize(i) }
+
+    private fun loadedPageSize(index: Int): PRect = page(index).bounds.toPRect()
+
+    private fun quickPageSize(pdf: PDFDocument, index: Int): PRect? {
+        val obj = pdf.findPage(index)
+        val media = obj.getInheritable("MediaBox").asRect() ?: return null
+        val crop = obj.getInheritable("CropBox").asRect()
+        val box = if (crop != null && crop.intersects(media)) {
+            PRect(maxOf(crop.x0, media.x0), maxOf(crop.y0, media.y0), minOf(crop.x1, media.x1), minOf(crop.y1, media.y1))
+        } else {
+            media
+        }
+        if (box.isEmpty) return null
+        val unit = obj.get("UserUnit").let { if (it.isNumber) it.asFloat() else 1f }
+        val rotate = obj.getInheritable("Rotate").let { if (it.isNumber) it.asInteger() else 0 }
+        val w = box.width * unit
+        val h = box.height * unit
+        return if (Math.floorMod(rotate, 180) == 90) PRect(0f, 0f, h, w) else PRect(0f, 0f, w, h)
+    }
+
+    /** Draws a page, its annotations and form fields. Abort through [cookie] from another thread. */
+    fun draw(index: Int, device: Device, scale: Float, cookie: Cookie?) {
+        page(index).run(device, Matrix(scale, scale), cookie)
+    }
+
+    /** Bounding box of what is printed on the page, used to trim white margins. */
+    fun contentBounds(index: Int): PRect {
+        val full = loadedPageSize(index)
+        val scale = 0.5f
+        val pix = page(index).toPixmap(Matrix(scale, scale), ColorSpace.DeviceGray, false, true)
+        try {
+            val w = pix.width
+            val h = pix.height
+            val stride = pix.stride
+            val samples = pix.samples
+            var x0 = w
+            var y0 = h
+            var x1 = -1
+            var y1 = -1
+            for (y in 0 until h) {
+                val row = y * stride
+                for (x in 0 until w) {
+                    if ((samples[row + x].toInt() and 0xFF) < 245) {
+                        if (x < x0) x0 = x
+                        if (x > x1) x1 = x
+                        if (y < y0) y0 = y
+                        if (y > y1) y1 = y
+                    }
+                }
+            }
+            if (x1 < 0) return full
+            val pad = 8f
+            return PRect(
+                maxOf(full.x0, x0 / scale - pad), maxOf(full.y0, y0 / scale - pad),
+                minOf(full.x1, (x1 + 1) / scale + pad), minOf(full.y1, (y1 + 1) / scale + pad),
+            )
+        } finally {
+            pix.destroy()
+        }
+    }
+
+    // ---- Navigation ---------------------------------------------------------------------------
+
+    fun outline(): List<OutlineNode> {
+        val result = ArrayList<OutlineNode>()
+        fun walk(items: Array<Outline>?, depth: Int) {
+            items?.forEach { item ->
+                val target = resolve(item.uri)
+                val internal = target as? LinkTarget.Internal
+                result += OutlineNode(item.title.orEmpty().trim(), internal?.page ?: -1, internal?.y, depth, !item.down.isNullOrEmpty())
+                walk(item.down, depth + 1)
+            }
+        }
+        walk(document.loadOutline(), 0)
+        return result
+    }
+
+    fun links(index: Int): List<PageLink> = page(index).links.orEmpty().mapNotNull { link ->
+        resolve(link.uri)?.let { PageLink(link.bounds.toPRect(), it) }
+    }
+
+    private fun resolve(uri: String?): LinkTarget? {
+        if (uri.isNullOrBlank()) return null
+        if (Link.isExternal(uri)) return LinkTarget.External(uri)
+        val dest = document.resolveLinkDestination(uri) ?: return null
+        val page = document.pageNumberFromLocation(dest)
+        if (page < 0) return null
+        return LinkTarget.Internal(page, if (dest.hasY()) dest.y else null)
+    }
+
+    // ---- Text ---------------------------------------------------------------------------------
+
+    internal fun structuredText(index: Int): StructuredText =
+        textCache[index] ?: page(index).toStructuredText("preserve-whitespace").also { textCache[index] = it }
+
+    fun plainText(index: Int): String = structuredText(index).asText()
+
+    fun hasText(index: Int): Boolean = plainText(index).isNotBlank()
+
+    fun search(index: Int, query: String, options: SearchOptions): List<SearchHit> {
+        if (query.isBlank()) return emptyList()
+        var flags = StructuredText.SEARCH_EXACT
+        if (!options.matchCase) flags = flags or StructuredText.SEARCH_IGNORE_CASE
+        if (options.ignoreDiacritics) flags = flags or StructuredText.SEARCH_IGNORE_DIACRITICS
+        if (options.regex) flags = flags or StructuredText.SEARCH_REGEXP
+        val st = structuredText(index)
+        // Not StructuredText.search: its Java binding in MuPDF 1.28 passes a missing argument and crashes.
+        return page(index).search(query, flags).orEmpty().filter { it.isNotEmpty() }.map { quads ->
+            val list = quads.map { it.toPQuad() }
+            SearchHit(index, list, snippetAround(st, list.first()))
+        }
+    }
+
+    private fun snippetAround(st: StructuredText, quad: PQuad): String {
+        val middle = quad.bounds
+        val line = PPoint(middle.centerX, middle.centerY).toFitz()
+        val snapped = st.snapSelection(line, PPoint(middle.centerX, middle.centerY).toFitz(), StructuredText.SELECT_LINES)
+            ?: return ""
+        val b = snapped.toPQuad().bounds
+        return st.copy(PPoint(b.x0, b.centerY).toFitz(), PPoint(b.x1, b.centerY).toFitz()).orEmpty().trim()
+    }
+
+    /** The word under [at], or null when there is no text close to it. */
+    fun wordAt(index: Int, at: PPoint): Pair<PPoint, PPoint>? {
+        val st = structuredText(index)
+        // Snapping always finds something, however far away, so first check that a letter is under the finger.
+        val letter = st.blocks.orEmpty().filter { it.bbox.toPRect().inset(-6f).contains(at) }
+            .flatMap { it.lines.asList() }.flatMap { it.chars.asList() }
+            .firstOrNull { !it.isWhitespace && it.quad.toPQuad().bounds.inset(-4f).contains(at) } ?: return null
+        val b = letter.quad.toPQuad().bounds
+        val from = Point(b.centerX, b.centerY)
+        val to = Point(b.centerX, b.centerY)
+        val word = st.snapSelection(from, to, StructuredText.SELECT_WORDS)?.toPQuad()?.bounds ?: return null
+        return PPoint(word.x0, word.centerY) to PPoint(word.x1, word.centerY)
+    }
+
+    fun selectionQuads(index: Int, from: PPoint, to: PPoint): List<PQuad> =
+        structuredText(index).highlight(from.toFitz(), to.toFitz()).orEmpty().map { it.toPQuad() }
+
+    fun selectionText(index: Int, from: PPoint, to: PPoint): String =
+        structuredText(index).copy(from.toFitz(), to.toFitz()).orEmpty()
+
+    // ---- Document data ------------------------------------------------------------------------
+
+    fun info(): DocumentInfo {
+        fun meta(key: String) = document.getMetaData(key).orEmpty()
+        val size = if (pageCount > 0) loadedPageSize(0) else PRect(0f, 0f, 0f, 0f)
+        return DocumentInfo(
+            title = meta(Document.META_INFO_TITLE),
+            author = meta(Document.META_INFO_AUTHOR),
+            subject = meta(Document.META_INFO_SUBJECT),
+            keywords = meta(Document.META_INFO_KEYWORDS),
+            creator = meta(Document.META_INFO_CREATOR),
+            producer = meta(Document.META_INFO_PRODUCER),
+            created = meta(Document.META_INFO_CREATIONDATE),
+            modified = meta(Document.META_INFO_MODIFICATIONDATE),
+            format = meta(Document.META_FORMAT),
+            encryption = meta(Document.META_ENCRYPTION),
+            pageCount = pageCount,
+            widthPt = size.width,
+            heightPt = size.height,
+        )
+    }
+
+    fun setInfo(title: String, author: String, subject: String, keywords: String) = edit("Properties") {
+        it.setMetaData(Document.META_INFO_TITLE, title)
+        it.setMetaData(Document.META_INFO_AUTHOR, author)
+        it.setMetaData(Document.META_INFO_SUBJECT, subject)
+        it.setMetaData(Document.META_INFO_KEYWORDS, keywords)
+    }
+
+    fun layers(): List<LayerInfo> {
+        val pdf = pdf ?: return emptyList()
+        return List(pdf.countLayers()) { LayerInfo(it, pdf.getLayerName(it).orEmpty(), pdf.isLayerVisible(it)) }
+    }
+
+    fun setLayerVisible(index: Int, visible: Boolean) {
+        pdf?.setLayerVisible(index, visible)
+        dropCaches()
+    }
+
+    fun attachments(): List<AttachmentInfo> = attachmentObjects().mapIndexed { i, spec ->
+        val params = pdf!!.getFilespecParams(spec)
+        AttachmentInfo(i, params.filename.orEmpty().ifBlank { "file-${i + 1}" }, params.mimetype.orEmpty(), params.size)
+    }
+
+    fun attachmentBytes(key: Int): ByteArray =
+        pdf!!.loadEmbeddedFileContents(attachmentObjects()[key]).asByteArray()
+
+    private fun attachmentObjects(): List<PDFObject> {
+        val pdf = pdf ?: return emptyList()
+        val result = ArrayList<PDFObject>()
+        fun walk(node: PDFObject, depth: Int) {
+            if (depth > 16 || !node.isDictionary) return
+            val names = node.get("Names")
+            if (names.isArray) for (i in 1 until names.size() step 2) {
+                val spec = names.get(i)
+                if (pdf.isEmbeddedFile(spec)) result.add(spec)
+            }
+            val kids = node.get("Kids")
+            if (kids.isArray) for (i in 0 until kids.size()) walk(kids.get(i), depth + 1)
+        }
+        walk(pdf.trailer.get("Root").get("Names").get("EmbeddedFiles"), 0)
+        return result
+    }
+
+    override fun close() {
+        dropCaches()
+        document.destroy()
+    }
+
+    companion object {
+        private const val PAGE_CACHE = 6
+
+        /**
+         * A thread fit for engine work. MuPDF follows object references recursively when it saves, and
+         * a long outline overflows the usual 1 MB stack. The memory is only used if it is needed.
+         */
+        fun newThread(name: String, work: Runnable) = Thread(null, work, name, 64L * 1024 * 1024)
+
+        /** @throws PasswordRequiredException when the password is missing or wrong. */
+        fun open(file: File, password: String? = null, fonts: FontProvider): PdfSession {
+            val doc = Document.openDocument(file.path)
+            try {
+                if (doc.needsPassword() && (password == null || !doc.authenticatePassword(password))) {
+                    throw PasswordRequiredException()
+                }
+                return PdfSession(doc, file, password, fonts)
+            } catch (e: Throwable) {
+                doc.destroy()
+                throw e
+            }
+        }
+    }
+}
+
+internal fun PDFObject.asRect(): PRect? {
+    if (!isArray || size() < 4) return null
+    val v = FloatArray(4) { get(it).let { o -> if (o.isNumber) o.asFloat() else return null } }
+    return PRect(minOf(v[0], v[2]), minOf(v[1], v[3]), maxOf(v[0], v[2]), maxOf(v[1], v[3]))
+}

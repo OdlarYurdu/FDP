@@ -1,0 +1,556 @@
+package az.odlaryurdu.fdp.engine
+
+import com.artifex.mupdf.fitz.Font
+import com.artifex.mupdf.fitz.Image
+import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.PDFAnnotation
+import com.artifex.mupdf.fitz.PDFObject
+import com.artifex.mupdf.fitz.PDFPage
+import com.artifex.mupdf.fitz.Point
+import com.artifex.mupdf.fitz.Quad
+import com.artifex.mupdf.fitz.Rect
+import com.artifex.mupdf.fitz.StructuredTextWalker
+import kotlin.math.abs
+
+/**
+ * Edits text that is already printed on a page.
+ *
+ * PDF has no words or paragraphs, only positioned glyphs. So an edit removes the old glyphs from the
+ * page and draws the new ones in the same place: with the document's own font when it contains every
+ * needed letter, otherwise with a metric-compatible bundled one (Liberation = Arial/Times/Courier).
+ */
+class TextEditor internal constructor(private val session: PdfSession) {
+
+    private class Glyph(
+        val c: Int, val origin: PPoint, val quad: PQuad, val font: Font, val size: Float, val color: Int,
+        val flags: Int,
+    ) {
+        /** False for spaces MuPDF made up from a gap between words. */
+        val isReal get() = flags and SYNTHETIC == 0
+    }
+
+    private class Line(val direction: PPoint, val vertical: Boolean, val glyphs: List<Glyph>) {
+        val text = buildString { glyphs.forEach { appendCodePoint(it.c) } }
+        val rect = PRect.bounding(glyphs.flatMap { listOf(it.quad.ul, it.quad.ur, it.quad.ll, it.quad.lr) })
+        val isHorizontal get() = !vertical && direction.x > 0.999f
+
+        private val visible = glyphs.filter { it.c > 32 }
+        val size = visible.groupingBy { it.size }.eachCount().maxByOrNull { it.value }?.key ?: 0f
+        val left = visible.firstOrNull()?.origin?.x ?: rect.x0
+        val right = visible.lastOrNull()?.quad?.ur?.x ?: rect.x1
+        val baseline = visible.firstOrNull()?.origin?.y ?: rect.y1
+        val firstWordWidth = visible.firstOrNull()?.let { first ->
+            glyphs.dropWhile { it.c <= 32 }.takeWhile { it.c > 32 }.last().quad.ur.x - first.origin.x
+        } ?: 0f
+        /** The colour and weight shared by the whole line, or null when it is mixed. */
+        val uniformLook = visible.map { it.color to it.font.isBold }.distinct().singleOrNull()
+        val startsListItem = LIST_ITEM.containsMatchIn(text)
+    }
+
+    private enum class Align { LEFT, CENTER, RIGHT, JUSTIFY }
+
+    private class Row(val chars: List<StyledChar>, val width: Float, val endsParagraph: Boolean)
+
+    /** A run of glyphs in its final place on the page. */
+    private class Placement(
+        val font: String, val glyphs: IntArray, val size: Float, val at: PPoint, val dir: PPoint, val color: Int, val width: Float,
+    ) {
+        /** Corners of the area the run covers: from the descenders to the capitals. */
+        val corners get() = listOf(at, PPoint(at.x + dir.x * width, at.y + dir.y * width)).flatMap { p ->
+            listOf(-0.7f, 0.2f).map { PPoint(p.x - dir.y * size * it, p.y + dir.x * size * it) }
+        }
+    }
+
+    private data class RunStyle(val font: Font, val style: TextStyle)
+
+    /** A letter to draw, with the look it takes from the text it replaces. */
+    private class StyledChar(val c: Int, val look: RunStyle)
+
+    private class ResolvedFont(val font: Font, val resource: String)
+
+    /** Everything that can be edited on a page: its lines of text. */
+    fun lines(page: Int): List<EditableText> = paragraphs(page).flatMapIndexed { b, block ->
+        block.mapIndexedNotNull { l, line ->
+            if (line.vertical || line.text.isBlank()) return@mapIndexedNotNull null
+            EditableText(page, b, l, line.text, line.rect, dominant(line.glyphs).style, block.size > 1)
+        }
+    }
+
+    fun lineAt(page: Int, at: PPoint): EditableText? =
+        lines(page).filter { it.rect.inset(-4f).contains(at) }.minByOrNull { abs(it.rect.centerY - at.y) }
+
+    /** The whole paragraph [line] belongs to, for edits that should wrap again. */
+    fun paragraph(line: EditableText): EditableText {
+        val block = paragraphs(line.page)[line.block]
+        return line.copy(
+            line = -1,
+            text = join(block).glyphs.joinToString("") { String(Character.toChars(it.c)) },
+            rect = block.map { it.rect }.reduce(PRect::union),
+        )
+    }
+
+    /**
+     * Replaces the text of [target] with [newText]; empty text just removes it.
+     * @throws UnsupportedGlyphException when no available font has a needed letter
+     */
+    fun replace(target: EditableText, newText: String, override: StyleOverride = StyleOverride()) {
+        val block = paragraphs(target.page)[target.block]
+        if (target.line < 0) replaceParagraph(target.page, block, newText.trimEnd(), override)
+        else replaceLine(target.page, block, target.line, newText.replace('\n', ' ').trimEnd(), override)
+    }
+
+    private fun replaceLine(page: Int, block: List<Line>, index: Int, newText: String, override: StyleOverride) {
+        val line = block[index]
+        val old = line.glyphs.dropLastWhile { it.c <= 32 }
+        val new = newText.codePoints().toArray()
+        // Untouched letters at the start stay exactly as they are in the file.
+        val prefix = if (override.isEmpty) commonPrefix(old, new) else 0
+        if (override.isEmpty && prefix == old.size && prefix == new.size) return
+        val chars = restyle(old, new, override).drop(prefix)
+        val start = if (prefix < old.size) old[prefix].origin else endOf(old.last(), line.direction)
+        rewrite(page, line.glyphs.drop(prefix), old, old.getOrNull(prefix - 1), chars) { fonts ->
+            // In a justified paragraph the line keeps ending at the margin.
+            val spaces = chars.count { it.c == 32 }
+            val justified = spaces > 0 && index < block.lastIndex && alignment(block) == Align.JUSTIFY
+            val free = line.right - start.x - chars.sumOf { advance(it, fonts).toDouble() }.toFloat()
+            val gap = if (justified) (free / spaces).takeIf { it > -line.size * 0.08f && it < line.size } else null
+            place(fonts, chars, start, line.direction, gap ?: 0f)
+        }
+    }
+
+    private fun replaceParagraph(page: Int, block: List<Line>, newText: String, override: StyleOverride) {
+        val joined = join(block)
+        val old = joined.glyphs
+        val new = newText.codePoints().toArray()
+        val prefix = commonPrefix(old, new)
+        if (override.isEmpty && prefix == old.size && prefix == new.size) return
+        // Lines above the change stay as they are. A change in the first word of a line can move that
+        // word up, so then the line above is laid out again too.
+        val from = if (!override.isEmpty) 0 else joined.starts.indexOfLast { start ->
+            start == 0 || start <= prefix && (start until minOf(prefix, old.size)).any { old[it].c == 32 }
+        }
+        val lines = block.drop(from)
+        val chars = restyle(old, new, override).drop(joined.starts[from])
+        val area = columnOf(page, block)
+        val align = area.align
+        val bodyLeft = area.left
+        val firstLeft = if (from == 0 && align != Align.CENTER && align != Align.RIGHT) block.first().left else bodyLeft
+        val right = area.right
+        val oldSize = dominant(old).style.size
+        val steps = block.map { it.baseline }.zipWithNext { a, b -> b - a }.sorted()
+        val leading = (steps.getOrNull(steps.size / 2) ?: (oldSize * 1.2f)) * ((override.size ?: oldSize) / oldSize)
+        val kept = block.take(from).flatMap { it.glyphs }.lastOrNull { it.isReal }
+        rewrite(page, lines.flatMap { it.glyphs }, old, kept, chars) { fonts ->
+            wrap(chars, fonts, right - firstLeft, right - bodyLeft).flatMapIndexed { i, row ->
+                val left = if (i == 0) firstLeft else bodyLeft
+                val free = right - left - row.width
+                val spaces = row.chars.count { it.c == 32 }
+                // Kerning made the old line a little shorter than its letters add up to: take that from the spaces.
+                val squeeze = if (free < 0 && spaces > 0) free / spaces else 0f
+                val gap = if (align == Align.JUSTIFY && !row.endsParagraph && spaces > 0) free / spaces else squeeze
+                val x = when (align) {
+                    Align.CENTER -> left + free.coerceAtLeast(0f) / 2
+                    Align.RIGHT -> left + free.coerceAtLeast(0f)
+                    else -> left
+                }
+                place(fonts, row.chars, PPoint(x, if (override.size == null && i < lines.size) lines[i].baseline else lines.last().baseline + (i - lines.lastIndex) * leading), PPoint(1f, 0f), gap)
+            }
+        }
+    }
+
+    private fun commonPrefix(old: List<Glyph>, new: IntArray) =
+        (0 until minOf(old.size, new.size)).takeWhile { old[it].c == new[it] }.size
+
+    private fun alignment(block: List<Line>): Align {
+        if (block.size < 2) return Align.LEFT
+        val tolerance = block.first().size * 0.15f
+        fun List<Float>.agree() = max() - min() <= tolerance
+        val left = block.drop(1).map { it.left }.agree() && abs(block[0].left - block[1].left) < block[0].size * 4
+        val right = block.map { it.right }
+        return when {
+            left && block.size > 2 && right.dropLast(1).agree() -> Align.JUSTIFY
+            block.map { it.left }.agree() -> Align.LEFT
+            block.map { (it.left + it.right) / 2 }.agree() -> Align.CENTER
+            right.agree() -> Align.RIGHT
+            else -> Align.LEFT
+        }
+    }
+
+    private class Column(val left: Float, val right: Float, val align: Align)
+
+    /** The strip a paragraph may fill when it is laid out again. */
+    private fun columnOf(page: Int, block: List<Line>): Column {
+        val lines = blocks(page).flatten().filter { it.isHorizontal && it.text.isNotBlank() }
+        val first = block.first()
+        val own = block.maxOf { it.right }
+        if (block.size == 1) {
+            // One line tells nothing about its column, so it may grow to where the page's text ends.
+            val left = lines.minOfOrNull { it.left } ?: first.left
+            val right = lines.maxOfOrNull { it.right } ?: own
+            val centered = abs((first.left + own) - (left + right)) < first.size && first.left - left > first.size * 2
+            return if (centered) Column(left, right, Align.CENTER) else Column(first.left, maxOf(own, right), Align.LEFT)
+        }
+        val align = alignment(block)
+        if (align == Align.CENTER || align == Align.RIGHT) return Column(block.minOf { it.left }, own, align)
+        val left = block.drop(1).minOf { it.left }
+        val right = lines.filter { abs(it.left - left) < first.size }.maxOfOrNull { it.right } ?: own
+        return Column(left, maxOf(own, right), align)
+    }
+
+    // ---- Reading ------------------------------------------------------------------------------
+
+    private fun blocks(page: Int): List<List<Line>> {
+        val blocks = ArrayList<List<Line>>()
+        session.structuredText(page).walk(object : StructuredTextWalker {
+            private var lines = ArrayList<Line>()
+            private var glyphs = ArrayList<Glyph>()
+            private var direction = PPoint(1f, 0f)
+            private var vertical = false
+
+            override fun beginTextBlock(bbox: Rect?, flags: Int) { lines = ArrayList() }
+            override fun endTextBlock() { if (lines.isNotEmpty()) blocks += lines }
+            override fun beginLine(bbox: Rect?, wmode: Int, dir: Point) {
+                glyphs = ArrayList()
+                direction = dir.toPPoint()
+                vertical = wmode != 0
+            }
+            override fun endLine() { if (glyphs.isNotEmpty()) lines.add(Line(direction, vertical, glyphs)) }
+            override fun onChar(c: Int, origin: Point, font: Font, size: Float, q: Quad, argb: Int, flags: Int, bidi: Int) {
+                // Right-to-left text needs reordering and shaping; it is left alone rather than damaged.
+                if (bidi and 1 != 0) vertical = true
+                glyphs.add(Glyph(if (c == 0xA0) 32 else c, origin.toPPoint(), q.toPQuad(), font, size, argb and 0xFFFFFF, flags))
+            }
+            override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: Image?) = Unit
+            override fun beginStruct(standard: String?, raw: String?, index: Int) = Unit
+            override fun endStruct() = Unit
+            override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
+        })
+        return blocks
+    }
+
+    /**
+     * Lines grouped into paragraphs by how they stand on the page. MuPDF's own blocks are not used
+     * because they break wherever a font or a word gap changes.
+     */
+    private fun paragraphs(page: Int): List<List<Line>> {
+        val runs = ArrayList<ArrayList<Line>>()
+        for (line in blocks(page).flatten().filter { it.text.isNotBlank() }) {
+            val run = runs.lastOrNull()
+            if (run != null && continues(run, line)) run.add(line) else runs.add(arrayListOf(line))
+        }
+        return runs.flatMap(::splitAtShortLines)
+    }
+
+    private fun continues(run: List<Line>, next: Line): Boolean {
+        val last = run.last()
+        if (!last.isHorizontal || !next.isHorizontal || next.startsListItem) return false
+        val size = last.size
+        if (abs(next.size - size) > size * 0.06f) return false
+        val step = next.baseline - last.baseline
+        if (step < size * 0.8f || step > size * 2f) return false
+        if (run.size > 1 && abs(step - (last.baseline - run[run.size - 2].baseline)) > step * 0.12f) return false
+        if (run.size == 1 && last.uniformLook != null && next.uniformLook != null && last.uniformLook != next.uniformLook) return false
+        if (next.left >= last.right || next.right <= last.left) return false
+        val sameLeft = if (run.size == 1) abs(next.left - last.left) < size * 4 else abs(next.left - last.left) < size * 0.6f
+        return sameLeft || abs(next.left + next.right - last.left - last.right) < size || abs(next.right - last.right) < size * 0.2f
+    }
+
+    /** A line that had room for the next word was ended on purpose, so a new paragraph starts there. */
+    private fun splitAtShortLines(run: List<Line>): List<List<Line>> {
+        if (run.size < 2) return listOf(run)
+        val centered = alignment(run) == Align.CENTER || alignment(run) == Align.RIGHT
+        val limit = if (centered) run.maxOf { it.right - it.left } else run.maxOf { it.right }
+        val result = arrayListOf(arrayListOf(run.first()))
+        run.zipWithNext { line, next ->
+            val used = if (centered) line.right - line.left else line.right
+            if (used + next.firstWordWidth + line.size * 0.55f <= limit) result.add(arrayListOf(next)) else result.last().add(next)
+        }
+        return result
+    }
+
+    /** @property starts where each line begins in [glyphs] */
+    private class Joined(val glyphs: List<Glyph>, val starts: List<Int>)
+
+    /** Lines of a paragraph as one text: words are joined by spaces, end-of-line hyphens removed. */
+    private fun join(block: List<Line>): Joined {
+        val result = ArrayList<Glyph>()
+        val starts = block.mapIndexed { i, line ->
+            val glyphs = line.glyphs.dropLastWhile { it.c <= 32 }.dropWhile { it.c <= 32 }
+            if (i > 0) {
+                val last = result.last()
+                val hyphenated = last.c == '-'.code && result.size > 1 && Character.isLetter(result[result.size - 2].c) &&
+                    Character.isLowerCase(glyphs.first().c)
+                if (hyphenated) result.removeAt(result.lastIndex)
+                else result += Glyph(32, last.origin, last.quad, last.font, last.size, last.color, last.flags)
+            }
+            result.size.also { result += glyphs }
+        }
+        return Joined(result, starts)
+    }
+
+    private fun endOf(g: Glyph, dir: PPoint): PPoint {
+        val width = g.quad.ul.distanceTo(g.quad.ur)
+        return PPoint(g.origin.x + dir.x * width, g.origin.y + dir.y * width)
+    }
+
+    private fun lookOf(g: Glyph): RunStyle {
+        val name = g.font.name.orEmpty()
+        val plain = name.substringAfter('+').lowercase()
+        val family = when {
+            g.font.isMono || MONO_NAMES.any(plain::contains) -> FontFamily.MONO
+            // Names come first: many files mark every embedded font as a serif one.
+            SANS_NAMES.any(plain::contains) -> FontFamily.SANS
+            SERIF_NAMES.any(plain::contains) || g.font.isSerif -> FontFamily.SERIF
+            else -> FontFamily.SANS
+        }
+        val bold = g.font.isBold || listOf("bold", "black", "heavy", "cmbx").any(plain::contains)
+        val italic = g.font.isItalic || listOf("italic", "oblique", "cmti").any(plain::contains)
+        return RunStyle(g.font, TextStyle(name, family, bold, italic, g.size, g.color))
+    }
+
+    private fun dominant(glyphs: List<Glyph>): RunStyle =
+        glyphs.filter { it.c > 32 }.ifEmpty { glyphs }.groupBy { lookOf(it).style }.maxBy { it.value.size }.value.first().let(::lookOf)
+
+    // ---- Styling and layout -------------------------------------------------------------------
+
+    /**
+     * Gives every letter of the new text a look: letters kept from the old text keep theirs, and
+     * inserted ones look like the letter before them.
+     */
+    private fun restyle(old: List<Glyph>, new: IntArray, override: StyleOverride): List<StyledChar> {
+        val limit = minOf(old.size, new.size)
+        val prefix = (0 until limit).takeWhile { old[it].c == new[it] }.size
+        val suffix = (0 until limit - prefix).takeWhile { old[old.size - 1 - it].c == new[new.size - 1 - it] }.size
+        return new.mapIndexed { i, c ->
+            val source = when {
+                i < prefix -> old[i]
+                i >= new.size - suffix -> old[old.size - (new.size - i)]
+                else -> old[(prefix - 1).coerceAtLeast(0)]
+            }
+            val look = lookOf(source)
+            StyledChar(c, if (override.isEmpty) look else look.copy(style = look.style.with(override)))
+        }
+    }
+
+    private fun TextStyle.with(o: StyleOverride) = copy(
+        // A changed face can no longer come from the embedded font.
+        fontName = if (o.family != null || o.bold != null || o.italic != null) "" else fontName,
+        family = o.family ?: family, bold = o.bold ?: bold, italic = o.italic ?: italic,
+        size = o.size ?: size, color = o.color ?: color,
+    )
+
+    private fun wrap(
+        chars: List<StyledChar>, fonts: Map<TextStyle, ResolvedFont>, firstWidth: Float, width: Float,
+    ): List<Row> {
+        val rows = ArrayList<Row>()
+        var row = ArrayList<StyledChar>()
+        var rowWidth = 0f
+        fun limit() = (if (rows.isEmpty()) firstWidth else width) * 1.015f + 0.5f
+        fun flush(endsParagraph: Boolean) {
+            val trimmed = row.dropLastWhile { it.c == 32 }
+            rows += Row(trimmed, trimmed.sumOf { advance(it, fonts).toDouble() }.toFloat(), endsParagraph)
+            row = ArrayList()
+            rowWidth = 0f
+        }
+        var i = 0
+        while (i < chars.size) {
+            if (chars[i].c == '\n'.code) {
+                flush(true)
+                i++
+                continue
+            }
+            var end = i
+            while (end < chars.size && chars[end].c != 32 && chars[end].c != '\n'.code) end++
+            val word = chars.subList(i, end)
+            val wordWidth = word.sumOf { advance(it, fonts).toDouble() }.toFloat()
+            if (row.isNotEmpty() && rowWidth + wordWidth > limit()) flush(false)
+            row.addAll(word)
+            rowWidth += wordWidth
+            while (end < chars.size && chars[end].c == 32) {
+                row.add(chars[end])
+                rowWidth += advance(chars[end], fonts)
+                end++
+            }
+            i = end
+        }
+        if (row.isNotEmpty()) flush(true)
+        return rows
+    }
+
+    private fun advance(ch: StyledChar, fonts: Map<TextStyle, ResolvedFont>): Float {
+        val font = fonts.getValue(ch.look.style).font
+        val glyph = font.encodeCharacter(ch.c)
+        return (if (glyph == 0) SPACE else font.advanceGlyph(glyph)) * ch.look.style.size
+    }
+
+    /** Lays out one row from [start]; [gap] is added to the width of every space. */
+    private fun place(
+        fonts: Map<TextStyle, ResolvedFont>, chars: List<StyledChar>, start: PPoint, dir: PPoint, gap: Float = 0f,
+    ): List<Placement> {
+        val result = ArrayList<Placement>()
+        var pen = start
+        var i = 0
+        while (i < chars.size) {
+            val style = chars[i].look.style
+            var end = i
+            while (end < chars.size && chars[end].look.style == style) end++
+            val resolved = fonts.getValue(style)
+            var at = pen
+            val glyphs = ArrayList<Int>()
+            fun emit() {
+                if (glyphs.isNotEmpty()) {
+                    result += Placement(resolved.resource, glyphs.toIntArray(), style.size, at, dir, style.color, at.distanceTo(pen))
+                }
+                glyphs.clear()
+                at = pen
+            }
+            for (ch in chars.subList(i, end)) {
+                val glyph = resolved.font.encodeCharacter(ch.c)
+                // Fonts without a space glyph get a gap instead.
+                if (glyph == 0) emit()
+                val isSpace = ch.c == 32
+                val step = advance(ch, fonts) + if (isSpace) gap else 0f
+                pen = PPoint(pen.x + dir.x * step, pen.y + dir.y * step)
+                if (glyph == 0) at = pen else glyphs.add(glyph)
+                if (isSpace && gap != 0f) emit()
+            }
+            emit()
+            i = end
+        }
+        return result
+    }
+
+    // ---- Writing ------------------------------------------------------------------------------
+
+    /**
+     * @param sample text around the change, to judge whether the document's fonts can be used again
+     * @param kept the letter in front of the change when it is on the same line or paragraph
+     */
+    private fun rewrite(
+        page: Int, remove: List<Glyph>, sample: List<Glyph>, kept: Glyph?, chars: List<StyledChar>,
+        layout: (Map<TextStyle, ResolvedFont>) -> List<Placement>,
+    ) {
+        val needed = chars.groupBy { it.look.style }
+        val missing = LinkedHashSet<Int>()
+        // Check before touching the document, so a missing letter never costs the user their text.
+        needed.values.forEach { group ->
+            val fallback = bundled(group.first().look.style)
+            if (!canReuse(group, sample)) missing += group.map { it.c }.filter { it > 32 && fallback.encodeCharacter(it) == 0 }
+        }
+        if (missing.isNotEmpty()) throw UnsupportedGlyphException(missing.joinToString("") { String(Character.toChars(it)) })
+
+        session.edit("Edit text") { pdf ->
+            val before = if (kept?.isReal == true) kept.origin else glyphBefore(page, remove.firstOrNull() ?: sample.last())
+            removeGlyphs(page, remove)
+            if (chars.isNotEmpty()) {
+                val pdfPage = session.pdfPage(page)
+                val writer = ContentWriter(pdf, pdfPage.`object`)
+                val toPdf = Affine.from(pdfPage.transform).inverted()
+                val fonts = needed.mapValues { (style, group) ->
+                    val original = group.first().look.font.takeIf { canReuse(group, sample) }
+                    original?.let { f -> writer.tryFont(f)?.let { ResolvedFont(f, it) } } ?: bundled(style).let { f ->
+                        group.map { it.c }.filter { it > 32 && f.encodeCharacter(it) == 0 }.takeIf { it.isNotEmpty() }?.let { bad ->
+                            throw UnsupportedGlyphException(bad.distinct().joinToString("") { String(Character.toChars(it)) })
+                        }
+                        ResolvedFont(f, checkNotNull(writer.tryFont(f)) { "Bundled font could not be embedded" })
+                    }
+                }
+                val placed = layout(fonts)
+                val slot = findSlot(pdfPage, before?.let(toPdf::apply), placed.flatMap { it.corners }.map(toPdf::apply))
+                val transform = if (slot == null) toPdf else toPdf.then(slot.first.ctm.inverted())
+                placed.forEach { writer.text(it.font, it.glyphs, it.size, it.at, it.dir, transform, it.color) }
+                if (slot == null) writer.commit() else writer.commitAt(slot.first, slot.second)
+            }
+            session.reloadPage(page)
+        }
+    }
+
+    /** Start of the last letter that comes before [glyph] in the file, or null when it is the first. */
+    private fun glyphBefore(page: Int, glyph: Glyph): PPoint? {
+        var last: PPoint? = null
+        for (g in blocks(page).flatMap { b -> b.flatMap { it.glyphs } }) {
+            if (g.origin == glyph.origin) return last
+            if (g.isReal) last = g.origin
+        }
+        return last
+    }
+
+    /** Where in the page's operators the new text goes; null when that is unclear or would cut off [corners]. */
+    private fun findSlot(page: PDFPage, before: PPoint?, corners: List<PPoint>): Pair<ContentStream.Slot, ByteArray>? {
+        val contents = page.`object`.get("Contents")
+        if (!contents.isStream) return null
+        val bytes = contents.readStream()
+        val slot = ContentStream(bytes).slotAfter(before) ?: return null
+        val clip = slot.clip?.inset(-1f) ?: return slot to bytes
+        return if (corners.all(clip::contains)) slot to bytes else null
+    }
+
+    private val bundledFonts = HashMap<String, Font>()
+
+    private fun bundled(style: TextStyle): Font =
+        session.fonts.fontPath(style.family, style.bold, style.italic).let { path -> bundledFonts.getOrPut(path) { Font(path) } }
+
+    /**
+     * True when the document's own font has every needed letter. Its character map is checked against
+     * the widths of letters already on the page, because subset fonts sometimes carry a wrong map.
+     */
+    private fun canReuse(group: List<StyledChar>, sample: List<Glyph>): Boolean {
+        val look = group.first().look
+        if (look.style.fontName.isEmpty()) return false
+        val font = look.font
+        if (group.any { it.c > 32 && font.encodeCharacter(it.c) == 0 }) return false
+        val known = sample.filter { it.c > 32 && it.font.name == font.name }
+        if (known.isEmpty()) return false
+        return known.all { g ->
+            val glyph = font.encodeCharacter(g.c)
+            glyph != 0 && abs(font.advanceGlyph(glyph) * g.size - g.quad.ul.distanceTo(g.quad.ur)) < g.size * 0.05f
+        }
+    }
+
+    private fun removeGlyphs(page: Int, glyphs: List<Glyph>) {
+        // Spaces MuPDF made up from a gap have no glyph that could be removed.
+        val quads = glyphs.filter { it.isReal }.map { g ->
+            // A sliver through the middle of each letter: enough to hit it, too small to touch its neighbours.
+            val ul = g.quad.ul
+            val ll = g.quad.ll
+            val along = g.quad.ur - ul
+            val down = ll - ul
+            fun at(u: Float, v: Float) = PPoint(ul.x + along.x * u + down.x * v, ul.y + along.y * u + down.y * v)
+            PQuad(at(0.35f, 0.48f), at(0.65f, 0.48f), at(0.35f, 0.52f), at(0.65f, 0.52f))
+        }
+        if (quads.isEmpty()) return
+        val pdfPage = session.pdfPage(page)
+        val before = annotationObjects(pdfPage)
+        val mark = pdfPage.createAnnotation(PDFAnnotation.TYPE_REDACT)
+        mark.setQuadPoints(quads.map { it.toFitz() }.toTypedArray())
+        mark.applyRedaction(false, PDFPage.REDACT_IMAGE_NONE, PDFPage.REDACT_LINE_ART_NONE, PDFPage.REDACT_TEXT_REMOVE)
+        restoreAnnotations(pdfPage, before)
+    }
+
+    private fun annotationObjects(page: PDFPage): List<PDFObject> {
+        val annots = page.`object`.get("Annots")
+        return if (annots.isArray) List(annots.size()) { annots.get(it) } else emptyList()
+    }
+
+    /** Redaction also drops links and text boxes above the text. Editing a word must not do that. */
+    private fun restoreAnnotations(page: PDFPage, before: List<PDFObject>) {
+        val left = annotationObjects(page).map { it.toString() }.toHashSet()
+        val lost = before.filter { it.toString() !in left }
+        if (lost.isEmpty()) return
+        val annots = page.`object`.get("Annots")
+        lost.forEach(annots::append)
+    }
+
+    private companion object {
+        const val SPACE = 0.25f
+        val MONO_NAMES = listOf("courier", "mono", "consol", "menlo", "cmtt")
+        val SANS_NAMES = listOf(
+            "sans", "arial", "helvetica", "inter", "roboto", "calibri", "verdana", "tahoma", "trebuchet", "segoe", "lato",
+            "montserrat", "poppins", "ubuntu", "raleway", "oswald", "futura", "gotham", "carlito", "myriad", "aptos", "cmss",
+        )
+        val SERIF_NAMES = listOf("times", "serif", "roman", "georgia", "garamond", "cambria", "cmr", "minion", "palatino", "book", "caladea")
+        /** FZ_STEXT_SYNTHETIC: not in the file, added by MuPDF. */
+        const val SYNTHETIC = 4
+        val LIST_ITEM = Regex("""^\s*([•◦‣▪■●○–—*-]|\(?(\d{1,3}|\p{L})[.)])\s""")
+    }
+}
