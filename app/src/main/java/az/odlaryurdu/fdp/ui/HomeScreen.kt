@@ -2,7 +2,6 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -198,7 +197,7 @@ private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRem
                     Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 }
                 Text(
-                    if (System.currentTimeMillis() - e.openedAt < DateUtils.MINUTE_IN_MILLIS) stringResource(R.string.just_now) else DateUtils.getRelativeTimeSpanString(e.openedAt).toString(),
+                    timeAgo(e.openedAt),
                     Modifier.padding(top = 2.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 if (e.pageCount > 0) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     LinearProgressIndicator({ (e.page + 1f) / e.pageCount }, Modifier.weight(1f), drawStopIndicator = {})

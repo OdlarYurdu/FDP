@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,8 +95,8 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
     LaunchedEffect(model.pageCount) { selected = selected.filter { it < model.pageCount }.toSet() }
     BackHandler { if (selected.isNotEmpty()) selected = emptySet() else onClose() }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.sideInsetsPadding().background(MaterialTheme.colorScheme.surface)) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (selected.isEmpty()) IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onClose)

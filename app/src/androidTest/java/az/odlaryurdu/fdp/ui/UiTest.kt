@@ -207,9 +207,18 @@ class UiTest {
             assertEquals(4, onMain { model.currentPage })
             shot("08-landscape")
             press(R.string.more)
+            // The menu is taller than the screen now.
+            val item = find(By.text(s(R.string.share))).visibleCenter
+            device.swipe(item.x, device.displayHeight * 3 / 4, item.x, device.displayHeight / 5, 30)
             tap(R.string.properties)
             find(By.text("210 × 297 mm"))
             device.pressBack()
+            device.wait(Until.gone(By.text("210 × 297 mm")), TIMEOUT)
+            tap(R.string.bar_tools)
+            tap(R.string.tool_pages)
+            find(By.desc(s(R.string.page_n, 5)))
+            shot("09-landscape-pages")
+            press(R.string.back)
         } finally {
             device.setOrientationNatural()
             device.unfreezeRotation()

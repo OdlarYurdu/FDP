@@ -207,7 +207,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val showChrome = chrome || annotating || model.tool != Tool.VIEW || searching
     SystemBars(showChrome || overlay != Overlay.NONE)
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().sideInsetsPadding()) {
         val wide = maxWidth >= 840.dp
         val top = with(density) { WindowInsets.statusBars.getTop(this) + BAR_HEIGHT.toPx() }
         val bottom = with(density) { WindowInsets.navigationBars.getBottom(this) + BAR_HEIGHT.toPx() }

@@ -8,14 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -43,6 +38,7 @@ import az.odlaryurdu.fdp.ui.HomeScreen
 import az.odlaryurdu.fdp.ui.ReaderScreen
 import az.odlaryurdu.fdp.ui.ScanScreen
 import az.odlaryurdu.fdp.ui.SettingsScreen
+import az.odlaryurdu.fdp.ui.sideInsetsPadding
 
 class MainActivity : ComponentActivity() {
     private val app: AppModel by viewModels()
@@ -58,9 +54,12 @@ class MainActivity : ComponentActivity() {
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) { for (m in app.messages) snackbar.showSnackbar(getString(m.text, *m.args)) }
-                Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }, color = MaterialTheme.colorScheme.surface) {
-                    // Beside the content there may be a camera hole or, in landscape, the navigation buttons.
-                    Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                val scheme = MaterialTheme.colorScheme
+                // Also seen beside the content in landscape, where it continues the bars.
+                val background = if (app.screen == Screen.READER || app.screen == Screen.SCAN) scheme.surfaceContainer else scheme.surface
+                Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }, color = background) {
+                    // The reader does this itself, because a presentation covers the whole screen.
+                    Box(if (app.screen == Screen.READER) Modifier else Modifier.sideInsetsPadding()) {
                         when (app.screen) {
                             Screen.HOME -> HomeScreen(app)
                             Screen.READER -> app.reader?.let { key(it) { ReaderScreen(app, it) } }

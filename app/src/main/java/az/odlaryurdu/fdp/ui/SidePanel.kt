@@ -1,6 +1,5 @@
 package az.odlaryurdu.fdp.ui
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -286,7 +285,7 @@ private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 )
             }
-            val date = if (a.modifiedAt > 0) DateUtils.getRelativeTimeSpanString(a.modifiedAt).toString() else ""
+            val date = if (a.modifiedAt > 0) timeAgo(a.modifiedAt) else ""
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.padding(start = 16.dp).size(12.dp).clip(CircleShape).background(a.color?.let { Color(it or 0xFF000000.toInt()) } ?: MaterialTheme.colorScheme.outline))
                 Box(Modifier.weight(1f)) {
