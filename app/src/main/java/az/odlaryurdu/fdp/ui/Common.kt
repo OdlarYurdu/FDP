@@ -54,6 +54,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -80,7 +81,16 @@ val PALETTE = listOf(
 
 @Composable
 fun ColorRow(selected: Int?, onSelect: (Int?) -> Unit, modifier: Modifier = Modifier, allowNone: Boolean = false) {
-    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+    // A colour that is not in the palette, such as that of printed text, is offered first.
+    val other = remember { selected?.or(0xFF shl 24)?.takeIf { s -> PALETTE.none { (it.first xor s) and 0xFFFFFF == 0 } } }
+    val scroll = rememberScrollState()
+    val step = with(LocalDensity.current) { 46.dp.roundToPx() }
+    LaunchedEffect(Unit) {
+        val at = PALETTE.indexOfFirst { (argb, _) -> selected != null && (argb xor selected) and 0xFFFFFF == 0 }
+        if (at > 3) scroll.scrollTo((at - 2) * step)
+    }
+    Row(modifier.horizontalScroll(scroll), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        if (other != null) Dot(Color(other), stringResource(R.string.color_current), (selected ?: 0) and 0xFFFFFF == other and 0xFFFFFF) { onSelect(other) }
         if (allowNone) Dot(null, stringResource(R.string.color_none), selected == null) { onSelect(null) }
         PALETTE.forEach { (argb, name) ->
             Dot(Color(argb), stringResource(name), selected?.and(0xFFFFFF) == argb and 0xFFFFFF) { onSelect(argb) }
@@ -151,7 +161,7 @@ fun SwitchRow(@StringRes label: Int, checked: Boolean, onChange: (Boolean) -> Un
         headlineContent = { Text(stringResource(label)) },
         supportingContent = hint?.let { { Text(stringResource(it)) } },
         trailingContent = { Switch(checked, onChange) },
-        modifier = Modifier.clickable { onChange(!checked) },
+        modifier = Modifier.clickable { onChange(!checked) }.padding(horizontal = 8.dp),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }

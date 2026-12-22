@@ -11,16 +11,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
@@ -57,6 +62,7 @@ class MainActivity : ComponentActivity() {
                             Screen.ABOUT -> AboutScreen(app)
                             Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }
                         }
+                        RecoveryDialog(app)
                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = BAR_HEIGHT + 8.dp))
                     }
                 }
@@ -83,4 +89,17 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations) app.onBackground()
     }
+}
+
+/** Offered on any screen: the app may have been started to open another document. */
+@Composable
+private fun RecoveryDialog(app: AppModel) {
+    val r = app.recovered ?: return
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(stringResource(R.string.recover_title)) },
+        text = { Text(stringResource(R.string.recover_text, r.title)) },
+        confirmButton = { TextButton(app::restoreRecovered) { Text(stringResource(R.string.recover)) } },
+        dismissButton = { TextButton(app::discardRecovered) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) } },
+    )
 }

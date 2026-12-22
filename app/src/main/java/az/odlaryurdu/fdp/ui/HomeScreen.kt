@@ -157,15 +157,6 @@ fun HomeScreen(app: AppModel) {
             stringResource(if (own) R.string.delete else R.string.remove), { removing = null }, dangerous = own,
         ) { app.remove(e) }
     }
-    app.recovered?.let { r ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.recover_title)) },
-            text = { Text(stringResource(R.string.recover_text, r.title)) },
-            confirmButton = { androidx.compose.material3.TextButton(app::restoreRecovered) { Text(stringResource(R.string.recover)) } },
-            dismissButton = { androidx.compose.material3.TextButton(app::discardRecovered) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) } },
-        )
-    }
 }
 
 @Composable

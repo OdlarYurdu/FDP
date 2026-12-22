@@ -1,0 +1,430 @@
+package az.odlaryurdu.fdp.ui
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Point
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import az.odlaryurdu.fdp.AppModel
+import az.odlaryurdu.fdp.MainActivity
+import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.Screen
+import az.odlaryurdu.fdp.data.BundledFonts
+import az.odlaryurdu.fdp.engine.AnnotKind
+import az.odlaryurdu.fdp.engine.PdfSession
+import az.odlaryurdu.fdp.engine.Samples
+import az.odlaryurdu.fdp.engine.SearchOptions
+import az.odlaryurdu.fdp.reader.ColorMode
+import az.odlaryurdu.fdp.reader.Engine
+import az.odlaryurdu.fdp.reader.Images
+import az.odlaryurdu.fdp.reader.ReaderModel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.Locale
+
+/**
+ * Walks through the app like a user and keeps a picture of every step.
+ * Runner argument "locale" chooses the language of the app (Android 13+).
+ */
+@RunWith(AndroidJUnit4::class)
+class UiTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val arguments = InstrumentationRegistry.getArguments()
+    private val device = UiDevice.getInstance(instrumentation)
+    private val target: Context = instrumentation.targetContext
+    private val shots = File(arguments.getString("additionalTestOutputDir") ?: target.getExternalFilesDir("shots")!!.path).apply { mkdirs() }
+    private val language = arguments.getString("locale") ?: "en"
+    private val strings = target.createConfigurationContext(Configuration(target.resources.configuration).apply { setLocale(Locale.forLanguageTag(language)) })
+    private lateinit var app: AppModel
+    private val model: ReaderModel get() = app.reader!!
+
+    @Before fun prepare() {
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+        if (Build.VERSION.SDK_INT >= 33) device.executeShellCommand("cmd locale set-app-locales ${target.packageName} --locales $language")
+        File(target.filesDir, "recovery").listFiles()?.forEach { it.delete() }
+    }
+
+    @After fun finish() {
+        instrumentation.runOnMainSync {
+            Stage.entries.flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.forEach { it.finishAndRemoveTask() }
+        }
+        instrumentation.waitForIdleSync()
+    }
+
+    // ---- Helpers ------------------------------------------------------------------------------
+
+    private fun s(id: Int, vararg args: Any) = strings.getString(id, *args)
+
+    private fun find(what: BySelector): UiObject2 =
+        device.wait(Until.findObject(what), TIMEOUT) ?: run {
+            shot("missing")
+            throw AssertionError("Not on screen: $what")
+        }
+
+    private fun tap(id: Int) = find(By.text(s(id))).click()
+    private fun press(id: Int) = find(By.desc(s(id))).click()
+    private fun shot(name: String) {
+        device.waitForIdle(1500)
+        device.takeScreenshot(File(shots, "$language-$name.png"))
+    }
+
+    private fun until(what: String, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + TIMEOUT
+        while (!onMain(condition)) {
+            if (System.currentTimeMillis() > end) {
+                shot("timeout")
+                throw AssertionError("Timed out: $what")
+            }
+            Thread.sleep(100)
+        }
+    }
+
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        instrumentation.runOnMainSync { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
+
+    private fun start(intent: Intent) {
+        target.startActivity(intent.setClass(target, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        until("activity") {
+            val a = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+            if (a is MainActivity) app = ViewModelProvider(a)[AppModel::class.java]
+            a is MainActivity
+        }
+    }
+
+    private fun demoFile(name: String = "avionika.pdf") = File(target.cacheDir, name).also { f ->
+        instrumentation.context.assets.open(name).use { i -> f.outputStream().use { i.copyTo(it) } }
+    }
+
+    /** Hands [file] over like a file manager would. */
+    private fun open(file: File, title: String = "Avionika.pdf") {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, title)
+            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+        }
+        val uri: Uri = target.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+        target.contentResolver.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } }
+        start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        until("document") { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        find(By.text(s(R.string.bar_tools)))
+    }
+
+    /** Where [words] are on screen, in the demo document as it was opened. */
+    private fun at(words: String, page: Int): Point {
+        val r = runBlocking(Engine.dispatcher) {
+            PdfSession.open(demoFile(), fonts = BundledFonts(target)).run { search(page, words, SearchOptions()).first().quads.first().bounds.also { close() } }
+        }
+        return onMain {
+            val vp = model.viewport
+            val q = vp.toScreen(vp.visibleBoxes().first { it.page == page }, r)
+            Point(q.centerX.toInt(), ((q.y0 + q.y1) / 2).toInt())
+        }
+    }
+
+    private fun goTo(page: Int) {
+        onMain { model.goTo(page) }
+        until("page $page") { model.currentPage == page && model.scrollRequest == null }
+        device.waitForIdle(1500)
+    }
+
+    private fun annotations(page: Int) = runBlocking { model.annotationsOf(page) }
+
+    // ---- Tests --------------------------------------------------------------------------------
+
+    @Test fun reads() {
+        open(demoFile())
+        shot("01-reader")
+        tap(R.string.bar_contents)
+        find(By.textContains("Qaldırıcı"))
+        shot("02-contents")
+        press(R.string.panel_thumbnails)
+        shot("03-thumbnails")
+        press(R.string.panel_contents)
+        find(By.textStartsWith("3. Qald")).click()
+        until("chapter 3") { model.currentPage == 3 }
+        shot("04-chapter")
+
+        tap(R.string.bar_view)
+        shot("05-view")
+        tap(R.string.mode_night)
+        device.pressBack()
+        assertEquals(ColorMode.NIGHT, onMain { app.settings.colorMode })
+        shot("06-night")
+        onMain { app.settings.colorMode = ColorMode.NORMAL }
+
+        press(R.string.search)
+        find(By.clazz("android.widget.EditText")).text = "qüvvə"
+        until("search results") { model.search.hits.size > 10 && !model.search.running }
+        shot("07-search")
+        device.pressBack()
+        device.pressBack()
+    }
+
+    @Test fun turnsWithTheDevice() {
+        open(demoFile())
+        goTo(4)
+        try {
+            device.setOrientationLeft()
+            until("landscape") { model.viewport.width > model.viewport.height }
+            assertEquals(4, onMain { model.currentPage })
+            shot("08-landscape")
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
+    }
+
+    @Test fun annotates() {
+        open(demoFile())
+        goTo(1)
+        val word = at("qüvvə", 1)
+        device.swipe(word.x, word.y, word.x, word.y, 200)
+        find(By.desc(s(R.string.copy)))
+        shot("10-selection")
+        press(R.string.tool_highlight)
+        until("highlight") { model.canUndo && model.isDirty }
+
+        tap(R.string.bar_annotate)
+        press(R.string.tool_ink)
+        val a = at("Əsas anlayışlar", 1)
+        device.swipe(arrayOf(Point(a.x - 100, a.y), Point(a.x + 100, a.y + 60), Point(a.x + 300, a.y - 20), Point(a.x + 420, a.y + 40)), 12)
+        press(R.string.tool_rectangle)
+        val b = at("Ölçülər", 1)
+        device.drag(b.x + 60, b.y - 50, b.x + 500, b.y + 60, 20)
+        until("three annotations") { runBlocking { model.annotationsOf(1) }.size == 3 }
+        press(R.string.tool_arrow)
+        device.drag(b.x + 700, b.y + 200, b.x + 520, b.y + 40, 20)
+        shot("11-annotation-bar")
+        press(R.string.tool_text)
+        device.click(a.x + 250, a.y - 230)
+        find(By.clazz("android.widget.EditText")).text = "Yoxlanıldı: Əli"
+        shot("12-text-dialog")
+        tap(R.string.ok)
+        until("text box") { runBlocking { model.annotationsOf(1) }.any { it.kind == AnnotKind.FREE_TEXT && it.contents == "Yoxlanıldı: Əli" } }
+        press(R.string.done)
+        shot("13-annotated")
+        assertEquals(setOf(AnnotKind.HIGHLIGHT, AnnotKind.INK, AnnotKind.SQUARE, AnnotKind.LINE, AnnotKind.FREE_TEXT), annotations(1).map { it.kind }.toSet())
+
+        press(R.string.undo)
+        until("undo") { runBlocking { model.annotationsOf(1) }.none { it.kind == AnnotKind.FREE_TEXT } }
+        press(R.string.redo)
+        until("redo") { runBlocking { model.annotationsOf(1) }.any { it.kind == AnnotKind.FREE_TEXT } }
+
+        device.click(word.x, word.y)
+        find(By.desc(s(R.string.style))).click()
+        shot("14-style")
+        device.pressBack()
+
+        press(R.string.save)
+        until("saved") { !model.isDirty }
+        tap(R.string.bar_contents)
+        press(R.string.panel_annotations)
+        shot("15-annotation-list")
+        device.pressBack()
+    }
+
+    @Test fun editsPrintedText() {
+        open(demoFile())
+        goTo(1)
+        tap(R.string.bar_edit_text)
+        val p = at("bir neçə müstəqil", 1)
+        device.click(p.x, p.y)
+        val field = find(By.clazz("android.widget.EditText"))
+        shot("20-edit-sheet")
+        assertTrue(field.text, field.text.startsWith("Təyyarənin qanadı") || field.text.startsWith("Müasir"))
+        field.click()
+        shot("21-edit-keyboard")
+        field.text = field.text.replace("bir neçə müstəqil", "yeddi müstəqil və etibarlı")
+        device.pressBack()
+        find(By.text(s(R.string.apply))).click()
+        until("new text") { model.textEdit == null && model.isDirty }
+        val text = runBlocking { model.plainText(1) }.replace(Regex("\\s+"), " ")
+        assertTrue(text, "yeddi müstəqil və etibarlı mənbədən" in text)
+        shot("22-edited")
+        tap(R.string.done)
+        press(R.string.save)
+        until("saved") { !model.isDirty }
+    }
+
+    @Test fun managesPages() {
+        open(demoFile())
+        tap(R.string.bar_tools)
+        shot("30-tools")
+        tap(R.string.tool_pages)
+        find(By.desc(s(R.string.page_n, 2))).click()
+        find(By.desc(s(R.string.page_n, 3))).click()
+        shot("31-pages-selected")
+        press(R.string.rotate_right)
+        until("rotated") { model.pageSizes[1].width > model.pageSizes[1].height && model.pageSizes[2].width > model.pageSizes[2].height }
+        press(R.string.delete)
+        find(By.text(s(R.string.delete))).click()
+        until("deleted") { model.pageCount == 9 }
+
+        // Hold the first page and drop it on the third.
+        val from = find(By.desc(s(R.string.page_n, 1))).visibleCenter
+        val to = find(By.desc(s(R.string.page_n, 3))).visibleCenter
+        device.swipe(arrayOf(from, from, from, Point((from.x + to.x) / 2, to.y), to, to), 60)
+        until("moved") { model.isDirty && !runBlocking { model.plainText(0) }.contains("Avionikanın əsasları") }
+        assertTrue(runBlocking { model.plainText(2) }.contains("Avionikanın əsasları"))
+        shot("32-pages-moved")
+        press(R.string.add_pages)
+        shot("33-add-pages")
+        tap(R.string.blank_page)
+        until("blank page") { model.pageCount == 10 }
+        press(R.string.back)
+        find(By.text(s(R.string.bar_tools)))
+        press(R.string.undo)
+        until("undo") { model.pageCount == 9 }
+    }
+
+    @Test fun signsAndRecognizesText() {
+        open(demoFile())
+        tap(R.string.bar_tools)
+        tap(R.string.signature)
+        val pad = find(By.res("signature-pad")).visibleBounds
+        fun p(x: Float, y: Float) = Point((pad.left + pad.width() * x).toInt(), (pad.top + pad.height() * y).toInt())
+        device.swipe(arrayOf(p(.2f, .6f), p(.3f, .2f), p(.35f, .7f), p(.45f, .4f), p(.55f, .65f), p(.7f, .35f), p(.85f, .6f)), 8)
+        shot("40-signature")
+        tap(R.string.place)
+        until("signature") { runBlocking { model.annotationsOf(0) }.any { it.kind == AnnotKind.STAMP } }
+        shot("41-signature-placed")
+
+        // A page that is only a picture.
+        val image = Bitmap.createBitmap(1240, 700, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 60f }
+            android.graphics.Canvas(this).apply {
+                drawText("Salam dünya, bu səhifə şəkildir", 80f, 200f, paint)
+                drawText("Aviation electronics 2026", 80f, 320f, paint)
+            }
+        }
+        onMain { app.closeReader(); app.createFromPictures("Skan.pdf", listOf(Images.encode(image))) }
+        until("new document") { app.reader?.phase == ReaderModel.Phase.Ready }
+        assertTrue(runBlocking { model.plainText(0) }.isBlank())
+        tap(R.string.bar_tools)
+        tap(R.string.tool_ocr)
+        shot("42-ocr")
+        tap(R.string.start)
+        until("recognized") { model.isDirty && model.busy == null }
+        val text = runBlocking { model.plainText(0) }
+        assertTrue(text, "Salam" in text && "dünya" in text && "səhifə" in text && "electronics" in text)
+        shot("43-ocr-done")
+    }
+
+    @Test fun fillsAForm() {
+        open(Samples.form(File(target.cacheDir, "form.pdf")), "Form.pdf")
+        fun field(index: Int) = onMain {
+            val f = model.pageInfo[0]!!.fields[index]
+            model.viewport.toScreen(model.viewport.layout.boxOf(0), f.rect).let { Point(it.centerX.toInt(), ((it.y0 + it.y1) / 2).toInt()) }
+        }
+        until("form fields") { model.pageInfo[0]?.fields?.size == 3 }
+        field(0).let { device.click(it.x, it.y) }
+        find(By.clazz("android.widget.EditText")).text = "Əli Şükürov"
+        tap(R.string.ok)
+        until("name") { model.pageInfo[0]?.fields?.get(0)?.value == "Əli Şükürov" }
+        field(1).let { device.click(it.x, it.y) }
+        until("check box") { model.pageInfo[0]?.fields?.get(1)?.value == "Yes" }
+        field(2).let { device.click(it.x, it.y) }
+        shot("50-form-list")
+        find(By.text("Gəncə")).click()
+        until("city") { model.pageInfo[0]?.fields?.get(2)?.value == "Gəncə" }
+        shot("51-form")
+    }
+
+    @Test fun protectsWithAPassword() {
+        open(demoFile())
+        press(R.string.more)
+        shot("60-menu")
+        tap(R.string.properties)
+        shot("61-properties")
+        device.pressBack()
+        press(R.string.more)
+        tap(R.string.password)
+        find(By.clazz("android.widget.EditText")).text = "gizli"
+        shot("62-password")
+        tap(R.string.password_set)
+        until("encrypted") { model.isEncrypted && model.busy == null }
+        val uri = onMain { model.uri }
+        onMain { app.closeReader(); app.open(uri) }
+        until("password question") { app.reader?.phase is ReaderModel.Phase.Password }
+        shot("63-locked")
+        find(By.clazz("android.widget.EditText")).text = "gizli"
+        tap(R.string.ok)
+        until("unlocked") { model.phase == ReaderModel.Phase.Ready }
+        assertEquals(11, onMain { model.pageCount })
+    }
+
+    @Test fun presentsAndShowsOtherScreens() {
+        open(demoFile())
+        tap(R.string.bar_tools)
+        tap(R.string.presentation)
+        find(By.desc(s(R.string.next))).click()
+        find(By.desc(s(R.string.next))).click()
+        find(By.desc(s(R.string.page_of, 3, 11)))
+        shot("70-presentation")
+        press(R.string.close)
+        until("same page") { model.currentPage == 2 }
+        press(R.string.back)
+        until("home") { app.screen == Screen.HOME }
+        assertNotNull(find(By.text("Avionika.pdf")))
+        shot("71-home")
+        press(R.string.settings)
+        shot("72-settings")
+        find(By.text(s(R.string.about_app))).click()
+        shot("73-about")
+        device.pressBack()
+        device.pressBack()
+        tap(R.string.scan)
+        shot("74-scan")
+        device.pressBack()
+        assertFalse(onMain { app.reader != null })
+    }
+
+    @Test fun recoversUnsavedWork() {
+        open(demoFile())
+        goTo(1)
+        val word = at("qüvvə", 1)
+        device.swipe(word.x, word.y, word.x, word.y, 200)
+        press(R.string.tool_underline)
+        until("changed") { model.isDirty }
+        device.pressHome()
+        until("snapshot") { File(target.filesDir, "recovery/info.json").exists() }
+        finish()
+        start(Intent(Intent.ACTION_MAIN))
+        find(By.text(s(R.string.recover)))
+        shot("80-recover")
+        tap(R.string.recover)
+        until("recovered") { app.reader?.phase == ReaderModel.Phase.Ready && model.isDirty }
+        assertEquals(AnnotKind.UNDERLINE, annotations(1).single().kind)
+    }
+
+    private companion object {
+        const val TIMEOUT = 20_000L
+    }
+}

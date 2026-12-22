@@ -33,6 +33,7 @@
     <string name="color_black">Black</string>
     <string name="color_blue">Blue</string>
     <string name="color_brown">Brown</string>
+    <string name="color_current">Current color</string>
     <string name="color_cyan">Cyan</string>
     <string name="color_gray">Gray</string>
     <string name="color_green">Green</string>
