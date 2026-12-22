@@ -373,7 +373,7 @@ fun InfoSheet(model: ReaderModel, onDismiss: () -> Unit) {
         line(R.string.info_pages, "${i.pageCount}")
         line(R.string.info_size, "%.0f × %.0f mm".format(i.widthPt * 25.4f / 72, i.heightPt * 25.4f / 72))
         line(R.string.info_format, i.format)
-        line(R.string.info_security, i.encryption)
+        line(R.string.info_security, if (i.encryption == "None") stringResource(R.string.security_none) else i.encryption)
         line(R.string.info_creator, i.creator)
         line(R.string.info_producer, i.producer)
         line(R.string.info_created, pdfDate(i.created))

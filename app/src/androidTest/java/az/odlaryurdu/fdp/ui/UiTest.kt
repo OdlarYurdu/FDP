@@ -88,6 +88,8 @@ class UiTest {
     private fun tap(id: Int) = find(By.text(s(id))).click()
     private fun press(id: Int) = find(By.desc(s(id))).click()
     private fun shot(name: String) {
+        // Panels and sheets slide in, and thumbnails are drawn a moment later.
+        Thread.sleep(900)
         device.waitForIdle(1500)
         device.takeScreenshot(File(shots, "$language-$name.png"))
     }
@@ -133,6 +135,8 @@ class UiTest {
         start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         until("document") { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
         find(By.text(s(R.string.bar_tools)))
+        // The app may know the file from another test and continue where that one stopped.
+        if (onMain { model.currentPage != 0 }) goTo(0)
     }
 
     /** Where [words] are on screen, in the demo document as it was opened. */
@@ -164,6 +168,7 @@ class UiTest {
         find(By.textContains("Qaldırıcı"))
         shot("02-contents")
         press(R.string.panel_thumbnails)
+        find(By.desc(s(R.string.page_n, 2)))
         shot("03-thumbnails")
         press(R.string.panel_contents)
         find(By.textStartsWith("3. Qald")).click()
@@ -214,6 +219,9 @@ class UiTest {
         press(R.string.tool_ink)
         val a = at("Əsas anlayışlar", 1)
         device.swipe(arrayOf(Point(a.x - 100, a.y), Point(a.x + 100, a.y + 60), Point(a.x + 300, a.y - 20), Point(a.x + 420, a.y + 40)), 12)
+        // The bar has more tools than fit on a phone.
+        val bar = find(By.desc(s(R.string.tool_ink))).visibleCenter
+        device.swipe(device.displayWidth * 3 / 4, bar.y, device.displayWidth / 5, bar.y, 30)
         press(R.string.tool_rectangle)
         val b = at("Ölçülər", 1)
         device.drag(b.x + 60, b.y - 50, b.x + 500, b.y + 60, 20)
@@ -221,6 +229,7 @@ class UiTest {
         press(R.string.tool_arrow)
         device.drag(b.x + 700, b.y + 200, b.x + 520, b.y + 40, 20)
         shot("11-annotation-bar")
+        device.swipe(device.displayWidth / 5, bar.y, device.displayWidth * 3 / 4, bar.y, 30)
         press(R.string.tool_text)
         device.click(a.x + 250, a.y - 230)
         find(By.clazz("android.widget.EditText")).text = "Yoxlanıldı: Əli"
