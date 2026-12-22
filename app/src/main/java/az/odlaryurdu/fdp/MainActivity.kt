@@ -1,0 +1,86 @@
+package az.odlaryurdu.fdp
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import az.odlaryurdu.fdp.ui.AboutScreen
+import az.odlaryurdu.fdp.ui.BAR_HEIGHT
+import az.odlaryurdu.fdp.ui.FdpTheme
+import az.odlaryurdu.fdp.ui.HomeScreen
+import az.odlaryurdu.fdp.ui.ReaderScreen
+import az.odlaryurdu.fdp.ui.ScanScreen
+import az.odlaryurdu.fdp.ui.SettingsScreen
+
+class MainActivity : ComponentActivity() {
+    private val app: AppModel by viewModels()
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        // After a rotation the document is still open; the intent must not open it again.
+        if (savedInstanceState == null) handle(intent)
+        setContent {
+            FdpTheme(app.settings) {
+                val snackbar = remember { SnackbarHostState() }
+                LaunchedEffect(Unit) { for (m in app.messages) snackbar.showSnackbar(getString(m.text, *m.args)) }
+                Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }, color = MaterialTheme.colorScheme.surface) {
+                    Box {
+                        when (app.screen) {
+                            Screen.HOME -> HomeScreen(app)
+                            Screen.READER -> app.reader?.let { key(it) { ReaderScreen(app, it) } }
+                            Screen.SETTINGS -> SettingsScreen(app)
+                            Screen.ABOUT -> AboutScreen(app)
+                            Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }
+                        }
+                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = BAR_HEIGHT + 8.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent) {
+        val uri: Uri? = when (intent.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        // Another app must not make this one open its own private files.
+        if (uri != null && (uri.scheme == "content" && uri.authority != "$packageName.files")) app.open(uri)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) app.onBackground()
+    }
+}

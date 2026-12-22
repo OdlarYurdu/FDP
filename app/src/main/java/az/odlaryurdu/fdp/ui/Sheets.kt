@@ -1,0 +1,416 @@
+package az.odlaryurdu.fdp.ui
+
+import android.content.ClipData
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LayersClear
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import az.odlaryurdu.fdp.AppModel
+import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.engine.DocumentInfo
+import az.odlaryurdu.fdp.engine.DocumentSaver
+import az.odlaryurdu.fdp.engine.Encryption
+import az.odlaryurdu.fdp.engine.FieldKind
+import az.odlaryurdu.fdp.engine.FontFamily
+import az.odlaryurdu.fdp.engine.FormField
+import az.odlaryurdu.fdp.engine.StyleOverride
+import az.odlaryurdu.fdp.reader.ColorMode
+import az.odlaryurdu.fdp.reader.FitMode
+import az.odlaryurdu.fdp.reader.Ocr
+import az.odlaryurdu.fdp.reader.PageFlow
+import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.reader.STAMP_NAMES
+import az.odlaryurdu.fdp.reader.TextEdit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+private fun <T> Choice(options: List<Pair<T, Int>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
+    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+        options.forEachIndexed { i, (value, label) ->
+            SegmentedButton(value == selected, { onSelect(value) }, SegmentedButtonDefaults.itemShape(i, options.size), icon = {}) {
+                Text(stringResource(label), maxLines = 1)
+            }
+        }
+    }
+}
+
+// ---- View -------------------------------------------------------------------------------------
+
+fun ColorMode.label(): Int = when (this) {
+    ColorMode.NORMAL -> R.string.mode_normal
+    ColorMode.PAPER -> R.string.mode_paper
+    ColorMode.SEPIA -> R.string.mode_sepia
+    ColorMode.GREEN -> R.string.mode_green
+    ColorMode.NIGHT -> R.string.mode_night
+    ColorMode.INVERT -> R.string.mode_invert
+    ColorMode.GRAYSCALE -> R.string.mode_gray
+    ColorMode.HIGH_CONTRAST -> R.string.mode_contrast
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ViewSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stringResource(R.string.bar_view)) {
+    val s = model.settings
+    SheetSection(R.string.page_colors)
+    FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp), Arrangement.spacedBy(4.dp)) {
+        ColorMode.entries.forEach { m ->
+            val name = stringResource(m.label())
+            val on = m == s.colorMode
+            Column(
+                Modifier.width(80.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.RadioButton) { s.colorMode = m }
+                    .semantics(mergeDescendants = true) { selected = on }.padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(m.paper)
+                        .border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                    Alignment.Center,
+                ) {
+                    Text("Aə", color = if (m.isDark) Color(0xFFE3E3E6) else if (m == ColorMode.GRAYSCALE) Color.Gray else Color.Black, fontSize = 15.sp, fontWeight = if (m == ColorMode.HIGH_CONTRAST) FontWeight.Black else FontWeight.Medium)
+                }
+                Text(name, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+        }
+    }
+    SheetSection(R.string.page_layout)
+    Choice(listOf(PageFlow.SINGLE to R.string.flow_single, PageFlow.FACING to R.string.flow_facing, PageFlow.FACING_COVER to R.string.flow_cover), s.flow) {
+        s.flow = it
+        model.relayout()
+    }
+    SheetSection(R.string.fit)
+    Choice(listOf(FitMode.WIDTH to R.string.fit_width, FitMode.PAGE to R.string.fit_page), if (s.fit == FitMode.PAGE) FitMode.PAGE else FitMode.WIDTH) { model.setFit(it) }
+    SwitchRow(R.string.continuous, s.continuous, {
+        s.continuous = it
+        // One page at a time is best seen whole.
+        model.setFit(if (it) FitMode.WIDTH else FitMode.PAGE)
+        model.relayout()
+    }, R.string.continuous_hint)
+    SwitchRow(R.string.trim, s.trimMargins, { s.trimMargins = it; model.relayout() }, R.string.trim_hint)
+    SwitchRow(R.string.rtl, s.rtl, { s.rtl = it; model.relayout() })
+}
+
+// ---- Tools ------------------------------------------------------------------------------------
+
+enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, READ_ALOUD, PRESENTATION, COPY_AREA, REDACT, APPLY_REDACTIONS, FLATTEN }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction) -> Unit) = Sheet(onDismiss, stringResource(R.string.bar_tools)) {
+    @Composable
+    fun tile(icon: ImageVector, label: Int, action: ToolAction, enabled: Boolean = true) {
+        val alpha = if (enabled) 1f else 0.38f
+        Column(
+            Modifier.width(100.dp).heightIn(min = 92.dp).clip(RoundedCornerShape(16.dp)).clickable(enabled, role = Role.Button) { onAction(action) }.padding(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = alpha)), Alignment.Center) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = alpha))
+            }
+            Text(
+                stringResource(label), Modifier.padding(top = 6.dp), MaterialTheme.colorScheme.onSurface.copy(alpha = alpha), style = MaterialTheme.typography.labelMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2,
+            )
+        }
+    }
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.SpaceEvenly, Arrangement.spacedBy(8.dp)) {
+        tile(Icons.Rounded.AutoStories, R.string.tool_pages, ToolAction.PAGES, model.canEdit)
+        tile(Icons.Rounded.Draw, R.string.signature, ToolAction.SIGNATURE, model.canAnnotate)
+        tile(Icons.Rounded.AddPhotoAlternate, R.string.tool_image, ToolAction.IMAGE, model.canAnnotate)
+        tile(Icons.Rounded.DocumentScanner, R.string.tool_ocr, ToolAction.OCR, model.canEdit)
+        tile(Icons.AutoMirrored.Rounded.VolumeUp, R.string.read_aloud, ToolAction.READ_ALOUD)
+        tile(Icons.Rounded.Slideshow, R.string.presentation, ToolAction.PRESENTATION)
+        tile(Icons.Rounded.Crop, R.string.tool_area, ToolAction.COPY_AREA, model.canCopy)
+        tile(Icons.Rounded.VisibilityOff, R.string.tool_redact, ToolAction.REDACT, model.canEdit)
+        tile(Icons.Rounded.LayersClear, R.string.redact_apply, ToolAction.APPLY_REDACTIONS, model.canEdit)
+        tile(Icons.Rounded.Layers, R.string.flatten, ToolAction.FLATTEN, model.canEdit)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StampSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stringResource(R.string.tool_stamp)) {
+    Text(stringResource(R.string.hint_stamp), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyMedium)
+    FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+        STAMP_NAMES.forEach { name ->
+            // Stamps are printed in English in the document, in any reader.
+            FilterChip(name == model.settings.lastStamp, { model.settings.lastStamp = name; onDismiss() }, { Text(name.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ").uppercase(Locale.ROOT)) })
+        }
+    }
+}
+
+@Composable
+fun OcrSheet(app: AppModel, model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stringResource(R.string.tool_ocr)) {
+    var chosen by remember { mutableStateOf(setOf("aze", "eng")) }
+    var all by remember { mutableStateOf(true) }
+    Text(stringResource(R.string.ocr_text), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyMedium)
+    SheetSection(R.string.ocr_languages)
+    Row(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
+        Ocr.LANGUAGES.forEach { l ->
+            val name = when (l) {
+                "aze" -> R.string.lang_az
+                "tur" -> R.string.lang_tr
+                else -> R.string.lang_en
+            }
+            FilterChip(l in chosen, { chosen = if (l in chosen) chosen - l else chosen + l }, { Text(stringResource(name)) })
+        }
+    }
+    SheetSection(R.string.ocr_pages)
+    Choice(listOf(true to R.string.all_pages, false to R.string.this_page), all) { all = it }
+    Button(
+        {
+            onDismiss()
+            model.recognizeText(app.ocr, Ocr.LANGUAGES.filter(chosen::contains), if (all) (0 until model.pageCount).toList() else listOf(model.currentPage))
+        },
+        Modifier.fillMaxWidth().padding(24.dp, 20.dp, 24.dp, 0.dp), enabled = chosen.isNotEmpty(),
+    ) { Text(stringResource(R.string.start)) }
+}
+
+// ---- Editing printed text ---------------------------------------------------------------------
+
+@Composable
+fun TextEditSheet(model: ReaderModel, edit: TextEdit) {
+    var whole by remember(edit) { mutableStateOf(true) }
+    val target = if (whole) edit.paragraph else edit.line
+    var text by remember(edit, whole) { mutableStateOf(target.text.trimEnd()) }
+    var style by remember(edit) { mutableStateOf(StyleOverride()) }
+    val now = target.style
+    Sheet({ model.textEdit = null }, stringResource(R.string.bar_edit_text)) {
+        Column(Modifier.padding(horizontal = 24.dp).imePadding(), Arrangement.spacedBy(8.dp)) {
+            if (edit.line.canEditParagraph) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(whole, { whole = true }, { Text(stringResource(R.string.edit_paragraph)) })
+                FilterChip(!whole, { whole = false }, { Text(stringResource(R.string.edit_line)) })
+            }
+            val bold = style.bold ?: now.bold
+            val italic = style.italic ?: now.italic
+            OutlinedTextField(
+                text, { text = it }, Modifier.fillMaxWidth().heightIn(max = 260.dp).testTag("text-edit"),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+                    fontFamily = when (style.family ?: now.family) {
+                        FontFamily.SANS -> androidx.compose.ui.text.font.FontFamily.SansSerif
+                        FontFamily.SERIF -> androidx.compose.ui.text.font.FontFamily.Serif
+                        FontFamily.MONO -> androidx.compose.ui.text.font.FontFamily.Monospace
+                    },
+                ),
+                supportingText = { Text(now.fontName.substringAfter('+') + " · " + points(now.size)) },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconToggleButton(bold, { style = style.copy(bold = it.takeIf { v -> v != now.bold }) }) { Icon(Icons.Rounded.FormatBold, stringResource(R.string.bold)) }
+                IconToggleButton(italic, { style = style.copy(italic = it.takeIf { v -> v != now.italic }) }) { Icon(Icons.Rounded.FormatItalic, stringResource(R.string.italic)) }
+                listOf(FontFamily.SANS to R.string.font_sans, FontFamily.SERIF to R.string.font_serif, FontFamily.MONO to R.string.font_mono).forEach { (f, name) ->
+                    FilterChip((style.family ?: now.family) == f, { style = style.copy(family = f.takeIf { it != now.family }) }, { Text(stringResource(name)) })
+                }
+            }
+            ColorRow(style.color ?: now.color, { style = style.copy(color = it!!.and(0xFFFFFF).takeIf { c -> c != now.color }) })
+            ValueSlider(R.string.text_size, style.size ?: now.size, 4f..maxOf(72f, now.size), ::points) { v ->
+                style = style.copy(size = v.takeIf { kotlin.math.abs(it - now.size) > 0.25f }?.let { (it * 2).roundToInt() / 2f })
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                TextButton({ model.replaceText(target, "", StyleOverride()) }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+                TextButton({ model.textEdit = null }) { Text(stringResource(R.string.cancel)) }
+                Button({ model.replaceText(target, text, style) }) { Text(stringResource(R.string.apply)) }
+            }
+        }
+    }
+}
+
+// ---- Forms ------------------------------------------------------------------------------------
+
+@Composable
+fun FieldDialog(model: ReaderModel, field: FormField) {
+    val close = { model.openField = null }
+    val title = field.label.ifBlank { stringResource(R.string.form_field) }
+    if (field.kind == FieldKind.TEXT) {
+        PromptDialog(title, field.value, close, singleLine = !field.multiline, password = field.password, maxLength = field.maxLength) { model.fillField(field, it) }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                field.options.forEach { o ->
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { model.fillField(field, o) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(o == field.value, null, Modifier.padding(12.dp))
+                        Text(o)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+// ---- Document ---------------------------------------------------------------------------------
+
+@Composable
+fun PasswordDialog(model: ReaderModel, onDismiss: () -> Unit, onChange: (Encryption) -> Unit) {
+    var error by remember { mutableStateOf(false) }
+    PromptDialog(
+        stringResource(R.string.password), "", onDismiss, password = true, label = stringResource(R.string.password_new), allowEmpty = false,
+        error = if (error) stringResource(R.string.password_invalid) else null, confirm = stringResource(R.string.password_set),
+        extra = {
+            Text(stringResource(R.string.password_text), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+            if (model.isEncrypted) TextButton({ onDismiss(); onChange(Encryption.Remove) }) { Text(stringResource(R.string.password_remove)) }
+        },
+    ) {
+        if (DocumentSaver.isValidPassword(it)) {
+            onDismiss()
+            onChange(Encryption.Password(it))
+        } else {
+            error = true
+        }
+    }
+}
+
+@Composable
+fun InfoSheet(model: ReaderModel, onDismiss: () -> Unit) {
+    val info by produceState<DocumentInfo?>(null, model.changes) { value = model.info() }
+    var editing by remember { mutableStateOf(false) }
+    val i = info ?: return
+    Sheet(onDismiss, stringResource(R.string.properties)) {
+        if (editing) {
+            var title by remember { mutableStateOf(i.title) }
+            var author by remember { mutableStateOf(i.author) }
+            var subject by remember { mutableStateOf(i.subject) }
+            var keywords by remember { mutableStateOf(i.keywords) }
+            Column(Modifier.padding(horizontal = 24.dp).imePadding(), Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.info_title)) })
+                OutlinedTextField(author, { author = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.info_author)) })
+                OutlinedTextField(subject, { subject = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.info_subject)) })
+                OutlinedTextField(keywords, { keywords = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.info_keywords)) })
+                Button({ model.setInfo(title, author, subject, keywords); editing = false }, Modifier.align(Alignment.End)) { Text(stringResource(R.string.apply)) }
+            }
+            return@Sheet
+        }
+        @Composable
+        fun line(label: Int, value: String) {
+            if (value.isBlank()) return
+            Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp)) {
+                Text(stringResource(label), Modifier.width(120.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        line(R.string.info_file, model.title)
+        line(R.string.info_title, i.title)
+        line(R.string.info_author, i.author)
+        line(R.string.info_subject, i.subject)
+        line(R.string.info_keywords, i.keywords)
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+        line(R.string.info_pages, "${i.pageCount}")
+        line(R.string.info_size, "%.0f × %.0f mm".format(i.widthPt * 25.4f / 72, i.heightPt * 25.4f / 72))
+        line(R.string.info_format, i.format)
+        line(R.string.info_security, i.encryption)
+        line(R.string.info_creator, i.creator)
+        line(R.string.info_producer, i.producer)
+        line(R.string.info_created, pdfDate(i.created))
+        line(R.string.info_modified, pdfDate(i.modified))
+        if (model.canEdit) TextButton({ editing = true }, Modifier.padding(horizontal = 12.dp)) { Text(stringResource(R.string.edit)) }
+    }
+}
+
+/** "D:20250131120000Z" as a readable date; anything else is shown as it is. */
+fun pdfDate(raw: String): String {
+    val d = Regex("""D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?""").find(raw)?.groupValues ?: return raw
+    return listOf(d[3], d[2], d[1]).filter { it.isNotEmpty() }.joinToString(".") + if (d[5].isNotEmpty()) " ${d[4]}:${d[5]}" else ""
+}
+
+@Composable
+fun AreaDialog(app: AppModel, image: Bitmap, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboard.current
+    suspend fun file() = withContext(Dispatchers.IO) {
+        app.files.shareFile("fdp-area.png").also { f -> f.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.tool_area)) },
+        text = { Image(image.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 360.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant)) },
+        confirmButton = {
+            TextButton({
+                scope.launch {
+                    val uri = app.files.shareUri(file())
+                    clipboard.setClipEntry(ClipEntry(ClipData.newUri(context.contentResolver, "FDP", uri)))
+                    onDismiss()
+                }
+            }) { Text(stringResource(R.string.copy)) }
+        },
+        dismissButton = {
+            TextButton({ scope.launch { share(context, app.files.shareUri(file()), "image/png"); onDismiss() } }) { Text(stringResource(R.string.share)) }
+        },
+    )
+}

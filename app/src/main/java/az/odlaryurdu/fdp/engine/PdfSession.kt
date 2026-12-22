@@ -144,7 +144,9 @@ class PdfSession private constructor(
     }
 
     /** Page sizes in points. For PDF this reads only the page dictionaries, so it is fast on huge files. */
-    fun pageSizes(): List<PRect> = List(pageCount) { i -> pdf?.let { quickPageSize(it, i) } ?: loadedPageSize(i) }
+    fun pageSizes(): List<PRect> = List(pageCount, ::pageSize)
+
+    fun pageSize(index: Int): PRect = pdf?.let { quickPageSize(it, index) } ?: loadedPageSize(index)
 
     private fun loadedPageSize(index: Int): PRect = page(index).bounds.toPRect()
 

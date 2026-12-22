@@ -1,0 +1,784 @@
+package az.odlaryurdu.fdp.ui
+
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.splineBasedDecay
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.engine.AnnotInfo
+import az.odlaryurdu.fdp.engine.AnnotKind
+import az.odlaryurdu.fdp.engine.AnnotStyle
+import az.odlaryurdu.fdp.engine.PPoint
+import az.odlaryurdu.fdp.engine.PQuad
+import az.odlaryurdu.fdp.engine.PRect
+import az.odlaryurdu.fdp.reader.FitMode
+import az.odlaryurdu.fdp.reader.PageBitmap
+import az.odlaryurdu.fdp.reader.PageBox
+import az.odlaryurdu.fdp.reader.PageRenderer
+import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.reader.Tool
+import az.odlaryurdu.fdp.reader.Viewport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** What the finger is drawing right now, before it becomes part of the document. */
+private class LiveMark(val page: Int, val tool: Tool, val style: AnnotStyle, val points: List<PPoint>)
+
+/** The document: scrolls, zooms, and turns touches into reading or editing. */
+@Composable
+fun PageView(
+    model: ReaderModel,
+    topInset: Float,
+    bottomInset: Float,
+    colors: PageColors,
+    onLink: (String) -> Unit,
+    onTapEmpty: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val vp = model.viewport
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val motion = remember(model) { Motion(vp, scope, density) { model.settings.fit } }
+    var live by remember(model) { mutableStateOf<LiveMark?>(null) }
+    var dragRect by remember(model) { mutableStateOf<PRect?>(null) }
+    val link by rememberUpdatedState(onLink)
+    val tapEmpty by rememberUpdatedState(onTapEmpty)
+
+    LaunchedEffect(model) {
+        snapshotFlow { planFor(model, motion.moving) }.collect(model.renderer::update)
+    }
+    LaunchedEffect(model, topInset, bottomInset) { if (vp.width > 0) vp.resize(vp.width, vp.height, topInset, bottomInset) }
+    LaunchedEffect(model.scrollRequest) {
+        val r = model.scrollRequest ?: return@LaunchedEffect
+        motion.stop()
+        motion.goTo(r.page, r.target)
+        model.scrollRequest = null
+    }
+
+    val gestures = remember(model) {
+        PageGestures(
+            model, motion,
+            onLive = { live = it },
+            onDragRect = { dragRect = it },
+            onLink = { link(it) },
+            onTapEmpty = { tapEmpty() },
+            onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+        )
+    }
+
+    val description = pageDescription(model)
+    Canvas(
+        modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .testTag("page")
+            .semantics { contentDescription = description }
+            .onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }
+            .pointerInput(model) { awaitEachGesture { with(gestures) { run() } } }
+            .pointerInput(model) { scrollWheel(vp) },
+    ) {
+        drawRect(colors.desk)
+        if (!vp.isReady) return@Canvas
+        if (vp.continuous || vp.swipe == 0f) {
+            for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect)
+        } else {
+            // While turning, the next page slides in beside this one.
+            val shift = vp.swipe
+            translateBy(shift) { for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect) }
+            val other = motion.neighbour(shift)
+            if (other != null) {
+                val t = vp.transformFor(other)
+                translateBy(if (shift < 0) shift + size.width else shift - size.width) {
+                    for (box in vp.layout.rows[other].boxes) {
+                        val r = PRect(box.x * t.scale + t.ox, box.y * t.scale + t.oy, (box.x + box.w) * t.scale + t.ox, (box.y + box.h) * t.scale + t.oy)
+                        drawPaper(model, colors, box, r)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun pageDescription(model: ReaderModel): String {
+    val page = model.currentPage
+    val context = LocalContext.current
+    var text by remember(model) { mutableStateOf("") }
+    LaunchedEffect(page, model.changes) {
+        // Screen readers get the words of the page, not just its number.
+        val manager = context.getSystemService(AccessibilityManager::class.java)
+        text = if (manager?.isTouchExplorationEnabled == true && model.pageCount > 0) model.plainText(page).take(4000) else ""
+    }
+    return stringResource(R.string.page_of, page + 1, model.pageCount) + if (text.isEmpty()) "" else "\n$text"
+}
+
+private fun planFor(model: ReaderModel, moving: Boolean): PageRenderer.Plan {
+    val vp = model.viewport
+    if (!vp.isReady) return PageRenderer.Plan(emptyList(), emptyList(), true)
+    fun want(box: PageBox, visible: Boolean): PageRenderer.Want {
+        model.revision(box.page)
+        return PageRenderer.Want(
+            box.page, box.crop, vp.fitWidthScale * box.factor, vp.scale * box.factor, if (visible) vp.visiblePart(box) else null,
+        )
+    }
+    val boxes = vp.visibleBoxes()
+    val current = model.currentPage
+    val visible = boxes.sortedBy { abs(it.page - current) }.map { want(it, true) }
+    val rows = vp.layout.rows
+    val first = vp.layout.rowOf(boxes.firstOrNull()?.page ?: current).index
+    val last = vp.layout.rowOf(boxes.lastOrNull()?.page ?: current).index
+    val nearby = listOf(last + 1, first - 1, last + 2).mapNotNull(rows::getOrNull).flatMap { it.boxes }.map { want(it, false) }
+    return PageRenderer.Plan(visible, nearby, !moving)
+}
+
+// ---- Movement ---------------------------------------------------------------------------------
+
+/** Animated movement of the page. Any touch stops it. */
+private class Motion(
+    private val vp: Viewport, private val scope: CoroutineScope, private val density: Density, private val homeFit: () -> FitMode,
+) {
+    private var job: Job? = null
+    /** True while the view moves, by finger or on its own. */
+    var moving by mutableStateOf(false)
+
+    val isAnimating get() = job?.isActive == true
+
+    fun stop() {
+        job?.cancel()
+        job = null
+    }
+
+    private fun animate(block: suspend CoroutineScope.() -> Unit) {
+        stop()
+        moving = true
+        job = scope.launch {
+            block()
+            moving = false
+        }
+    }
+
+    fun fling(vx: Float, vy: Float) = animate {
+        val decay = splineBasedDecay<Float>(density)
+        coroutineScope {
+            launch {
+                var last = 0f
+                AnimationState(0f, vx).animateDecay(decay) {
+                    if (abs(vp.panBy(value - last, 0f).x) > 0.5f) cancelAnimation()
+                    last = value
+                }
+            }
+            launch {
+                var last = 0f
+                AnimationState(0f, vy).animateDecay(decay) {
+                    if (abs(vp.panBy(0f, value - last).y) > 0.5f) cancelAnimation()
+                    last = value
+                }
+            }
+        }
+    }
+
+    /** Row that a sideways swipe leads to, or null at the ends. */
+    fun neighbour(shift: Float): Int? {
+        val forward = (shift < 0) != vp.layout.rtl
+        return (vp.row + if (forward) 1 else -1).takeIf { it in vp.layout.rows.indices }
+    }
+
+    fun finishSwipe(vx: Float) {
+        val shift = vp.swipe
+        val other = neighbour(shift)
+        val enough = abs(shift) > vp.width * 0.25f || abs(vx) > 900f && vx * shift > 0
+        animate {
+            if (other != null && enough) {
+                Animatable(shift).animateTo(if (shift < 0) -vp.width.toFloat() else vp.width.toFloat(), tween(180)) { vp.swipe = value }
+                vp.showRow(other)
+            } else {
+                Animatable(shift).animateTo(0f, tween(160)) { vp.swipe = value }
+            }
+        }
+    }
+
+    fun toggleZoom(x: Float, y: Float) {
+        val home = vp.scaleFor(homeFit())
+        val zoomedIn = vp.scale > home * 1.1f
+        animate {
+            Animatable(vp.scale).animateTo(if (zoomedIn) home else home * 2.4f, tween(220)) { vp.zoomTo(value, x, y) }
+            if (zoomedIn) vp.applyFit(homeFit())
+        }
+    }
+
+    suspend fun goTo(page: Int, target: PRect?) {
+        if (!vp.continuous) {
+            val r = vp.layout.rowOf(page).index
+            if (r != vp.row) vp.showRow(r)
+            if (target != null) vp.offsetFor(page, target).let { vp.moveTo(it.first, it.second) }
+            return
+        }
+        val (x, y) = vp.offsetFor(page, target)
+        moving = true
+        try {
+            // Far jumps start close to the goal: gliding over hundreds of pages helps nobody.
+            val far = vp.height * 2.5f
+            if (abs(y - vp.oy) > far) vp.moveTo(vp.ox, y + if (y < vp.oy) vp.height * 0.6f else -vp.height * 0.6f)
+            val fromX = vp.ox
+            val fromY = vp.oy
+            Animatable(0f).animateTo(1f, tween(260)) { vp.moveTo(fromX + (x - fromX) * value, fromY + (y - fromY) * value) }
+        } finally {
+            moving = false
+        }
+    }
+}
+
+private suspend fun PointerInputScope.scrollWheel(vp: Viewport) = awaitPointerEventScope {
+    while (true) {
+        val e = awaitPointerEvent()
+        if (e.type != PointerEventType.Scroll) continue
+        val c = e.changes.first()
+        val step = 64.dp.toPx()
+        if (e.keyboardModifiers.isCtrlPressed) vp.zoomBy(if (c.scrollDelta.y < 0) 1.15f else 1 / 1.15f, c.position.x, c.position.y)
+        else vp.panBy(-c.scrollDelta.x * step, -c.scrollDelta.y * step)
+        c.consume()
+    }
+}
+
+// ---- Touch ------------------------------------------------------------------------------------
+
+private class PageGestures(
+    private val model: ReaderModel,
+    private val motion: Motion,
+    private val onLive: (LiveMark?) -> Unit,
+    private val onDragRect: (PRect?) -> Unit,
+    private val onLink: (String) -> Unit,
+    private val onTapEmpty: () -> Unit,
+    private val onLongPress: () -> Unit,
+) {
+    private val vp = model.viewport
+
+    suspend fun AwaitPointerEventScope.run() {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val wasMoving = motion.moving
+        motion.stop()
+        motion.moving = true
+        try {
+            if (down.type == PointerType.Stylus) model.hasPen = true
+            val handled = selectionHandle(down) || annotHandle(down) || drawing(down)
+            if (!handled) panOrTap(down, wasMoving)
+        } finally {
+            if (!motion.isAnimating) motion.moving = false
+        }
+    }
+
+    // Moves the ends of a text selection.
+    private suspend fun AwaitPointerEventScope.selectionHandle(down: PointerInputChange): Boolean {
+        val s = model.selection ?: return false
+        val box = vp.visibleBoxes().firstOrNull { it.page == s.page } ?: return false
+        val (startAt, endAt) = handlePoints(vp, box, s.quads)
+        val reach = HANDLE_REACH.toPx()
+        val dStart = down.position.distanceTo(startAt)
+        val dEnd = down.position.distanceTo(endAt)
+        if (minOf(dStart, dEnd) > reach) return false
+        val movesEnd = dEnd <= dStart
+        val grip = (if (movesEnd) endAt else startAt) - down.position
+        val lift = Offset(0f, -LIFT.toPx())
+        drag(down) { c ->
+            val p = vp.toPage(box, c.position.x + grip.x, c.position.y + grip.y + lift.y)
+            val fixed = model.selection ?: return@drag
+            if (movesEnd) model.setSelection(s.page, fixed.from, p) else model.setSelection(s.page, p, fixed.to)
+        }
+        return true
+    }
+
+    // Moves or resizes the selected annotation.
+    private suspend fun AwaitPointerEventScope.annotHandle(down: PointerInputChange): Boolean {
+        val a = model.selectedAnnot ?: return false
+        if (!a.canMove || !model.canAnnotate) return false
+        val box = vp.visibleBoxes().firstOrNull { it.page == a.id.page } ?: return false
+        val r = vp.toScreen(box, a.rect)
+        val reach = HANDLE_REACH.toPx()
+        val corner = if (a.canResize) {
+            corners(r).withIndex().minBy { down.position.distanceTo(it.value) }.takeIf { down.position.distanceTo(it.value) < reach }?.index
+        } else {
+            null
+        }
+        if (corner == null && !r.inset(-8.dp.toPx()).contains(PPoint(down.position.x, down.position.y))) return false
+        val keepRatio = a.kind == AnnotKind.STAMP
+        var result: PRect? = null
+        val moved = drag(down) { c ->
+            val k = 1 / (vp.scale * box.factor)
+            val d = (c.position - down.position) * k
+            val next = if (corner == null) a.rect.offset(d.x, d.y) else resized(a.rect, corner, d, keepRatio)
+            result = if (corner == null) next.coerceInside(box.crop) else next
+            onDragRect(result)
+        }
+        onDragRect(null)
+        if (moved) result?.let(model::moveSelected)
+        // A tap on the selected annotation deselects it.
+        else model.deselect()
+        return true
+    }
+
+    private fun resized(r: PRect, corner: Int, d: Offset, keepRatio: Boolean): PRect {
+        val min = 12f
+        val left = corner == 0 || corner == 3
+        val top = corner == 0 || corner == 1
+        var w = max(min, r.width + if (left) -d.x else d.x)
+        var h = max(min, r.height + if (top) -d.y else d.y)
+        if (keepRatio) {
+            val k = max(w / r.width, h / r.height)
+            w = r.width * k
+            h = r.height * k
+        }
+        val x0 = if (left) r.x1 - w else r.x0
+        val y0 = if (top) r.y1 - h else r.y0
+        return PRect(x0, y0, x0 + w, y0 + h)
+    }
+
+    /** Returns true when a drawing tool took the gesture. Two fingers still move the page. */
+    private suspend fun AwaitPointerEventScope.drawing(down: PointerInputChange): Boolean {
+        val tool = model.tool
+        val draws = tool == Tool.INK || tool == Tool.ERASER || tool.marksText || tool.dragsShape
+        if (!draws || model.hasPen && down.type == PointerType.Touch) return false
+        val (box, start) = vp.pageAt(down.position.x, down.position.y) ?: return false
+        val page = box.page
+        val style = model.settings.style(tool)
+        val points = arrayListOf(start)
+        val minStep = 0.8f / (vp.scale * box.factor) * density
+        val eraser = ERASER_RADIUS.toPx() / (vp.scale * box.factor)
+        if (tool == Tool.ERASER) model.erase(page, start, eraser)
+        val slop = viewConfiguration.touchSlop
+        var far = false
+
+        while (true) {
+            val e = awaitPointerEvent()
+            if (e.changes.count { it.pressed } > 1) {
+                onLive(null)
+                onDragRect(null)
+                model.clearSelection()
+                transform(e)
+                return true
+            }
+            val c = e.changes.firstOrNull { it.id == down.id } ?: break
+            if ((c.position - down.position).getDistance() > slop) far = true
+            fun add(at: Offset) {
+                val p = clip(vp.toPage(box, at.x, at.y), box.crop)
+                when {
+                    tool == Tool.INK || tool == Tool.ERASER -> if (points.last().distanceTo(p) >= minStep) {
+                        points += p
+                        if (tool == Tool.ERASER) model.erase(page, p, eraser)
+                    }
+                    points.size == 1 -> points += p
+                    else -> points[1] = p
+                }
+            }
+            c.historical.forEach { add(it.position) }
+            add(c.position)
+            c.consume()
+            if (tool.marksText && far) model.setSelection(page, start, points.last())
+            if (tool != Tool.ERASER && !tool.marksText || tool == Tool.REDACT && far && model.selection == null) {
+                onLive(LiveMark(page, tool, style, points.toList()))
+            }
+            if (!c.pressed) break
+        }
+        when {
+            tool == Tool.INK -> model.addInk(page, if (points.size == 1) listOf(start, PPoint(start.x + 0.1f, start.y)) else points)
+            tool == Tool.ERASER -> Unit
+            tool.marksText -> when {
+                !far -> model.markWord(page, start)
+                model.selection != null || tool != Tool.REDACT -> model.markText(page, start, points.last())
+                else -> model.redactArea(page, PRect.of(start, points.last()))
+            }
+            far -> model.addShape(page, start, points.last())
+        }
+        onLive(null)
+        return true
+    }
+
+    private suspend fun AwaitPointerEventScope.panOrTap(down: PointerInputChange, wasMoving: Boolean) {
+        val slop = viewConfiguration.touchSlop
+        val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+        var moved = Offset.Zero
+        val deadline = viewConfiguration.longPressTimeoutMillis
+        // Until the finger moves it may still become a tap or a long press.
+        while (true) {
+            val e = try {
+                withTimeout((deadline - (currentTime() - down.uptimeMillis)).coerceAtLeast(1)) { awaitPointerEvent() }
+            } catch (_: PointerEventTimeoutCancellationException) {
+                longPress(down)
+                return
+            }
+            if (e.changes.count { it.pressed } > 1) return transform(e)
+            val c = e.changes.firstOrNull { it.id == down.id } ?: return
+            tracker.addPosition(c.uptimeMillis, c.position)
+            moved = c.position - down.position
+            if (!c.pressed) {
+                // A touch that stops the scrolling is not meant as a tap.
+                if (!wasMoving) tapped(down)
+                return
+            }
+            if (moved.getDistance() > slop) break
+        }
+        pan(moved)
+        while (true) {
+            val e = awaitPointerEvent()
+            if (e.changes.count { it.pressed } > 1) {
+                vp.swipe = 0f
+                return transform(e)
+            }
+            val c = e.changes.firstOrNull { it.id == down.id } ?: break
+            tracker.addPosition(c.uptimeMillis, c.position)
+            if (!c.pressed) break
+            pan(c.positionChange())
+            c.consume()
+        }
+        val v = tracker.calculateVelocity()
+        if (vp.swipe != 0f) motion.finishSwipe(v.x) else motion.fling(v.x, v.y)
+    }
+
+    private fun pan(d: Offset) {
+        if (vp.continuous) {
+            vp.panBy(d.x, d.y)
+            return
+        }
+        if (vp.swipe != 0f) {
+            val next = vp.swipe + d.x
+            vp.swipe = if (next * vp.swipe <= 0f) 0f else next
+            return
+        }
+        val rest = vp.panBy(d.x, d.y)
+        // Only a mostly sideways movement turns the page.
+        if (abs(d.x) > abs(d.y) && rest.x != 0f) vp.swipe = if (motion.neighbour(rest.x) != null) rest.x else rest.x * 0.3f
+    }
+
+    private suspend fun AwaitPointerEventScope.transform(first: PointerEvent) {
+        var e = first
+        while (e.changes.any { it.pressed }) {
+            val zoom = e.calculateZoom()
+            val pan = e.calculatePan()
+            val c = e.calculateCentroid(useCurrent = true)
+            if (c != Offset.Unspecified) {
+                if (zoom != 1f) vp.zoomBy(zoom, c.x, c.y)
+                vp.panBy(pan.x, pan.y)
+            }
+            e.changes.forEach { it.consume() }
+            e = awaitPointerEvent()
+        }
+    }
+
+    private suspend fun AwaitPointerEventScope.longPress(down: PointerInputChange) {
+        val (box, at) = vp.pageAt(down.position.x, down.position.y) ?: return waitForUp()
+        if (!model.canCopy && !model.canAnnotate) return waitForUp()
+        onLongPress()
+        model.selectWord(box.page, at)
+        // Moving on without lifting extends the selection.
+        var from: PPoint? = null
+        drag(down) { c ->
+            if ((c.position - down.position).getDistance() < viewConfiguration.touchSlop) return@drag
+            val s = model.selection ?: return@drag
+            val p = vp.toPage(box, c.position.x, c.position.y)
+            val forward = p.y > at.y + 6f || p.x >= at.x && p.y > at.y - 6f
+            val start = from ?: (if (forward) s.from else s.to).also { from = it }
+            if (forward) model.setSelection(box.page, start, p) else model.setSelection(box.page, p, start)
+        }
+    }
+
+    private suspend fun AwaitPointerEventScope.waitForUp() {
+        while (awaitPointerEvent().changes.any { it.pressed }) Unit
+    }
+
+    /** Follows one finger until it lifts. Returns whether it moved noticeably. */
+    private suspend fun AwaitPointerEventScope.drag(down: PointerInputChange, onMove: AwaitPointerEventScope.(PointerInputChange) -> Unit): Boolean {
+        var moved = false
+        while (true) {
+            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return moved
+            if (!moved && (c.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) moved = true
+            if (!c.pressed) return moved
+            if (moved) onMove(c)
+            c.consume()
+        }
+    }
+
+    private suspend fun AwaitPointerEventScope.tapped(down: PointerInputChange) {
+        val hit = vp.pageAt(down.position.x, down.position.y)
+        val tool = model.tool
+        if (tool != Tool.VIEW && hit != null) {
+            val (box, at) = hit
+            when (tool) {
+                Tool.POLYGON -> model.addPolygonPoint(box.page, at)
+                Tool.NOTE, Tool.TEXT -> model.newText = box.page to at
+                Tool.STAMP -> model.addStamp(box.page, at)
+                Tool.EDIT_TEXT -> model.editTextAt(box.page, at)
+                else -> Unit
+            }
+            return
+        }
+        val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown(requireUnconsumed = false) }
+        if (second != null && second.position.distanceTo(down.position) < 48.dp.toPx()) {
+            waitForUp()
+            motion.toggleZoom(down.position.x, down.position.y)
+            return
+        }
+        if (hit == null) {
+            if (model.selection != null) model.clearSelection() else onTapEmpty()
+            return
+        }
+        val (box, at) = hit
+        model.tap(box.page, at, TAP_REACH.toPx() / (vp.scale * box.factor), onLink, onTapEmpty)
+    }
+
+    private fun clip(p: PPoint, r: PRect) = PPoint(p.x.coerceIn(r.x0, r.x1), p.y.coerceIn(r.y0, r.y1))
+    private fun currentTime() = android.os.SystemClock.uptimeMillis()
+
+    private companion object {
+        val HANDLE_REACH = 26.dp
+        val LIFT = 14.dp
+        val TAP_REACH = 10.dp
+        val ERASER_RADIUS = 10.dp
+    }
+}
+
+private fun Offset.distanceTo(o: Offset) = hypot(x - o.x, y - o.y)
+
+private fun corners(r: PRect) = listOf(Offset(r.x0, r.y0), Offset(r.x1, r.y0), Offset(r.x1, r.y1), Offset(r.x0, r.y1))
+
+/** Below the first and the last selected letter. */
+private fun handlePoints(vp: Viewport, box: PageBox, quads: List<PQuad>): Pair<Offset, Offset> {
+    val a = vp.toScreen(box, quads.first().ll)
+    val b = vp.toScreen(box, quads.last().lr)
+    return Offset(a.x, a.y) to Offset(b.x, b.y)
+}
+
+// ---- Drawing ----------------------------------------------------------------------------------
+
+private inline fun DrawScope.translateBy(dx: Float, block: DrawScope.() -> Unit) {
+    drawContext.transform.translate(dx, 0f)
+    block()
+    drawContext.transform.translate(-dx, 0f)
+}
+
+private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect) {
+    val edge = 1.dp.toPx()
+    drawRect(colors.shadow, Offset(r.x0 - edge, r.y0 - edge), Size(r.width + 2 * edge, r.height + 3 * edge))
+    drawRect(colors.mode.paper, Offset(r.x0, r.y0), Size(r.width, r.height))
+    fun image(b: PageBitmap) {
+        val kx = r.width / box.crop.width
+        val x0 = r.x0 + (b.area.x0 - box.crop.x0) * kx
+        val y0 = r.y0 + (b.area.y0 - box.crop.y0) * kx
+        val left = x0.roundToInt()
+        val top = y0.roundToInt()
+        val w = (x0 + b.image.width / b.scale * kx).roundToInt() - left
+        val h = (y0 + b.image.height / b.scale * kx).roundToInt() - top
+        clipRect(r.x0, r.y0, r.x1, r.y1) {
+            drawImage(
+                b.image, dstOffset = IntOffset(left, top), dstSize = IntSize(w, h), colorFilter = colors.mode.filter,
+                filterQuality = if (w == b.image.width) FilterQuality.None else FilterQuality.Medium,
+            )
+        }
+    }
+    val base = model.renderer.base[box.page]
+    if (base != null) image(base)
+    else model.renderer.cachedThumbnail(box.page)?.let { t ->
+        clipRect(r.x0, r.y0, r.x1, r.y1) {
+            val full = model.pageSizes.getOrNull(box.page) ?: return@clipRect
+            val k = r.width / box.crop.width
+            drawImage(
+                t, dstOffset = IntOffset((r.x0 - box.crop.x0 * k).roundToInt(), (r.y0 - box.crop.y0 * k).roundToInt()),
+                dstSize = IntSize((full.width * k).roundToInt(), (full.height * k).roundToInt()), colorFilter = colors.mode.filter,
+            )
+        }
+    }
+    model.renderer.detail[box.page]?.let(::image)
+}
+
+private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect, live: LiveMark?, dragRect: PRect?) {
+    val vp = model.viewport
+    drawPaper(model, colors, box, r)
+    val page = box.page
+    fun at(p: PPoint) = vp.toScreen(box, p).let { Offset(it.x, it.y) }
+    fun fill(q: PQuad, color: Color, blend: BlendMode = BlendMode.SrcOver) {
+        val path = Path().apply {
+            moveTo(at(q.ul).x, at(q.ul).y)
+            lineTo(at(q.ur).x, at(q.ur).y)
+            lineTo(at(q.lr).x, at(q.lr).y)
+            lineTo(at(q.ll).x, at(q.ll).y)
+            close()
+        }
+        drawPath(path, color, blendMode = blend)
+    }
+    val px = vp.scale * box.factor
+
+    clipRect(r.x0, r.y0, r.x1, r.y1) {
+        if (model.canFill && model.tool == Tool.VIEW) {
+            model.pageInfo[page]?.fields?.filter { !it.readOnly }?.forEach { f ->
+                val b = vp.toScreen(box, f.rect)
+                drawRoundRect(colors.field, Offset(b.x0, b.y0), Size(b.width, b.height), CornerRadius(2.dp.toPx()))
+            }
+        }
+        model.search.let { s ->
+            s.hits.forEachIndexed { i, hit ->
+                if (hit.page == page) hit.quads.forEach { fill(it, if (i == s.current) colors.currentHit else colors.hit, BlendMode.SrcOver) }
+            }
+        }
+        for (m in model.pending) if (m.page == page) drawMark(m.tool, m.style, m.points, m.quads, px, ::at, ::fill)
+        if (live != null && live.page == page) drawMark(live.tool, live.style, live.points, emptyList(), px, ::at, ::fill)
+        model.polygon?.takeIf { it.first == page }?.second?.let { points ->
+            drawMark(Tool.POLYGON, model.settings.style(Tool.POLYGON), points, emptyList(), px, ::at, ::fill, closed = false)
+            points.forEach { drawCircle(colors.accent, 5.dp.toPx(), at(it)) }
+        }
+        model.selection?.takeIf { it.page == page }?.quads?.forEach { fill(it, colors.selection) }
+        model.textEdit?.paragraph?.takeIf { it.page == page }?.let { t ->
+            val b = vp.toScreen(box, t.rect)
+            drawRect(colors.accent, Offset(b.x0, b.y0), Size(b.width, b.height), style = Stroke(1.5.dp.toPx()))
+        }
+    }
+    model.selection?.takeIf { it.page == page && !model.tool.marksText }?.let { s ->
+        val (a, b) = handlePoints(vp, box, s.quads)
+        drawHandle(a, -1, colors.accent)
+        drawHandle(b, 1, colors.accent)
+    }
+    model.selectedAnnot?.takeIf { it.id.page == page }?.let { drawSelected(it, vp.toScreen(box, dragRect ?: it.rect), colors) }
+}
+
+private fun DrawScope.drawHandle(tip: Offset, side: Int, color: Color) {
+    val r = 9.dp.toPx()
+    drawCircle(color, r, Offset(tip.x + side * r * 0.7f, tip.y + r))
+    drawRect(color, Offset(if (side > 0) tip.x else tip.x - r * 0.7f, tip.y), Size(r * 0.7f, r))
+}
+
+private fun DrawScope.drawSelected(a: AnnotInfo, r: PRect, colors: PageColors) {
+    val pad = 3.dp.toPx()
+    val box = Rect(r.x0 - pad, r.y0 - pad, r.x1 + pad, r.y1 + pad)
+    drawRect(
+        colors.accent, box.topLeft, box.size,
+        style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
+    )
+    if (a.canResize) corners(r).forEach {
+        drawCircle(Color.White, 7.dp.toPx(), it)
+        drawCircle(colors.accent, 5.dp.toPx(), it)
+    }
+}
+
+/** Shows a mark the way the document will show it. */
+private fun DrawScope.drawMark(
+    tool: Tool, style: AnnotStyle, points: List<PPoint>, quads: List<PQuad>, px: Float,
+    at: (PPoint) -> Offset, fill: (PQuad, Color, BlendMode) -> Unit, closed: Boolean = true,
+) {
+    val color = Color(style.color).copy(alpha = style.opacity)
+    val stroke = Stroke((style.width * px).coerceAtLeast(1f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val inside = style.fillColor?.let { Color(it).copy(alpha = style.opacity) }
+    when (tool) {
+        Tool.HIGHLIGHT -> quads.forEach { fill(it, color, BlendMode.Multiply) }
+        Tool.UNDERLINE, Tool.SQUIGGLY, Tool.STRIKEOUT -> quads.forEach { q ->
+            val v = if (tool == Tool.STRIKEOUT) 0.55f else 0.95f
+            fun on(top: PPoint, bottom: PPoint) = at(PPoint(top.x + (bottom.x - top.x) * v, top.y + (bottom.y - top.y) * v))
+            drawLine(color, on(q.ul, q.ll), on(q.ur, q.lr), (1f * px).coerceAtLeast(1f))
+        }
+        Tool.REDACT -> {
+            quads.forEach { fill(it, Color.Red.copy(alpha = 0.3f), BlendMode.SrcOver) }
+            if (points.size == 2) box(at(points[0]), at(points[1])).let { drawRect(Color.Red, it.topLeft, it.size, style = Stroke(1.5.dp.toPx())) }
+        }
+        Tool.INK, Tool.POLYGON -> if (points.isNotEmpty()) {
+            val path = Path()
+            points.forEachIndexed { i, p -> at(p).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) } }
+            if (tool == Tool.POLYGON && closed) path.close()
+            if (tool == Tool.POLYGON && closed && inside != null) drawPath(path, inside)
+            drawPath(path, color, style = stroke)
+        }
+        Tool.LINE, Tool.ARROW -> if (points.size == 2) {
+            val a = at(points[0])
+            val b = at(points[1])
+            drawLine(color, a, b, stroke.width, StrokeCap.Round)
+            if (tool == Tool.ARROW) {
+                val angle = atan2(b.y - a.y, b.x - a.x)
+                val size = max(stroke.width * 4.5f, 6f)
+                for (side in listOf(-0.5f, 0.5f)) {
+                    drawLine(color, b, Offset(b.x - size * cos(angle + side), b.y - size * sin(angle + side)), stroke.width, StrokeCap.Round)
+                }
+            }
+        }
+        Tool.RECTANGLE, Tool.ELLIPSE -> if (points.size == 2) {
+            val r = box(at(points[0]), at(points[1]))
+            if (tool == Tool.RECTANGLE) {
+                if (inside != null) drawRect(inside, r.topLeft, r.size)
+                drawRect(color, r.topLeft, r.size, style = stroke)
+            } else {
+                if (inside != null) drawOval(inside, r.topLeft, r.size)
+                drawOval(color, r.topLeft, r.size, style = stroke)
+            }
+        }
+        Tool.AREA -> if (points.size == 2) {
+            val r = box(at(points[0]), at(points[1]))
+            drawRect(Color(0x333D7EFF), r.topLeft, r.size)
+            drawRect(Color(0xFF3D7EFF), r.topLeft, r.size, style = Stroke(1.5.dp.toPx()))
+        }
+        else -> Unit
+    }
+}
+
+private fun box(a: Offset, b: Offset) = Rect(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))

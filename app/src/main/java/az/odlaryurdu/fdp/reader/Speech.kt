@@ -1,0 +1,185 @@
+package az.odlaryurdu.fdp.reader
+
+import android.content.Context
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/** Reads the document aloud, sentence by sentence, turning pages as it goes. */
+class Speech(private val context: Context, private val scope: CoroutineScope) {
+    enum class State { OFF, STARTING, PLAYING, PAUSED }
+
+    var state by mutableStateOf(State.OFF)
+        private set
+    var page by mutableIntStateOf(0)
+        private set
+    var sentence by mutableStateOf("")
+        private set
+
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var sentences: List<String> = emptyList()
+    private var index = 0
+    private var run = 0
+    private var rate = 1f
+    private var onlyText = false
+    private var lastPage = 0
+    private var textOf: suspend (Int) -> String = { "" }
+    private var onPage: (Int) -> Unit = {}
+    private var onFailure: () -> Unit = {}
+
+    fun readDocument(from: Int, pageCount: Int, rate: Float, textOf: suspend (Int) -> String, onPage: (Int) -> Unit, onFailure: () -> Unit) {
+        this.textOf = textOf
+        this.onPage = onPage
+        lastPage = pageCount - 1
+        onlyText = false
+        begin(rate, onFailure) { loadPage(from) }
+    }
+
+    fun readText(text: String, rate: Float, onFailure: () -> Unit) {
+        onlyText = true
+        begin(rate, onFailure) {
+            sentences = split(text)
+            index = 0
+            speak()
+        }
+    }
+
+    private fun begin(rate: Float, onFailure: () -> Unit, then: suspend () -> Unit) {
+        run++
+        tts?.stop()
+        this.rate = rate
+        this.onFailure = onFailure
+        state = State.STARTING
+        if (ready) {
+            scope.launch { then() }
+            return
+        }
+        tts?.shutdown()
+        tts = TextToSpeech(context) { status ->
+            scope.launch {
+                if (status != TextToSpeech.SUCCESS) return@launch fail()
+                ready = true
+                tts?.setOnUtteranceProgressListener(listener)
+                then()
+            }
+        }
+    }
+
+    private fun fail() {
+        stop()
+        onFailure()
+    }
+
+    private suspend fun loadPage(from: Int) {
+        val mine = run
+        for (p in from..lastPage) {
+            val text = split(textOf(p))
+            if (mine != run) return
+            if (text.isEmpty()) continue
+            page = p
+            onPage(p)
+            sentences = text
+            index = 0
+            speak()
+            return
+        }
+        stop()
+    }
+
+    private fun speak() {
+        val text = sentences.getOrNull(index) ?: return advancePage()
+        val engine = tts ?: return
+        sentence = text
+        val locale = languageOf(text)
+        if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
+        engine.setSpeechRate(rate)
+        state = State.PLAYING
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "$run:$index") == TextToSpeech.ERROR) fail()
+    }
+
+    private fun advancePage() {
+        if (onlyText) stop() else scope.launch { loadPage(page + 1) }
+    }
+
+    private val listener = object : UtteranceProgressListener() {
+        override fun onStart(id: String?) = Unit
+        override fun onDone(id: String?) {
+            scope.launch {
+                if (id != "$run:$index" || state != State.PLAYING) return@launch
+                index++
+                speak()
+            }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onError(id: String?) = onDone(id)
+        override fun onError(id: String?, errorCode: Int) = onDone(id)
+    }
+
+    fun togglePause() {
+        if (state == State.PLAYING) {
+            state = State.PAUSED
+            tts?.stop()
+        } else if (state == State.PAUSED) {
+            run++
+            speak()
+        }
+    }
+
+    fun skip(step: Int) {
+        if (state == State.OFF) return
+        run++
+        index = (index + step).coerceAtLeast(0)
+        speak()
+    }
+
+    fun changeRate(value: Float) {
+        rate = value
+        if (state == State.PLAYING) skip(0)
+    }
+
+    fun stop() {
+        run++
+        state = State.OFF
+        sentence = ""
+        tts?.stop()
+    }
+
+    fun shutdown() {
+        stop()
+        tts?.shutdown()
+        tts = null
+        ready = false
+    }
+
+    companion object {
+        /** Sentences of joined lines, none longer than the speech engine accepts. */
+        fun split(text: String): List<String> {
+            val joined = text.replace(Regex("""(\p{L})[-\u00AD]\r?\n(\p{Ll})"""), "$1$2").replace(Regex("""\r?\n\s*\r?\n"""), "\u2029")
+                .replace(Regex("""\s*\r?\n"""), " ")
+            return joined.split('\u2029').flatMap { it.split(Regex("""(?<=[.!?…:;])\s+(?=[\p{Lu}\d"«“(–-])""")) }
+                .flatMap { it.trim().chunked(MAX_LENGTH) }
+                .filter { s -> s.any(Char::isLetterOrDigit) }
+        }
+
+        private const val MAX_LENGTH = 1500
+
+        fun languageOf(text: String): Locale {
+            val t = text.lowercase(Locale.ROOT)
+            return when {
+                'ə' in t -> Locale.forLanguageTag("az-AZ")
+                t.any { it in "ığş" } -> Locale.forLanguageTag("tr-TR")
+                Locale.getDefault().language in setOf("az", "tr") && t.none { it > '\u007f' } -> Locale.US
+                else -> Locale.getDefault()
+            }
+        }
+    }
+}

@@ -1,0 +1,545 @@
+package az.odlaryurdu.fdp.ui
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Toc
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import az.odlaryurdu.fdp.AppModel
+import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.engine.AttachmentInfo
+import az.odlaryurdu.fdp.engine.Encryption
+import az.odlaryurdu.fdp.engine.FieldKind
+import az.odlaryurdu.fdp.engine.FormField
+import az.odlaryurdu.fdp.reader.Images
+import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.reader.Speech
+import az.odlaryurdu.fdp.reader.Tool
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+val BAR_HEIGHT = 64.dp
+
+/** Everything that opens on top of the page. */
+enum class Overlay { NONE, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT }
+
+@Composable
+fun ReaderScreen(app: AppModel, model: ReaderModel) {
+    when (val phase = model.phase) {
+        ReaderModel.Phase.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        is ReaderModel.Phase.Password -> {
+            Box(Modifier.fillMaxSize())
+            PromptDialog(
+                stringResource(R.string.password_needed), "", app::closeReader, password = true, label = model.title,
+                error = if (phase.wrong) stringResource(R.string.password_wrong) else null, allowEmpty = false, onConfirm = model::open,
+            )
+        }
+        is ReaderModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
+            Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
+            Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            Button(app::closeReader) { Text(stringResource(R.string.back)) }
+        }
+        ReaderModel.Phase.Ready -> OpenDocument(app, model)
+    }
+    if (phase(model) != ReaderModel.Phase.Ready) BackHandler { app.closeReader() }
+}
+
+private fun phase(model: ReaderModel) = model.phase
+
+@Composable
+private fun OpenDocument(app: AppModel, model: ReaderModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var chrome by rememberSaveable { mutableStateOf(true) }
+    var panel by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(PanelTab.CONTENTS) }
+    var overlay by rememberSaveable { mutableStateOf(Overlay.NONE) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var annotating by rememberSaveable { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    var afterSaveAs by remember { mutableStateOf({}) }
+    var signatureField by remember { mutableStateOf<FormField?>(null) }
+    var attachment by remember { mutableStateOf<AttachmentInfo?>(null) }
+    var openLink by remember { mutableStateOf<String?>(null) }
+
+    val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
+        if (to != null) model.save(to, then = afterSaveAs)
+        afterSaveAs = {}
+    }
+    val textOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let(model::exportText) }
+    val imageOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { it?.let { to -> model.exportImage(model.currentPage, to) } }
+    val attachmentOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { to ->
+        val a = attachment
+        if (to != null && a != null) scope.launch {
+            val bytes = model.attachment(a) ?: return@launch
+            val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openOutputStream(to, "wt")!!.use { it.write(bytes) } }.isSuccess }
+            if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, a.name)
+        }
+    }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
+        if (from != null) scope.launch {
+            val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }
+            if (bytes == null) model.say(R.string.msg_bad_image) else model.addImage(bytes, 0.5f)
+        }
+    }
+
+    fun save(then: () -> Unit = {}) {
+        if (model.canSaveInPlace()) model.save(then = then) else {
+            afterSaveAs = then
+            saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
+        }
+    }
+
+    fun leave() {
+        if (model.isDirty) leaving = true else app.closeReader()
+    }
+
+    fun endModes() {
+        annotating = false
+        model.choose(Tool.VIEW)
+    }
+
+    BackHandler {
+        when {
+            panel -> panel = false
+            model.selection != null -> model.clearSelection()
+            model.selectedAnnot != null -> model.deselect()
+            searching -> { searching = false; model.endSearch() }
+            annotating || model.tool != Tool.VIEW -> endModes()
+            model.canGoBack -> model.goBack()
+            else -> leave()
+        }
+    }
+
+    KeepScreenOn(model.settings.keepScreenOn)
+    val showChrome = chrome || annotating || model.tool != Tool.VIEW || searching
+    SystemBars(showChrome || overlay != Overlay.NONE)
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 840.dp
+        val top = with(density) { WindowInsets.statusBars.getTop(this) + BAR_HEIGHT.toPx() }
+        val bottom = with(density) { WindowInsets.navigationBars.getBottom(this) + BAR_HEIGHT.toPx() }
+        Row {
+            AnimatedVisibility(wide && panel) {
+                Surface(Modifier.width(320.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    SidePanel(model, tab, { tab = it }, {}, { attachment = it; attachmentOut.launch(it.name) }, Modifier.statusBarsPadding().navigationBarsPadding())
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                PageView(
+                    model, top, bottom, pageColors(model.settings.colorMode),
+                    onLink = { openLink = it },
+                    onTapEmpty = { if (!annotating && !searching) chrome = !chrome },
+                )
+                PageMarker(model, showChrome) { overlay = Overlay.GO_TO }
+                SelectionBar(model, app.speech, onSearch = {
+                    searching = true
+                    model.find(it)
+                })
+                AnnotationActions(model)
+
+                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically { -it } + fadeIn(), slideOutVertically { -it } + fadeOut()) {
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
+                        if (searching) SearchBar(model, onList = { tab = PanelTab.RESULTS; panel = true }, onClose = { searching = false; model.endSearch() })
+                        else TopBar(
+                            model, onBack = ::leave, onSearch = { searching = true }, onSave = { save() },
+                            onMenu = { action ->
+                                when (action) {
+                                    FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
+                                    FileAction.SHARE -> scope.launch { model.sharedCopy()?.let { share(context, app.files.shareUri(it), if (model.isPdf) "application/pdf" else "*/*") } }
+                                    FileAction.PRINT -> scope.launch { model.sharedCopy(withoutPassword = true)?.let { printPdf(context, model.title, it, model.pageCount) } }
+                                    FileAction.TEXT -> textOut.launch(model.title.substringBeforeLast('.') + ".txt")
+                                    FileAction.IMAGE -> imageOut.launch("${model.title.substringBeforeLast('.')}-${model.currentPage + 1}.png")
+                                    FileAction.PASSWORD -> overlay = Overlay.PASSWORD
+                                    FileAction.INFO -> overlay = Overlay.INFO
+                                }
+                            },
+                        )
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.BottomCenter), slideInVertically { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SpeechBar(app.speech, model)
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
+                            when {
+                                annotating -> AnnotationBar(model, onStamps = { overlay = Overlay.STAMPS }, onClose = ::endModes)
+                                model.tool != Tool.VIEW -> ModeHint(model.tool, ::endModes)
+                                else -> BottomBar(
+                                    model,
+                                    onPanel = { panel = !panel },
+                                    onView = { overlay = Overlay.VIEW },
+                                    onAnnotate = {
+                                        annotating = true
+                                        model.choose(Tool.HIGHLIGHT)
+                                    },
+                                    onEditText = { model.choose(Tool.EDIT_TEXT) },
+                                    onTools = { overlay = Overlay.TOOLS },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!wide) Drawer(panel, { panel = false }) {
+            SidePanel(model, tab, { tab = it }, { panel = false }, { attachment = it; attachmentOut.launch(it.name) }, Modifier.statusBarsPadding().navigationBarsPadding())
+        }
+    }
+
+    // ---- Overlays -----------------------------------------------------------------------------
+
+    val close = { overlay = Overlay.NONE }
+    when (overlay) {
+        Overlay.NONE -> Unit
+        Overlay.VIEW -> ViewSheet(model, close)
+        Overlay.TOOLS -> ToolsSheet(model, close) { action ->
+            close()
+            when (action) {
+                ToolAction.PAGES -> overlay = Overlay.PAGES
+                ToolAction.OCR -> overlay = Overlay.OCR
+                ToolAction.SIGNATURE -> overlay = Overlay.SIGNATURE
+                ToolAction.IMAGE -> pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                ToolAction.READ_ALOUD -> readAloud(app.speech, model)
+                ToolAction.PRESENTATION -> overlay = Overlay.PRESENTATION
+                ToolAction.COPY_AREA -> model.choose(Tool.AREA)
+                ToolAction.REDACT -> model.choose(Tool.REDACT)
+                ToolAction.APPLY_REDACTIONS -> overlay = Overlay.REDACT
+                ToolAction.FLATTEN -> overlay = Overlay.FLATTEN
+            }
+        }
+        Overlay.PAGES -> PagesScreen(app, model, close)
+        Overlay.PRESENTATION -> Presentation(model, close)
+        Overlay.INFO -> InfoSheet(model, close)
+        Overlay.PASSWORD -> PasswordDialog(model, close) { protection ->
+            if (model.canSaveInPlace()) model.save(encryption = protection) else model.say(R.string.msg_save_first)
+        }
+        Overlay.SIGNATURE -> SignatureSheet({ close(); signatureField = null }) { png ->
+            close()
+            model.addImage(png, 0.35f, signatureField)
+            signatureField = null
+        }
+        Overlay.OCR -> OcrSheet(app, model, close)
+        Overlay.GO_TO -> PromptDialog(stringResource(R.string.go_to_page, model.pageCount), "${model.currentPage + 1}", close, number = true, allowEmpty = false) {
+            close()
+            it.trim().toIntOrNull()?.let { n -> model.goTo(n.coerceIn(1, model.pageCount) - 1) }
+        }
+        Overlay.STAMPS -> StampSheet(model, close)
+        Overlay.FLATTEN -> ConfirmDialog(stringResource(R.string.flatten), stringResource(R.string.flatten_text), stringResource(R.string.flatten), close, onConfirm = model::flatten)
+        Overlay.REDACT -> ConfirmDialog(
+            stringResource(R.string.redact_apply), stringResource(R.string.redact_apply_text), stringResource(R.string.redact_apply), close, dangerous = true,
+        ) {
+            endModes()
+            model.applyRedactions()
+        }
+    }
+
+    model.textEdit?.let { TextEditSheet(model, it) }
+    model.newText?.let {
+        PromptDialog(stringResource(if (model.tool == Tool.NOTE) R.string.tool_note else R.string.tool_text), "", { model.newText = null }, singleLine = false, allowEmpty = false, onConfirm = model::addText)
+    }
+    model.openField?.let { f ->
+        if (f.kind == FieldKind.SIGNATURE) {
+            LaunchedEffect(f) {
+                model.openField = null
+                if (!f.signed) {
+                    signatureField = f
+                    overlay = Overlay.SIGNATURE
+                }
+            }
+        } else {
+            FieldDialog(model, f)
+        }
+    }
+    model.areaCopy?.let { AreaDialog(app, it) { model.areaCopy = null } }
+    openLink?.let { uri ->
+        ConfirmDialog(stringResource(R.string.open_link), uri, stringResource(R.string.open), { openLink = null }) {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.onFailure { model.say(R.string.msg_no_app) }
+        }
+    }
+    model.busy?.let { b ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(b.label)) },
+            text = { if (b.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator({ b.progress }, Modifier.fillMaxWidth()) },
+            confirmButton = { b.cancel?.let { TextButton(it) { Text(stringResource(R.string.cancel)) } } },
+        )
+    }
+    if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeReader) { save(app::closeReader) }
+    app.openNext?.let { next ->
+        fun go() {
+            app.openNext = null
+            app.closeReader()
+            app.open(next)
+        }
+        UnsavedDialog({ app.openNext = null }, onDiscard = ::go) { save(::go) }
+    }
+}
+
+@Composable
+private fun UnsavedDialog(onDismiss: () -> Unit, onDiscard: () -> Unit, onSave: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.unsaved_title)) },
+    text = { Text(stringResource(R.string.unsaved_text)) },
+    confirmButton = { TextButton({ onDismiss(); onSave() }) { Text(stringResource(R.string.save)) } },
+    dismissButton = {
+        Row {
+            TextButton({ onDismiss(); onDiscard() }) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) }
+            TextButton(onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    },
+)
+
+@Composable
+private fun Drawer(open: Boolean, onClose: () -> Unit, content: @Composable () -> Unit) {
+    val name = stringResource(R.string.close)
+    AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).pointerInput(Unit) { detectTapGestures { onClose() } }.clickable(onClickLabel = name, onClick = onClose))
+    }
+    AnimatedVisibility(open, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
+        Surface(Modifier.widthIn(max = 340.dp).fillMaxWidth(0.86f).fillMaxHeight(), RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) { content() }
+    }
+}
+
+// ---- Bars -------------------------------------------------------------------------------------
+
+private enum class FileAction { SAVE_AS, SHARE, PRINT, TEXT, IMAGE, PASSWORD, INFO }
+
+@Composable
+private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit, onSave: () -> Unit, onMenu: (FileAction) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
+        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Text((if (model.isDirty) "• " else "") + model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.page_of, model.currentPage + 1, model.pageCount), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (model.canUndo || model.canRedo) {
+            IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.canUndo, onClick = model::undo)
+            IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)
+        }
+        if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
+        IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
+        Box {
+            IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
+            DropdownMenu(menu, { menu = false }) {
+                val marked = model.bookmarks.any { it.page == model.currentPage }
+                @Composable
+                fun item(label: Int, enabled: Boolean = true, onClick: () -> Unit) =
+                    DropdownMenuItem({ Text(stringResource(label)) }, { menu = false; onClick() }, enabled = enabled)
+                DropdownMenuItem(
+                    { Text(stringResource(if (marked) R.string.bookmark_remove else R.string.bookmark_add)) },
+                    { menu = false; model.toggleBookmark(model.currentPage) },
+                    trailingIcon = { Icon(if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) },
+                )
+                HorizontalDivider()
+                if (model.isPdf) item(R.string.save_as) { onMenu(FileAction.SAVE_AS) }
+                item(R.string.share) { onMenu(FileAction.SHARE) }
+                if (model.isPdf) item(R.string.print) { onMenu(FileAction.PRINT) }
+                item(R.string.export_text, model.canCopy) { onMenu(FileAction.TEXT) }
+                item(R.string.export_image, model.canCopy) { onMenu(FileAction.IMAGE) }
+                HorizontalDivider()
+                if (model.isPdf) item(R.string.password) { onMenu(FileAction.PASSWORD) }
+                item(R.string.properties) { onMenu(FileAction.INFO) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomBar(model: ReaderModel, onPanel: () -> Unit, onView: () -> Unit, onAnnotate: () -> Unit, onEditText: () -> Unit, onTools: () -> Unit) {
+    Row(Modifier.navigationBarsPadding().height(BAR_HEIGHT).fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        BarButton(Icons.AutoMirrored.Rounded.Toc, R.string.bar_contents, onClick = onPanel)
+        BarButton(Icons.Rounded.Tune, R.string.bar_view, onClick = onView)
+        BarButton(Icons.Rounded.Brush, R.string.bar_annotate, model.canAnnotate, onAnnotate)
+        BarButton(Icons.Rounded.EditNote, R.string.bar_edit_text, model.canEdit, onEditText)
+        BarButton(Icons.Rounded.Apps, R.string.bar_tools, onClick = onTools)
+    }
+}
+
+@Composable
+private fun BarButton(icon: ImageVector, label: Int, enabled: Boolean = true, onClick: () -> Unit) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.35f)
+    Column(
+        Modifier.fillMaxHeight().widthIn(min = 64.dp).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 6.dp),
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = tint)
+        Text(stringResource(label), Modifier.padding(top = 2.dp), tint, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ModeHint(tool: Tool, onDone: () -> Unit) {
+    val text = when (tool) {
+        Tool.EDIT_TEXT -> R.string.hint_edit_text
+        Tool.AREA -> R.string.hint_area
+        Tool.REDACT -> R.string.hint_redact
+        else -> R.string.hint_draw
+    }
+    Row(Modifier.navigationBarsPadding().heightIn(min = BAR_HEIGHT).fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(text), Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        TextButton(onDone) { Text(stringResource(R.string.done)) }
+    }
+}
+
+/** Page number that doubles as a handle for fast scrolling. */
+@Composable
+private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, onClick: () -> Unit) {
+    val vp = model.viewport
+    if (model.pageCount < 2 || !vp.isReady) return
+    val density = LocalDensity.current
+    val name = stringResource(R.string.go_to)
+    val track = with(density) { vp.height - (BAR_HEIGHT * 2 + 130.dp).toPx() }
+    if (track <= 0) return
+    AnimatedVisibility(visible, Modifier.align(Alignment.TopEnd), fadeIn(), fadeOut()) {
+        val at = if (model.pageCount > 1) model.currentPage / (model.pageCount - 1f) else 0f
+        Surface(
+            Modifier.statusBarsPadding().padding(top = BAR_HEIGHT + 12.dp).offset { androidx.compose.ui.unit.IntOffset(0, (track * at).toInt()) }
+                .pointerInput(model) {
+                    var pos = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { pos = track * model.currentPage / (model.pageCount - 1f) },
+                    ) { change, dy ->
+                        change.consume()
+                        pos = (pos + dy).coerceIn(0f, track)
+                        val page = (pos / track * (model.pageCount - 1) + 0.5f).toInt()
+                        if (page != model.currentPage) vp.restore(vp.position().copy(page = page, fraction = 0f))
+                    }
+                }
+                .clickable(onClickLabel = name, onClick = onClick),
+            RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp), MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.82f),
+        ) {
+            Text("${model.currentPage + 1}", Modifier.padding(horizontal = 14.dp, vertical = 9.dp), MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+// ---- System -----------------------------------------------------------------------------------
+
+@Composable
+private fun KeepScreenOn(on: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(on) {
+        view.keepScreenOn = on
+        onDispose { view.keepScreenOn = false }
+    }
+}
+
+@Composable
+fun SystemBars(visible: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(visible) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (visible) controller?.show(WindowInsetsCompat.Type.systemBars()) else controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+fun share(context: Context, uri: Uri, type: String) {
+    val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri(null, uri)
+    context.startActivity(Intent.createChooser(send, null))
+}
+
+fun shareText(context: Context, text: String) =
+    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+
+private fun readAloud(speech: Speech, model: ReaderModel) = speech.readDocument(
+    model.currentPage, model.pageCount, model.settings.speechRate, model::plainText,
+    onPage = { if (it != model.currentPage) model.goTo(it, jump = false) },
+    onFailure = { model.say(R.string.msg_no_speech) },
+)

@@ -1,0 +1,98 @@
+package az.odlaryurdu.fdp.data
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+data class Bookmark(val page: Int, val title: String)
+
+/** What is remembered about a document the user has opened. */
+data class LibraryEntry(
+    val uri: String,
+    val title: String,
+    val openedAt: Long,
+    val page: Int = 0,
+    val fraction: Float = 0f,
+    val zoom: Float = 0f,
+    val pageCount: Int = 0,
+    val bookmarks: List<Bookmark> = emptyList(),
+    val pinned: Boolean = false,
+)
+
+/** Recent documents with reading positions and bookmarks, kept in one small JSON file. */
+class Library(private val file: File, private val write: (() -> Unit) -> Unit = { it() }) {
+
+    var entries by mutableStateOf(read())
+        private set
+
+    operator fun get(uri: String): LibraryEntry? = entries.firstOrNull { it.uri == uri }
+
+    fun update(uri: String, title: String, change: (LibraryEntry) -> LibraryEntry = { it }) {
+        val now = change(this[uri]?.copy(title = title) ?: LibraryEntry(uri, title, System.currentTimeMillis()))
+        entries = (entries.filter { it.uri != uri } + now).sortedWith(compareByDescending<LibraryEntry> { it.pinned }.thenByDescending { it.openedAt })
+        save()
+    }
+
+    /** Drops entries beyond the newest [keep] and returns them, so that their files can go too. */
+    fun trim(keep: Int = MAX_ENTRIES): List<LibraryEntry> {
+        val dropped = entries.filter { !it.pinned }.drop(keep)
+        if (dropped.isNotEmpty()) {
+            entries = entries - dropped.toSet()
+            save()
+        }
+        return dropped
+    }
+
+    fun remove(uri: String) {
+        entries = entries.filter { it.uri != uri }
+        save()
+    }
+
+    private fun save() {
+        val snapshot = entries
+        write {
+            val part = File(file.path + ".part")
+            part.writeText(JSONArray(snapshot.map(::toJson)).toString())
+            part.renameTo(file)
+        }
+    }
+
+    private fun read(): List<LibraryEntry> = runCatching {
+        val array = JSONArray(file.readText())
+        List(array.length()) { fromJson(array.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    private fun toJson(e: LibraryEntry) = JSONObject().apply {
+        put("uri", e.uri)
+        put("title", e.title)
+        put("openedAt", e.openedAt)
+        put("page", e.page)
+        put("fraction", e.fraction.toDouble())
+        put("zoom", e.zoom.toDouble())
+        put("pageCount", e.pageCount)
+        put("pinned", e.pinned)
+        put("bookmarks", JSONArray(e.bookmarks.map { JSONObject().put("page", it.page).put("title", it.title) }))
+    }
+
+    private fun fromJson(o: JSONObject): LibraryEntry {
+        val marks = o.optJSONArray("bookmarks") ?: JSONArray()
+        return LibraryEntry(
+            uri = o.getString("uri"),
+            title = o.getString("title"),
+            openedAt = o.getLong("openedAt"),
+            page = o.optInt("page"),
+            fraction = o.optDouble("fraction", 0.0).toFloat(),
+            zoom = o.optDouble("zoom", 0.0).toFloat(),
+            pageCount = o.optInt("pageCount"),
+            pinned = o.optBoolean("pinned"),
+            bookmarks = List(marks.length()) { marks.getJSONObject(it).let { m -> Bookmark(m.getInt("page"), m.getString("title")) } },
+        )
+    }
+
+    private companion object {
+        const val MAX_ENTRIES = 60
+    }
+}

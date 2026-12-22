@@ -1,0 +1,980 @@
+package az.odlaryurdu.fdp.reader
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.data.Bookmark
+import az.odlaryurdu.fdp.data.BundledFonts
+import az.odlaryurdu.fdp.data.DocumentFiles
+import az.odlaryurdu.fdp.data.Library
+import az.odlaryurdu.fdp.data.Settings
+import az.odlaryurdu.fdp.engine.AnnotId
+import az.odlaryurdu.fdp.engine.AnnotInfo
+import az.odlaryurdu.fdp.engine.AnnotKind
+import az.odlaryurdu.fdp.engine.AnnotStyle
+import az.odlaryurdu.fdp.engine.AttachmentInfo
+import az.odlaryurdu.fdp.engine.DocumentInfo
+import az.odlaryurdu.fdp.engine.EditableText
+import az.odlaryurdu.fdp.engine.Encryption
+import az.odlaryurdu.fdp.engine.FieldKind
+import az.odlaryurdu.fdp.engine.FormField
+import az.odlaryurdu.fdp.engine.LayerInfo
+import az.odlaryurdu.fdp.engine.LinkTarget
+import az.odlaryurdu.fdp.engine.OcrWord
+import az.odlaryurdu.fdp.engine.OutlineNode
+import az.odlaryurdu.fdp.engine.PPoint
+import az.odlaryurdu.fdp.engine.PQuad
+import az.odlaryurdu.fdp.engine.PRect
+import az.odlaryurdu.fdp.engine.PageLink
+import az.odlaryurdu.fdp.engine.PasswordRequiredException
+import az.odlaryurdu.fdp.engine.PdfSession
+import az.odlaryurdu.fdp.engine.SearchHit
+import az.odlaryurdu.fdp.engine.SearchOptions
+import az.odlaryurdu.fdp.engine.SignatureInfo
+import az.odlaryurdu.fdp.engine.StyleOverride
+import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import java.io.File
+import kotlin.math.hypot
+
+class Message(@param:StringRes val text: Int, vararg val args: Any)
+
+data class Selection(val page: Int, val from: PPoint, val to: PPoint, val quads: List<PQuad>, val text: String)
+
+/** Interactive things on a page, read after it has been drawn. */
+class PageInfo(val links: List<PageLink>, val fields: List<FormField>)
+
+/** A finished stroke or shape that is shown until the page has been drawn again with it. */
+class PendingMark(val page: Int, val revision: Int, val tool: Tool, val points: List<PPoint>, val quads: List<PQuad>, val style: AnnotStyle)
+
+data class SearchState(
+    val query: String = "",
+    val options: SearchOptions = SearchOptions(),
+    val hits: List<SearchHit> = emptyList(),
+    val current: Int = -1,
+    val running: Boolean = false,
+    val badPattern: Boolean = false,
+)
+
+class TextEdit(val line: EditableText, val paragraph: EditableText)
+
+/** One open document: everything the screens show and every change the user makes. */
+@Stable
+class ReaderModel(
+    uri: Uri,
+    title: String,
+    private var workFile: File,
+    /** True for documents that exist only here so far, such as a restored one. */
+    private var unsavedBase: Boolean,
+    parent: CoroutineScope,
+    val settings: Settings,
+    private val library: Library,
+    val files: DocumentFiles,
+    private val fonts: BundledFonts,
+    private val messages: Channel<Message>,
+    private val onSaved: () -> Unit,
+) {
+    sealed interface Phase {
+        data object Loading : Phase
+        data class Password(val wrong: Boolean) : Phase
+        data class Failed(val reason: String) : Phase
+        data object Ready : Phase
+    }
+
+    private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
+    /** Touched on the engine thread only. */
+    private var session: PdfSession? = null
+    private var password: String? = null
+
+    var uri by mutableStateOf(uri)
+        private set
+    var title by mutableStateOf(title)
+        private set
+    var phase by mutableStateOf<Phase>(Phase.Loading)
+        private set
+
+    // ---- Document facts -----------------------------------------------------------------------
+
+    var pageSizes by mutableStateOf<List<PRect>>(emptyList())
+        private set
+    val pageCount get() = pageSizes.size
+    var isPdf by mutableStateOf(false)
+        private set
+    var canAnnotate by mutableStateOf(false)
+        private set
+    var canEdit by mutableStateOf(false)
+        private set
+    var canFill by mutableStateOf(false)
+        private set
+    var canCopy by mutableStateOf(true)
+        private set
+    var isEncrypted by mutableStateOf(false)
+        private set
+    var outline by mutableStateOf<List<OutlineNode>>(emptyList())
+        private set
+    var layers by mutableStateOf<List<LayerInfo>>(emptyList())
+        private set
+    var signatures by mutableStateOf<List<SignatureInfo>>(emptyList())
+        private set
+    var attachments by mutableStateOf<List<AttachmentInfo>>(emptyList())
+        private set
+
+    // ---- Change tracking ----------------------------------------------------------------------
+
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+    var isDirty by mutableStateOf(unsavedBase)
+        private set
+    /** Grows with every change, for lists that have to be read again. */
+    var changes by mutableIntStateOf(0)
+        private set
+    private var epoch by mutableIntStateOf(0)
+    private val pageRevisions = mutableStateMapOf<Int, Int>()
+
+    fun revision(page: Int) = epoch * 10_000 + (pageRevisions[page] ?: 0)
+
+    // ---- View ---------------------------------------------------------------------------------
+
+    val viewport = Viewport()
+    val renderer = PageRenderer(scope, ::revision) { session }
+    val pageInfo = mutableStateMapOf<Int, PageInfo>()
+    private var crops: List<PRect> = emptyList()
+
+    /** Set to scroll there with an animation; the page view resets it. */
+    var scrollRequest by mutableStateOf<ScrollRequest?>(null)
+
+    class ScrollRequest(val page: Int, val target: PRect?)
+
+    /** A pen has been used, so from now on fingers move the page while a drawing tool is on. */
+    var hasPen by mutableStateOf(false)
+
+    private val backStack = ArrayDeque<ReadingPosition>()
+    var canGoBack by mutableStateOf(false)
+        private set
+
+    // ---- Interaction --------------------------------------------------------------------------
+
+    var tool by mutableStateOf(Tool.VIEW)
+        private set
+    var selection by mutableStateOf<Selection?>(null)
+        private set
+    var selectedAnnot by mutableStateOf<AnnotInfo?>(null)
+        private set
+    var openField by mutableStateOf<FormField?>(null)
+    var textEdit by mutableStateOf<TextEdit?>(null)
+    /** Place of a new note or text box that waits for its words. */
+    var newText by mutableStateOf<Pair<Int, PPoint>?>(null)
+    /** Unfinished polygon. */
+    var polygon by mutableStateOf<Pair<Int, List<PPoint>>?>(null)
+        private set
+    var pending by mutableStateOf<List<PendingMark>>(emptyList())
+        private set
+    var search by mutableStateOf(SearchState())
+        private set
+    var areaCopy by mutableStateOf<Bitmap?>(null)
+    /** Name of the running long task and its progress from 0 to 1, or null. */
+    var busy by mutableStateOf<Busy?>(null)
+        private set
+
+    class Busy(@param:StringRes val label: Int, val progress: Float?, val cancel: (() -> Unit)?)
+
+    val bookmarks by derivedStateOf { library[this.uri.toString()]?.bookmarks.orEmpty() }
+    val currentPage by derivedStateOf { viewport.currentPage }
+
+    init {
+        renderer.afterVisible = { page ->
+            engine { PageInfo(links(page), if (isPdf) forms.fields(page) else emptyList()) }?.let { pageInfo[page] = it }
+            pending = pending.filter { it.page != page || it.revision > revision(page) }
+        }
+        open(null)
+    }
+
+    // ---- Opening and closing ------------------------------------------------------------------
+
+    /** Runs [block] on the engine thread. Returns null when the document is gone. */
+    private suspend fun <T> engine(block: PdfSession.() -> T): T? = withContext(Engine.dispatcher) { session?.block() }
+
+    fun open(withPassword: String?) {
+        phase = Phase.Loading
+        scope.launch {
+            try {
+                withContext(Engine.dispatcher) {
+                    session?.close()
+                    session = null
+                    session = PdfSession.open(workFile, withPassword, fonts)
+                }
+                password = withPassword
+                loaded(library[uri.toString()]?.let { ReadingPosition(it.page, it.fraction, it.zoom) } ?: ReadingPosition(0))
+                phase = Phase.Ready
+                remember()
+                storeThumbnail()
+            } catch (_: PasswordRequiredException) {
+                phase = Phase.Password(wrong = withPassword != null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                phase = Phase.Failed(e.message.orEmpty())
+            }
+        }
+    }
+
+    private suspend fun loaded(at: ReadingPosition) {
+        engine {
+            val sizes = pageSizes()
+            require(sizes.isNotEmpty()) { "No pages" }
+            sizes
+        }?.let { pageSizes = it }
+        engine {
+            annotations.author = settings.author
+            Facts(isPdf, canAnnotate, canEdit, canFillForms, canCopy, isPdf && info().encryption.let { it.isNotEmpty() && it != "None" })
+        }?.let {
+            isPdf = it.pdf
+            canAnnotate = it.annotate
+            canEdit = it.edit
+            canFill = it.fill
+            canCopy = it.copy
+            isEncrypted = it.encrypted
+        }
+        everythingChanged()
+        if (at.zoom > 0f) viewport.applyFit(FitMode.FREE) else viewport.applyFit(settings.fit)
+        relayout(at)
+        refreshState()
+        loadExtras()
+    }
+
+    private class Facts(val pdf: Boolean, val annotate: Boolean, val edit: Boolean, val fill: Boolean, val copy: Boolean, val encrypted: Boolean)
+
+    /** Contents and other lists come after the first page, so that long documents open at once. */
+    private suspend fun loadExtras() {
+        outline = engine { runCatching { outline() }.getOrDefault(emptyList()) }.orEmpty()
+        layers = engine { runCatching { layers() }.getOrDefault(emptyList()) }.orEmpty()
+        attachments = engine { runCatching { attachments() }.getOrDefault(emptyList()) }.orEmpty()
+        signatures = engine { if (isPdf) runCatching { forms.signatures() }.getOrDefault(emptyList()) else emptyList() }.orEmpty()
+    }
+
+    private fun storeThumbnail() = scope.launch {
+        if (isEncrypted) return@launch
+        val image = renderer.thumbnail(0, THUMB_WIDTH) ?: return@launch
+        withContext(Dispatchers.IO) { runCatching { files.saveThumbnail(uri.toString(), image.asAndroidBitmap()) } }
+    }
+
+    /** Stores the reading position. */
+    fun remember() {
+        if (phase != Phase.Ready) return
+        val at = viewport.position()
+        library.update(uri.toString(), title) {
+            it.copy(page = at.page, fraction = at.fraction, zoom = at.zoom, pageCount = pageCount, openedAt = System.currentTimeMillis())
+        }
+    }
+
+    fun close() {
+        remember()
+        renderer.clear()
+        val s = scope
+        s.launch(NonCancellable) {
+            withContext(Engine.dispatcher) {
+                session?.close()
+                session = null
+            }
+            workFile.delete()
+            s.cancel()
+        }
+    }
+
+    // ---- Layout -------------------------------------------------------------------------------
+
+    fun relayout(at: ReadingPosition = viewport.position()) {
+        scope.launch {
+            crops = if (settings.trimMargins) {
+                val sizes = pageSizes
+                val samples = engine { DocLayout.sampleForCrop(sizes).associateWith { runCatching { contentBounds(it) }.getOrDefault(sizes[it]) } }.orEmpty()
+                DocLayout.commonCrops(sizes, samples)
+            } else {
+                pageSizes
+            }
+            viewport.configure(DocLayout(crops, settings.flow, settings.rtl), settings.continuous, at)
+        }
+    }
+
+    fun setFit(mode: FitMode) {
+        settings.fit = mode
+        viewport.applyFit(mode)
+    }
+
+    /** Jumps to a place and remembers where the jump came from. */
+    fun goTo(page: Int, target: PRect? = null, jump: Boolean = true) {
+        if (page !in 0 until pageCount) return
+        if (jump) {
+            backStack.addLast(viewport.position())
+            if (backStack.size > 50) backStack.removeFirst()
+            canGoBack = true
+        }
+        scrollRequest = ScrollRequest(page, target)
+    }
+
+    fun goBack() {
+        backStack.removeLastOrNull()?.let(viewport::restore)
+        canGoBack = backStack.isNotEmpty()
+    }
+
+    // ---- Edits --------------------------------------------------------------------------------
+
+    /** Runs a change of the document, then updates what depends on it. */
+    private fun <T> edit(page: Int? = null, after: (T) -> Unit = {}, block: PdfSession.() -> T) {
+        scope.launch {
+            val result = attempt { engine(block) } ?: return@launch
+            if (page == null) structureChanged() else pageRevisions[page] = (pageRevisions[page] ?: 0) + 1
+            refreshState()
+            renderer.refresh()
+            after(result)
+        }
+    }
+
+    private inline fun <T> attempt(block: () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: UnsupportedGlyphException) {
+        say(R.string.msg_no_glyph, e.characters)
+        null
+    } catch (e: Exception) {
+        say(R.string.msg_failed, e.message ?: e.javaClass.simpleName)
+        null
+    }
+
+    fun say(@StringRes text: Int, vararg args: Any) {
+        messages.trySend(Message(text, *args))
+    }
+
+    private suspend fun refreshState() {
+        engine { Triple(canUndo, canRedo, isDirty) }?.let {
+            canUndo = it.first
+            canRedo = it.second
+            isDirty = it.third || unsavedBase
+        }
+        changes++
+    }
+
+    private fun everythingChanged() {
+        epoch++
+        pageRevisions.clear()
+        pageInfo.clear()
+        selection = null
+        selectedAnnot = null
+        polygon = null
+        pending = emptyList()
+    }
+
+    private suspend fun structureChanged() {
+        val sizes = engine { pageSizes() } ?: return
+        everythingChanged()
+        if (sizes != pageSizes) {
+            pageSizes = sizes
+            relayout(viewport.position().let { it.copy(page = it.page.coerceAtMost(sizes.lastIndex)) })
+            if (search.hits.isNotEmpty()) search = SearchState()
+        }
+        loadingExtras?.cancel()
+        loadingExtras = scope.launch { loadExtras() }
+    }
+
+    private var loadingExtras: Job? = null
+
+    fun undo() = edit { undo() }
+    fun redo() = edit { redo() }
+
+    // ---- Tools --------------------------------------------------------------------------------
+
+    fun choose(next: Tool) {
+        finishPolygon()
+        tool = next
+        selection = null
+        selectedAnnot = null
+    }
+
+    val style get() = settings.style(tool)
+
+    fun addInk(page: Int, stroke: List<PPoint>) {
+        val s = style
+        pend(page, Tool.INK, stroke, s)
+        edit(page) { annotations.addInk(page, listOf(stroke), s) }
+    }
+
+    fun addShape(page: Int, from: PPoint, to: PPoint) {
+        val t = tool
+        val rect = PRect.of(from, to)
+        if (hypot(rect.width, rect.height) < 4f) return
+        if (t == Tool.AREA) {
+            copyArea(page, rect)
+            return
+        }
+        val s = style
+        pend(page, t, listOf(from, to), s)
+        edit(page) {
+            when (t) {
+                Tool.LINE, Tool.ARROW -> annotations.addLine(page, from, to, t == Tool.ARROW, s)
+                else -> annotations.addShape(page, t.kind!!, rect, s)
+            }
+        }
+    }
+
+    fun addPolygonPoint(page: Int, at: PPoint) {
+        val now = polygon
+        if (now != null && now.first != page) finishPolygon()
+        val points = polygon?.second.orEmpty()
+        // A tap on the first corner closes the shape.
+        if (points.size >= 3 && points.first().distanceTo(at) < 14f) finishPolygon() else polygon = page to points + at
+    }
+
+    fun finishPolygon() {
+        val (page, points) = polygon ?: return
+        polygon = null
+        if (points.size < 3) return
+        val s = settings.style(Tool.POLYGON)
+        pend(page, Tool.POLYGON, points, s)
+        edit(page) { annotations.addPolygon(page, points, s) }
+    }
+
+    private fun pend(page: Int, tool: Tool, points: List<PPoint>, style: AnnotStyle, quads: List<PQuad> = emptyList()) {
+        // Marks made quickly one after another each arrive with their own revision.
+        val next = maxOf(revision(page), pending.filter { it.page == page }.maxOfOrNull { it.revision } ?: 0) + 1
+        pending = pending + PendingMark(page, next, tool, points, quads, style)
+    }
+
+    /** Marks the text between two points with [with]. */
+    fun markText(page: Int, from: PPoint, to: PPoint, with: Tool = tool) {
+        val s = settings.style(with)
+        scope.launch {
+            val quads = engine { selectionQuads(page, from, to) }.orEmpty()
+            if (quads.isEmpty()) return@launch say(R.string.msg_no_text_here)
+            pend(page, with, emptyList(), s, quads)
+            edit(page) { annotations.addMarkup(page, with.kind!!, quads, s) }
+        }
+        clearSelection()
+    }
+
+    fun markWord(page: Int, at: PPoint) {
+        scope.launch { engine { wordAt(page, at) }?.let { markText(page, it.first, it.second) } ?: say(R.string.msg_no_text_here) }
+    }
+
+    fun markSelection(with: Tool) = selection?.let { markText(it.page, it.from, it.to, with) }
+
+    fun redactArea(page: Int, rect: PRect) = edit(page) {
+        val q = PQuad(PPoint(rect.x0, rect.y0), PPoint(rect.x1, rect.y0), PPoint(rect.x0, rect.y1), PPoint(rect.x1, rect.y1))
+        annotations.addMarkup(page, AnnotKind.REDACT, listOf(q), AnnotStyle())
+    }
+
+    fun erase(page: Int, at: PPoint, radius: Float) {
+        scope.launch {
+            val changed = attempt { engine { annotations.eraseInk(page, at, radius) } } ?: false
+            if (changed) edit(page) { }
+        }
+    }
+
+    fun addText(contents: String) {
+        val (page, at) = newText ?: return
+        newText = null
+        if (contents.isBlank()) return
+        val note = tool == Tool.NOTE
+        val s = style
+        edit(page, after = { id: AnnotId -> if (!note) select(id) }) {
+            if (note) annotations.addNote(page, at, contents.trim(), s) else annotations.addFreeText(page, at, contents.trimEnd(), s)
+        }
+        if (!note) tool = Tool.VIEW
+    }
+
+    fun addStamp(page: Int, at: PPoint) {
+        val name = settings.lastStamp
+        edit(page) { annotations.addStamp(page, name, at) }
+    }
+
+    /** Puts an image, such as a signature, in the middle of the screen or into [field]. */
+    fun addImage(encoded: ByteArray, widthFraction: Float, field: FormField? = null) {
+        val page = field?.page ?: currentPage
+        val size = pageSizes.getOrNull(page) ?: return
+        val center = field?.rect?.let { PPoint(it.centerX, it.centerY) }
+            ?: viewport.visibleBoxes().firstOrNull { it.page == page }?.let(viewport::visiblePart)?.let { PPoint(it.centerX, it.centerY) }
+            ?: PPoint(size.centerX, size.centerY)
+        choose(Tool.VIEW)
+        edit(page, after = ::select) {
+            val id = annotations.addImage(page, encoded, center, widthFraction)
+            if (field != null) {
+                // Fit into the field without distortion.
+                val r = annotations.get(id)!!.rect
+                val k = minOf(field.rect.width / r.width, field.rect.height / r.height)
+                val w = r.width * k
+                val h = r.height * k
+                annotations.setRect(id, PRect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2))
+            }
+            id
+        }
+    }
+
+    // ---- Existing annotations -----------------------------------------------------------------
+
+    fun select(id: AnnotId) {
+        scope.launch { selectedAnnot = engine { annotations.get(id) } }
+    }
+
+    fun deselect() {
+        selectedAnnot = null
+    }
+
+    fun moveSelected(to: PRect) {
+        val a = selectedAnnot ?: return
+        selectedAnnot = a.copy(rect = to)
+        edit(a.id.page, after = { _: Unit -> select(a.id) }) { annotations.setRect(a.id, to) }
+    }
+
+    fun restyleSelected(style: AnnotStyle) = selectedAnnot?.let { a ->
+        edit(a.id.page, after = { _: Unit -> select(a.id) }) { annotations.setStyle(a.id, style) }
+    }
+
+    fun setContents(id: AnnotId, contents: String) = edit(id.page, after = { _: Unit -> if (selectedAnnot != null) select(id) }) {
+        annotations.setContents(id, contents)
+    }
+
+    fun deleteAnnot(id: AnnotId) {
+        selectedAnnot = null
+        edit(id.page) { annotations.delete(id) }
+    }
+
+    suspend fun annotationsOf(page: Int): List<AnnotInfo> = engine { annotations.list(page) }.orEmpty()
+
+    fun applyRedactions() = edit(after = { n: Int -> say(if (n > 0) R.string.msg_redacted else R.string.msg_no_redactions) }) {
+        annotations.applyRedactions()
+    }
+
+    fun flatten() = edit(after = { _: Unit -> say(R.string.msg_flattened) }) { annotations.flatten() }
+
+    // ---- Tapping the page ---------------------------------------------------------------------
+
+    /**
+     * Handles a tap in viewing mode. [slop] is the finger's size in points. Calls [onNothing] when
+     * nothing is there, and [onLink] for links that leave the document.
+     */
+    fun tap(page: Int, at: PPoint, slop: Float, onLink: (String) -> Unit, onNothing: () -> Unit) {
+        if (selection != null) {
+            clearSelection()
+            return
+        }
+        val info = pageInfo[page]
+        info?.fields?.firstOrNull { it.rect.inset(-2f).contains(at) && it.kind != FieldKind.BUTTON }?.let { f ->
+            if (canFill && !f.readOnly) {
+                selectedAnnot = null
+                if (f.kind == FieldKind.CHECKBOX || f.kind == FieldKind.RADIO) edit(page) { forms.toggle(f) } else openField = f
+                return
+            }
+        }
+        scope.launch {
+            val hit = if (canAnnotate) engine { annotations.hitTest(page, at, slop) } else null
+            val link = info?.links?.filter { it.rect.inset(-slop / 2).contains(at) }?.minByOrNull { it.rect.width * it.rect.height }
+            when {
+                hit != null && hit.kind != AnnotKind.OTHER -> selectedAnnot = hit
+                selectedAnnot != null -> selectedAnnot = null
+                link != null -> when (val t = link.target) {
+                    is LinkTarget.Internal -> goTo(t.page, t.y?.let { PRect(0f, it, 1f, it + 1f) })
+                    is LinkTarget.External -> onLink(t.uri)
+                }
+                else -> onNothing()
+            }
+        }
+    }
+
+    fun fillField(field: FormField, value: String) {
+        openField = null
+        edit(field.page) { if (field.kind == FieldKind.TEXT) forms.setText(field, value) else forms.setChoice(field, value) }
+    }
+
+    // ---- Text selection -----------------------------------------------------------------------
+
+    fun selectWord(page: Int, at: PPoint, onResult: (Boolean) -> Unit = {}) {
+        scope.launch {
+            selectedAnnot = null
+            val word = engine { wordAt(page, at) }
+            if (word != null) setSelection(page, word.first, word.second)
+            onResult(word != null)
+        }
+    }
+
+    private var selecting: Job? = null
+
+    fun setSelection(page: Int, from: PPoint, to: PPoint) {
+        selecting?.cancel()
+        selecting = scope.launch {
+            engine { Selection(page, from, to, selectionQuads(page, from, to), selectionText(page, from, to)) }
+                ?.takeIf { it.quads.isNotEmpty() }?.let { selection = it }
+        }
+    }
+
+    fun selectPage(page: Int) {
+        val size = pageSizes.getOrNull(page) ?: return
+        setSelection(page, PPoint(size.x0, size.y0), PPoint(size.x1, size.y1))
+    }
+
+    fun clearSelection() {
+        selecting?.cancel()
+        selection = null
+    }
+
+    private fun copyArea(page: Int, rect: PRect) {
+        scope.launch {
+            areaCopy = engine { PageRenderer.draw(this, page, rect, minOf(300f / 72f, 3000f / maxOf(rect.width, rect.height))) }
+        }
+    }
+
+    // ---- Printed text -------------------------------------------------------------------------
+
+    fun editTextAt(page: Int, at: PPoint) {
+        scope.launch {
+            val found = attempt { engine { text.lineAt(page, at)?.let { TextEdit(it, text.paragraph(it)) } } }
+            if (found != null) textEdit = found
+            else say(if (engine { hasText(page) } == true) R.string.msg_no_text_here else R.string.msg_scan_needs_ocr)
+        }
+    }
+
+    fun replaceText(target: EditableText, newText: String, style: StyleOverride) {
+        edit(target.page, after = { _: Unit -> textEdit = null }) { text.replace(target, newText, style) }
+    }
+
+    // ---- Search -------------------------------------------------------------------------------
+
+    private var searching: Job? = null
+
+    fun find(query: String, options: SearchOptions = search.options) {
+        searching?.cancel()
+        search = SearchState(query, options, running = query.isNotBlank())
+        if (query.isBlank()) return
+        val start = currentPage
+        searching = scope.launch {
+            val hits = ArrayList<SearchHit>()
+            for (page in 0 until pageCount) {
+                val found = try {
+                    engine { search(page, query, options) }.orEmpty()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Damaged pages are skipped; an invalid expression fails on every page.
+                    if (options.regex) {
+                        search = search.copy(running = false, badPattern = true)
+                        return@launch
+                    }
+                    emptyList()
+                }
+                if (found.isEmpty() && page % 25 != 0) continue
+                hits += found
+                val state = search.copy(hits = hits.toList())
+                search = state
+                // Show the first match from the current page on as soon as it is known.
+                if (state.current < 0) hits.indexOfFirst { it.page >= start }.takeIf { it >= 0 }?.let { showHit(it, jump = true) }
+            }
+            search = search.copy(hits = hits.toList(), running = false)
+            if (search.current < 0 && hits.isNotEmpty()) showHit(0, jump = true)
+        }
+    }
+
+    fun nextHit(step: Int) {
+        val n = search.hits.size
+        if (n > 0) showHit(Math.floorMod(search.current + step, n))
+    }
+
+    fun showHit(index: Int, jump: Boolean = false) {
+        val hit = search.hits.getOrNull(index) ?: return
+        search = search.copy(current = index)
+        val target = hit.quads.first().bounds
+        if (!viewport.isVisible(hit.page, target)) goTo(hit.page, target, jump)
+    }
+
+    fun endSearch() {
+        searching?.cancel()
+        search = SearchState(options = search.options)
+    }
+
+    // ---- Bookmarks ----------------------------------------------------------------------------
+
+    fun toggleBookmark(page: Int) {
+        val now = bookmarks
+        setBookmarks(if (now.any { it.page == page }) now.filter { it.page != page } else now + Bookmark(page, ""))
+    }
+
+    fun renameBookmark(mark: Bookmark, title: String) = setBookmarks(bookmarks.map { if (it == mark) it.copy(title = title) else it })
+    fun removeBookmark(mark: Bookmark) = setBookmarks(bookmarks - mark)
+
+    private fun setBookmarks(list: List<Bookmark>) = library.update(uri.toString(), title) { it.copy(bookmarks = list.sortedBy(Bookmark::page)) }
+
+    // ---- Pages --------------------------------------------------------------------------------
+
+    fun rotatePages(which: Collection<Int>, degrees: Int) = edit { pages.rotate(which, degrees) }
+    fun deletePages(which: Collection<Int>) = edit { pages.delete(which) }
+    fun movePage(from: Int, to: Int) = edit { pages.move(from, to) }
+    fun insertBlank(at: Int) = edit { pages.insertBlank(at) }
+    fun duplicatePage(page: Int) = edit { pages.duplicate(page) }
+
+    fun insertImages(at: Int, sources: List<Uri>) = longTask(R.string.busy_adding) {
+        val images = withContext(Dispatchers.IO) { sources.map { Images.forPdf(files.readBytes(it)) } }
+        engine { pages.insertImages(at, images) }
+        structureChanged()
+        refreshState()
+    }
+
+    /** Puts the pages of another PDF in front of page [at]. */
+    fun insertDocument(at: Int, source: Uri, sourcePassword: String? = null, onPassword: () -> Unit) = longTask(R.string.busy_adding) {
+        val file = files.newWorkFile("insert.pdf")
+        try {
+            withContext(Dispatchers.IO) { files.copy(source, file) }
+            val n = engine { pages.insertDocument(at, file, sourcePassword) }
+            structureChanged()
+            refreshState()
+            say(R.string.msg_pages_added, n ?: 0)
+        } catch (_: PasswordRequiredException) {
+            onPassword()
+        } finally {
+            file.delete()
+        }
+    }
+
+    fun extractPages(which: List<Int>, to: Uri) = longTask(R.string.busy_saving) {
+        val file = files.newWorkFile("extract.pdf")
+        try {
+            engine { saver.extract(which, file) }
+            afterWrite()
+            withContext(Dispatchers.IO) { files.write(file, to) }
+            say(R.string.msg_saved)
+        } finally {
+            file.delete()
+        }
+    }
+
+    // ---- Long tasks ---------------------------------------------------------------------------
+
+    private fun longTask(@StringRes label: Int, cancellable: Boolean = false, block: suspend () -> Unit) {
+        if (busy != null) return
+        busy = Busy(label, null, null)
+        val job = scope.launch {
+            try {
+                attempt { block() }
+            } finally {
+                busy = null
+            }
+        }
+        if (cancellable) busy = Busy(label, 0f, job::cancel)
+    }
+
+    fun recognizeText(ocr: Ocr, languages: List<String>, which: List<Int>) = longTask(R.string.busy_ocr, cancellable = true) {
+        val todo = which.filter { engine { hasText(it) } == false }
+        if (todo.isEmpty()) return@longTask say(R.string.msg_already_text)
+        var words = 0
+        val layers = LinkedHashMap<Int, List<OcrWord>>()
+        try {
+            ocr.start(languages)
+            todo.forEachIndexed { i, page ->
+                val size = pageSizes[page]
+                val scale = minOf(300f / 72f, 4000f / maxOf(size.width, size.height))
+                val image = engine { PageRenderer.draw(this, page, size, scale) } ?: return@forEachIndexed
+                layers[page] = ocr.read(image, scale)
+                words += layers.getValue(page).size
+                image.recycle()
+                busy = busy?.let { Busy(it.label, (i + 1f) / todo.size, it.cancel) }
+                yield()
+            }
+        } finally {
+            // Whatever has been read before a cancel is kept.
+            withContext(NonCancellable) {
+                ocr.stop()
+                if (words > 0) {
+                    engine { pages.addTextLayer(layers) }
+                    structureChanged()
+                    refreshState()
+                }
+            }
+        }
+        say(R.string.msg_ocr_done, words)
+    }
+
+    // ---- Saving -------------------------------------------------------------------------------
+
+    fun canSaveInPlace() = isPdf && files.canWrite(uri)
+
+    /** Continues with the file just written when the engine cannot go on with the old one. */
+    private suspend fun afterWrite(written: File? = null) {
+        val reopened = withContext(Engine.dispatcher) {
+            val old = session ?: return@withContext false
+            if (!old.saver.needsReopen) return@withContext false
+            // Without a usable result the last state on disk is all there is left.
+            val from = written ?: files.newWorkFile(title).also { old.saver.save(it) }
+            val next = files.newWorkFile(title)
+            from.copyTo(next, overwrite = true)
+            old.close()
+            session = PdfSession.open(next, password, fonts).also { it.annotations.author = settings.author }
+            workFile.delete()
+            workFile = next
+            true
+        }
+        if (reopened) {
+            unsavedBase = isDirty
+            everythingChanged()
+        }
+    }
+
+    /** Writes the document as it is now, with unsaved changes, to a private file. */
+    private suspend fun writeTo(file: File) {
+        if (!isPdf) {
+            withContext(Dispatchers.IO) { workFile.copyTo(file, overwrite = true) }
+            return
+        }
+        engine { saver.save(file) }
+        afterWrite(file)
+    }
+
+    /** Like [writeTo], but with another protection. The open document keeps the one it has. */
+    private suspend fun writeProtected(file: File, encryption: Encryption) {
+        val plain = files.newWorkFile(title)
+        try {
+            writeTo(plain)
+            withContext(Engine.dispatcher) { PdfSession.open(plain, password, fonts).use { it.saver.save(file, encryption) } }
+        } finally {
+            plain.delete()
+        }
+    }
+
+    fun save(to: Uri = uri, encryption: Encryption = Encryption.Keep, then: () -> Unit = {}) = longTask(R.string.busy_saving) {
+        finishPolygon()
+        val file = files.newWorkFile(title)
+        try {
+            if (encryption == Encryption.Keep) writeTo(file) else writeProtected(file, encryption)
+            withContext(Dispatchers.IO) { files.write(file, to) }
+            if (encryption != Encryption.Keep) {
+                // The open document still has the old protection: go on with the new file.
+                val next = files.newWorkFile(title)
+                password = (encryption as? Encryption.Password)?.value
+                withContext(Engine.dispatcher) {
+                    file.copyTo(next, overwrite = true)
+                    session?.close()
+                    session = PdfSession.open(next, password, fonts)
+                    workFile.delete()
+                    workFile = next
+                }
+                unsavedBase = false
+                moveTo(to)
+                loaded(viewport.position())
+            } else {
+                engine { saver.markSaved() }
+                unsavedBase = false
+                moveTo(to)
+                refreshState()
+            }
+            say(R.string.msg_saved)
+            storeThumbnail()
+            onSaved()
+            then()
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun moveTo(to: Uri) {
+        if (to != uri) {
+            val marks = bookmarks
+            uri = to
+            title = files.displayName(to)
+            setBookmarks(marks)
+        }
+        remember()
+    }
+
+    /** A copy with all changes that other apps can read, or null when it failed. */
+    suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
+        files.shareFile(title).also { if (withoutPassword && isEncrypted) writeProtected(it, Encryption.Remove) else writeTo(it) }
+    }
+
+    /** Keeps unsaved work safe when the system ends the app in the background. */
+    suspend fun snapshot(file: File): Boolean {
+        if (!isDirty || !isPdf) return false
+        val part = File(file.path + ".part")
+        return runCatching {
+            writeTo(part)
+            part.renameTo(file)
+        }.getOrDefault(false)
+    }
+
+    // ---- Reading out data ---------------------------------------------------------------------
+
+    suspend fun info(): DocumentInfo? = engine { info() }
+    fun setInfo(title: String, author: String, subject: String, keywords: String) = edit(currentPage) { setInfo(title, author, subject, keywords) }
+    suspend fun plainText(page: Int): String = attempt { engine { plainText(page) } }.orEmpty()
+    suspend fun attachment(a: AttachmentInfo): ByteArray? = attempt { engine { attachmentBytes(a.key) } }
+
+    fun setLayer(layer: LayerInfo, visible: Boolean) {
+        scope.launch {
+            engine { setLayerVisible(layer.index, visible) }
+            layers = engine { layers() }.orEmpty()
+            epoch++
+            renderer.refresh()
+        }
+    }
+
+    fun exportText(to: Uri) = longTask(R.string.busy_saving) {
+        val file = files.newWorkFile("text.txt")
+        try {
+            file.bufferedWriter().use { out ->
+                for (p in 0 until pageCount) {
+                    if (p > 0) out.write("\n\u000C")
+                    out.write(engine { plainText(p) }.orEmpty())
+                }
+            }
+            withContext(Dispatchers.IO) { files.write(file, to) }
+            say(R.string.msg_saved)
+        } finally {
+            file.delete()
+        }
+    }
+
+    fun exportImage(page: Int, to: Uri) = longTask(R.string.busy_saving) {
+        val size = pageSizes[page]
+        val image = engine { PageRenderer.draw(this, page, size, minOf(300f / 72f, 5000f / maxOf(size.width, size.height))) } ?: return@longTask
+        val file = files.newWorkFile("page.png")
+        try {
+            withContext(Dispatchers.IO) {
+                file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                files.write(file, to)
+            }
+            say(R.string.msg_saved)
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** One page fitted into a box of [width] x [height] px, for the presentation. */
+    suspend fun slide(page: Int, width: Int, height: Int): Bitmap? {
+        val size = pageSizes.getOrNull(page) ?: return null
+        return engine { PageRenderer.draw(this, page, size, minOf(width / size.width, height / size.height)) }
+    }
+
+    fun setAuthor(name: String) {
+        settings.author = name
+        scope.launch { engine { annotations.author = name } }
+    }
+
+    private companion object {
+        const val THUMB_WIDTH = 360
+    }
+}

@@ -1,0 +1,236 @@
+package az.odlaryurdu.fdp.ui
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import az.odlaryurdu.fdp.R
+import kotlin.math.roundToInt
+
+/** Colours offered for annotations and text, with names for screen readers. */
+val PALETTE = listOf(
+    0xFFFFD54F to R.string.color_yellow, 0xFFFF8A65 to R.string.color_orange, 0xFFE53935 to R.string.color_red,
+    0xFFEC407A to R.string.color_pink, 0xFF8E24AA to R.string.color_purple, 0xFF1E88E5 to R.string.color_blue,
+    0xFF26C6DA to R.string.color_cyan, 0xFF43A047 to R.string.color_green, 0xFF9CCC65 to R.string.color_lime,
+    0xFF795548 to R.string.color_brown, 0xFF757575 to R.string.color_gray, 0xFF212121 to R.string.color_black, 0xFFFFFFFF to R.string.color_white,
+).map { (c, name) -> c.toInt() to name }
+
+@Composable
+fun ColorRow(selected: Int?, onSelect: (Int?) -> Unit, modifier: Modifier = Modifier, allowNone: Boolean = false) {
+    Row(modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        if (allowNone) Dot(null, stringResource(R.string.color_none), selected == null) { onSelect(null) }
+        PALETTE.forEach { (argb, name) ->
+            Dot(Color(argb), stringResource(name), selected?.and(0xFFFFFF) == argb and 0xFFFFFF) { onSelect(argb) }
+        }
+    }
+}
+
+@Composable
+private fun Dot(color: Color?, name: String, isSelected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = name; selected = isSelected },
+        Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(if (isSelected) 34.dp else 28.dp).clip(CircleShape).background(color ?: scheme.surface)
+                .border(if (isSelected) 2.5.dp else 1.dp, if (isSelected) scheme.primary else scheme.outlineVariant, CircleShape),
+            Alignment.Center,
+        ) {
+            val mark = if ((color ?: scheme.surface).luminance() > 0.5f) Color.Black else Color.White
+            if (color == null) Icon(Icons.Rounded.Block, null, Modifier.size(18.dp), scheme.onSurfaceVariant)
+            else if (isSelected) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), mark)
+        }
+    }
+}
+
+/** A slider that reports its value once the finger lifts, so that dragging makes one undo step. */
+@Composable
+fun ValueSlider(
+    @StringRes label: Int, value: Float, range: ClosedFloatingPointRange<Float>, text: (Float) -> String, modifier: Modifier = Modifier,
+    onChange: (Float) -> Unit,
+) {
+    var now by remember(value) { mutableFloatStateOf(value) }
+    val name = stringResource(label)
+    Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(now, { now = it }, Modifier.weight(1f).semantics { contentDescription = name }, valueRange = range, onValueChangeFinished = { onChange(now) })
+        Text(text(now), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+fun percent(v: Float) = "${(v * 100).roundToInt()}%"
+fun points(v: Float) = if (v < 10) "%.1f".format(v) else v.roundToInt().toString()
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Sheet(onDismiss: () -> Unit, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp).navigationBarsPadding()) {
+            if (title != null) Text(title, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+            content()
+        }
+    }
+}
+
+@Composable
+fun SheetSection(@StringRes title: Int) {
+    Text(
+        stringResource(title), Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
+        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+fun SwitchRow(@StringRes label: Int, checked: Boolean, onChange: (Boolean) -> Unit, @StringRes hint: Int? = null) {
+    ListItem(
+        headlineContent = { Text(stringResource(label)) },
+        supportingContent = hint?.let { { Text(stringResource(it)) } },
+        trailingContent = { Switch(checked, onChange) },
+        modifier = Modifier.clickable { onChange(!checked) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+@Composable
+fun ActionRow(icon: ImageVector, label: String, supporting: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    val alpha = if (enabled) 1f else 0.38f
+    ListItem(
+        headlineContent = { Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)) },
+        supportingContent = supporting?.let { { Text(it) } },
+        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)) },
+        modifier = Modifier.clickable(enabled, onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+@Composable
+fun IconAction(icon: ImageVector, @StringRes label: Int, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit) {
+    val name = stringResource(label)
+    IconButton(onClick, enabled = enabled) {
+        if (tint != null) Icon(icon, name, tint = tint) else Icon(icon, name)
+    }
+}
+
+@Composable
+fun ConfirmDialog(title: String, text: String?, confirm: String, onDismiss: () -> Unit, dangerous: Boolean = false, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = text?.let { { Text(it) } },
+        confirmButton = {
+            TextButton({ onDismiss(); onConfirm() }) { Text(confirm, color = if (dangerous) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Asks for one piece of text. */
+@Composable
+fun PromptDialog(
+    title: String, initial: String, onDismiss: () -> Unit, singleLine: Boolean = true, password: Boolean = false, number: Boolean = false,
+    label: String? = null, error: String? = null, maxLength: Int = 0, allowEmpty: Boolean = true, confirm: String = stringResource(R.string.ok),
+    extra: (@Composable () -> Unit)? = null, onConfirm: (String) -> Unit,
+) {
+    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(if (number) 0 else initial.length, initial.length))) }
+    var hidden by remember { mutableStateOf(password) }
+    val focus = remember { FocusRequester() }
+    val valid = allowEmpty || value.text.isNotBlank()
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value, { if (maxLength <= 0 || it.text.length <= maxLength) value = it },
+                    Modifier.fillMaxWidth().focusRequester(focus).heightIn(max = 280.dp),
+                    label = label?.let { { Text(it) } },
+                    singleLine = singleLine,
+                    minLines = if (singleLine) 1 else 3,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
+                    trailingIcon = if (password) {
+                        { IconAction(if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, R.string.show_password) { hidden = !hidden } }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = if (password) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+                        keyboardType = if (password) KeyboardType.Password else if (number) KeyboardType.Number else KeyboardType.Text,
+                        imeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { if (valid) onConfirm(value.text) }),
+                )
+                extra?.invoke()
+            }
+        },
+        confirmButton = { TextButton({ onConfirm(value.text) }, enabled = valid) { Text(confirm) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
