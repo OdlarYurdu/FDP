@@ -101,7 +101,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         closeReader()
         reader = ReaderModel(uri, title, work, unsaved, viewModelScope, settings, library, files, fonts, messages, ::forgetRecovery)
         screen = Screen.READER
-        library.trim().forEach { files.forget(it.uri.toUri()) }
+        // Documents that exist only in the app leave the list only when the user deletes them.
+        library.trim { files.isOwn(it.uri.toUri()) }.forEach { files.forget(it.uri.toUri()) }
     }
 
     fun closeReader() {

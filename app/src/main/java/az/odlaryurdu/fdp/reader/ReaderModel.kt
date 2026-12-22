@@ -273,7 +273,11 @@ class ReaderModel(
     }
 
     private fun storeThumbnail() = scope.launch {
-        if (isEncrypted) return@launch
+        if (isEncrypted) {
+            // The list of recent files must not show what the password hides.
+            withContext(Dispatchers.IO) { files.thumbnail(uri.toString()).delete() }
+            return@launch
+        }
         val image = renderer.thumbnail(0, THUMB_WIDTH) ?: return@launch
         withContext(Dispatchers.IO) { runCatching { files.saveThumbnail(uri.toString(), image.asAndroidBitmap()) } }
     }

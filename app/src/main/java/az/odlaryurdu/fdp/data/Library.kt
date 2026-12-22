@@ -36,9 +36,9 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
         save()
     }
 
-    /** Drops entries beyond the newest [keep] and returns them, so that their files can go too. */
-    fun trim(keep: Int = MAX_ENTRIES): List<LibraryEntry> {
-        val dropped = entries.filter { !it.pinned }.drop(keep)
+    /** Drops old entries beyond the newest [keep] and returns them. Pinned ones and those that [mustStay] are never dropped. */
+    fun trim(keep: Int = MAX_ENTRIES, mustStay: (LibraryEntry) -> Boolean): List<LibraryEntry> {
+        val dropped = entries.filter { !it.pinned && !mustStay(it) }.drop(keep)
         if (dropped.isNotEmpty()) {
             entries = entries - dropped.toSet()
             save()

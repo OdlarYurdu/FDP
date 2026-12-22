@@ -89,6 +89,7 @@ dependencies {
     implementation(libs.tesseract)
 
     testImplementation(libs.junit)
+    testImplementation(libs.json)
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.runner)
