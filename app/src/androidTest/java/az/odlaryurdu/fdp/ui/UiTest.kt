@@ -199,6 +199,10 @@ class UiTest {
             until("landscape") { model.viewport.width > model.viewport.height }
             assertEquals(4, onMain { model.currentPage })
             shot("08-landscape")
+            press(R.string.more)
+            tap(R.string.properties)
+            find(By.text("210 × 297 mm"))
+            device.pressBack()
         } finally {
             device.setOrientationNatural()
             device.unfreezeRotation()
