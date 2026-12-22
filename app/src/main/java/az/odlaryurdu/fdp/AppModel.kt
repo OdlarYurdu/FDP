@@ -167,9 +167,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         doc.remember()
         if (!doc.isDirty) return
         viewModelScope.launch(NonCancellable) {
-            if (doc.snapshot(recoveryFile)) withContext(Dispatchers.IO) {
-                recoveryInfo.writeText(JSONObject().put("uri", doc.uri.toString()).put("title", doc.title).toString())
-            }
+            if (!doc.snapshot(recoveryFile)) return@launch
+            // Meanwhile the user may have come back and saved or discarded the changes.
+            if (doc !== reader || !doc.isDirty) forgetRecovery()
+            else recoveryInfo.writeText(JSONObject().put("uri", doc.uri.toString()).put("title", doc.title).toString())
         }
     }
 

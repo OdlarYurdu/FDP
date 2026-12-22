@@ -25,6 +25,7 @@ import az.odlaryurdu.fdp.MainActivity
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.Screen
 import az.odlaryurdu.fdp.data.BundledFonts
+import az.odlaryurdu.fdp.data.ThemeMode
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Samples
@@ -68,7 +69,13 @@ class UiTest {
         File(target.filesDir, "recovery").listFiles()?.forEach { it.delete() }
     }
 
-    @After fun finish() {
+    @After fun discardAndLeave() {
+        if (::app.isInitialized) onMain { app.closeReader() }
+        leave()
+    }
+
+    /** What happens when the app is swiped away. */
+    private fun leave() {
         instrumentation.runOnMainSync {
             Stage.entries.flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }.forEach { it.finishAndRemoveTask() }
         }
@@ -405,8 +412,16 @@ class UiTest {
         until("same page") { model.currentPage == 2 }
         press(R.string.back)
         until("home") { app.screen == Screen.HOME }
-        assertNotNull(find(By.text("Avionika.pdf")))
+        assertNotNull(find(By.textStartsWith("Avionika")))
         shot("71-home")
+        onMain { app.settings.theme = ThemeMode.DARK }
+        shot("75-home-dark")
+        find(By.textStartsWith("Avionika")).click()
+        find(By.text(s(R.string.bar_tools))).click()
+        shot("76-reader-dark")
+        device.pressBack()
+        press(R.string.back)
+        onMain { app.settings.theme = ThemeMode.SYSTEM }
         press(R.string.settings)
         shot("72-settings")
         find(By.text(s(R.string.about_app))).click()
@@ -428,7 +443,7 @@ class UiTest {
         until("changed") { model.isDirty }
         device.pressHome()
         until("snapshot") { File(target.filesDir, "recovery/info.json").exists() }
-        finish()
+        leave()
         start(Intent(Intent.ACTION_MAIN))
         find(By.text(s(R.string.recover)))
         shot("80-recover")
