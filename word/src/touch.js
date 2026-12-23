@@ -4,7 +4,7 @@
 const SLOP = 10;
 const LONG_PRESS = 420;
 
-export function installTouch({ doc, post, onFormula }) {
+export function installTouch({ doc, post, onFormula, finishWord }) {
   const view = () => doc()?.activeEditor?.presentationEditor ?? doc()?.config.documents[0]?.getPresentationEditor?.();
   const editor = () => view()?.getActiveEditor() ?? doc()?.activeEditor;
   const root = document.getElementById('editor');
@@ -22,6 +22,19 @@ export function installTouch({ doc, post, onFormula }) {
     target.dispatchEvent(new PointerEvent('pointerup', { ...base, buttons: 0 }));
     target.dispatchEvent(new MouseEvent('mouseup', { ...base, buttons: 0 }));
     target.dispatchEvent(new MouseEvent('click', { ...base, buttons: 0 }));
+  }
+
+  /**
+   * Finishes the word that the keyboard is still composing, then goes on. The caret would stay in that word and the
+   * next one would replace it. SuperDoc takes no taps on a page that is older than the text, so wait for the new one.
+   */
+  function finished(then) {
+    if (!finishWord()) return then();
+    const v = view();
+    let limit = 0;
+    const go = () => { clearTimeout(limit); v.off('layoutUpdated', go); then(); };
+    limit = setTimeout(go, 1500);
+    v.on('layoutUpdated', go);
   }
 
   function posAt(x, y) {
@@ -77,6 +90,9 @@ export function installTouch({ doc, post, onFormula }) {
   window.addEventListener('touchstart', (e) => {
     if (isHandle(e)) return;
     clearTimeout(timer);
+    // When the text under the finger is drawn again, the window hears no more of this touch, only the old text does.
+    const { target } = e;
+    for (const [name, on] of listen) target.addEventListener(name, target[`fdp-${name}`] ??= (ev) => { if (!target.isConnected) on(ev); }, { passive: false });
     if (e.touches.length === 2) return startPinch(e);
     if (e.touches.length > 1) return;
     const t = e.touches[0];
@@ -84,22 +100,25 @@ export function installTouch({ doc, post, onFormula }) {
     timer = setTimeout(() => {
       if (!touch || touch.moved) return;
       touch.held = true;
-      if (selectWord(touch.x, touch.y)) editor().view.focus();
-      else click(touch.target, touch.x, touch.y);
-      post('hold');
-      update();
+      const { x, y } = touch;
+      finished(() => {
+        if (selectWord(x, y)) editor().view.focus();
+        else click(document.elementFromPoint(x, y) ?? root, x, y);
+        post('hold');
+        update();
+      });
     }, LONG_PRESS);
   }, { passive: true, capture: true });
 
-  window.addEventListener('touchmove', (e) => {
+  const onMove = (e) => {
     if (pinch) return movePinch(e);
     if (!touch) return;
     const t = e.touches[0];
     if (Math.hypot(t.clientX - touch.x, t.clientY - touch.y) > SLOP) { touch.moved = true; clearTimeout(timer); }
     if (touch.held) e.preventDefault();
-  }, { passive: false, capture: true });
+  };
 
-  window.addEventListener('touchend', (e) => {
+  const onEnd = (e) => {
     clearTimeout(timer);
     if (pinch) { if (e.touches.length < 2) endPinch(); touch = null; return; }
     const t = touch;
@@ -112,13 +131,18 @@ export function installTouch({ doc, post, onFormula }) {
     if (formula) { onFormula(Number(formula)); return; }
     const again = performance.now() - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 24;
     lastTap = { at: again ? 0 : performance.now(), x: t.x, y: t.y };
-    if (again) selectWord(t.x, t.y);
-    else if (t.target.isConnected) click(t.target, t.x, t.y);
-    post('keyboard');
-    update();
-  }, { passive: false, capture: true });
+    finished(() => {
+      if (again) selectWord(t.x, t.y);
+      else click(t.target.isConnected ? t.target : document.elementFromPoint(t.x, t.y) ?? root, t.x, t.y);
+      post('keyboard');
+      update();
+    });
+  };
 
-  window.addEventListener('touchcancel', () => { clearTimeout(timer); touch = null; if (pinch) endPinch(); }, true);
+  const onCancel = () => { clearTimeout(timer); touch = null; if (pinch) endPinch(); };
+
+  const listen = [['touchmove', onMove], ['touchend', onEnd], ['touchcancel', onCancel]];
+  for (const [name, on] of listen) window.addEventListener(name, on, { passive: false, capture: true });
 
   // ---- Zoom -----------------------------------------------------------------------------------
 
@@ -165,6 +189,7 @@ export function installTouch({ doc, post, onFormula }) {
     layer.append(h);
     h.addEventListener('touchstart', (e) => {
       e.preventDefault();
+      finishWord();
       const s = editor().state.selection;
       const box = h.getBoundingClientRect();
       const t = e.touches[0];

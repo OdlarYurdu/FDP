@@ -7,7 +7,10 @@ Both ways of editing got better.
 
 - Typing is several times faster, most of all in long documents.
 - Letters appear as you type them. Before, a word often became visible only once it was finished.
-- After switching to bold or italic, and next to formulas and tabs, the first letter is no longer doubled.
+- Enter starts a new paragraph. Before, it only put a space.
+- A pause in the middle of a word no longer makes the word appear twice.
+- A tap somewhere else right after a word moves the caret there. Before, the next word replaced the last one.
+- The first letter is no longer doubled after switching to bold or italic, next to formulas and tabs, and when writing over selected text.
 - Some Word files that could not be saved can now be saved. If saving fails, the app says so.
 
 **Edit text in a PDF**

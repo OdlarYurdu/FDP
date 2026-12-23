@@ -17,6 +17,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
@@ -940,13 +941,21 @@ class UiTest {
     private inner class TestInputMethodManagerWrapper {
         private val keyboard = onMain { app.word!!.page.onCreateInputConnection(EditorInfo()) }!!
 
-        fun write(word: String) {
+        /** @param pause the letter after which the writer thinks for a while */
+        fun write(word: String, pause: Int = 0, finish: Boolean = true) {
             for (i in 1..word.length) {
                 keyboard.setComposingText(word.take(i), 1)
                 untilPage("the letters ${word.take(i)} on the page", "[...document.querySelectorAll('.superdoc-page')].some(e => e.textContent.includes('${word.take(i)}'))")
+                if (i == pause) Thread.sleep(6_000)
             }
+            if (!finish) return
             keyboard.commitText(word, 1)
             keyboard.commitText(" ", 1)
+        }
+
+        fun enter() {
+            keyboard.finishComposingText()
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_ENTER))
         }
     }
 
@@ -979,13 +988,26 @@ class UiTest {
         press(R.string.word_italic)
         until("italic") { "italic" in app.word!!.state.on }
         TestInputMethodManagerWrapper().run {
-            write("QWZLAR")
+            write("QWZLAR", pause = 3)
             write("QWZDA")
         }
         shot("63-word-composed")
         untilPage("finished words", "fdp.touch.editor.state.doc.textContent.includes('QWZLAR QWZDA')")
         assertTrue("FDPQWZLAR QWZDA " in ask("fdp.touch.editor.state.doc.textContent"))
         assertTrue(Regex("<w:i ?/>(?:(?!</w:r>).)*QWZLAR").containsMatchIn(wordText()))
+        // Enter begins a paragraph, and a tap somewhere else leaves the word that is not finished yet.
+        val paragraphs = "[...fdp.touch.editor.state.doc.textBetween(0, fdp.touch.editor.state.doc.content.size, '¶')].filter(c => c === '¶').length"
+        val before = ask(paragraphs).toInt()
+        TestInputMethodManagerWrapper().run {
+            enter()
+            untilPage("a new paragraph", "$paragraphs === ${before + 1}")
+            write("QWZBIR", finish = false)
+        }
+        device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
+        untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.includes('QWZBIR') && !fdp.touch.editor.view.composing")
+        TestInputMethodManagerWrapper().write("QWZIKI")
+        shot("63-word-paragraph")
+        untilPage("both words", "['QWZBIR', 'QWZIKI'].every(w => fdp.touch.editor.state.doc.textContent.split(w).length === 2)")
         press(R.string.undo)
         until("undone") { app.word!!.state.canRedo }
         press(R.string.redo)

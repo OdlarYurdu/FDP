@@ -40,11 +40,11 @@ const patches = [
     `const calculateInlineRunPropertiesPlugin = (editor, waiting = { ranges: [], view: null }) => new Plugin({
 	view(view) {
 		waiting.view = view;
-		const end = () => queueMicrotask(() => {
-			if (waiting.view && waiting.ranges.length) view.dispatch(view.state.tr.setMeta('runsWaited', true));
-		});
+		const now = () => { if (waiting.view && waiting.ranges.length) view.dispatch(view.state.tr.setMeta('runsWaited', true)); };
+		const end = () => queueMicrotask(now);
 		view.dom.addEventListener('compositionend', end);
-		return { destroy() { view.dom.removeEventListener('compositionend', end); waiting.view = null; } };
+		view.dom.addEventListener('fdpfinish', now);
+		return { destroy() { view.dom.removeEventListener('compositionend', end); view.dom.removeEventListener('fdpfinish', now); waiting.view = null; } };
 	},
 	appendTransaction(transactions, _oldState, newState) {
 	const tr = newState.tr;
@@ -142,6 +142,29 @@ const patches = [
   ['const tableBlock = tableNodeToBlock(node, {\n\t\tnextBlockId,\n\t\tpositions,\n\t\tstoryKey: context.storyKey,\n\t\ttrackedChangesConfig,\n\t\tbookmarks,\n\t\thyperlinkConfig,\n\t\tthemeColors: void 0,\n\t\tconverterContext,\n\t\tconverters: converters$1,\n\t\tenableComments\n\t});',
     'const convert = () => tableNodeToBlock(node, {\n\t\tnextBlockId,\n\t\tpositions,\n\t\tstoryKey: context.storyKey,\n\t\ttrackedChangesConfig,\n\t\tbookmarks,\n\t\thyperlinkConfig,\n\t\tthemeColors: void 0,\n\t\tconverterContext,\n\t\tconverters: converters$1,\n\t\tenableComments\n\t});\n\tconst tableBlock = context.flowBlockCache && !context.blockIdPrefix ? window.fdpMemo.table(node, context, convert) : convert();'],
   ['clear() {\n\t\tthis.#previous.clear();\n\t\tthis.#next.clear();', 'clear() {\n\t\twindow.fdpMemo.forgetTables();\n\t\tthis.#previous.clear();\n\t\tthis.#next.clear();'],
+  // On Android a word counted as finished after five seconds without a letter. The keyboard knew nothing of it and
+  // wrote the whole word once more with the next letter.
+  ['var timeoutComposition = android ? 5e3 : -1;', 'var timeoutComposition = -1;'],
+  // A word written over selected text of more than one look: the text goes first, or the first letter comes twice.
+  ['editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();',
+    'editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();\n\t\tif (view.state.selection instanceof TextSelection && !view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.deleteSelection());'],
+  // The Enter key of Android was left to the browser, which put a space or a line break instead of a new paragraph.
+  // The event fdpfinish ends a word at once. Otherwise that comes a moment later and puts the caret back.
+  ['handlers$1.beforeinput = (view, _event) => {', `handlers$1.fdpfinish = (view) => {
+	view.domObserver.forceFlush();
+	clearTimeout(view.input.composingTimeout);
+	endComposition(view);
+};
+handlers$1.beforeinput = (view, _event) => {
+	if (chrome && android && _event.cancelable && (_event.inputType == "insertParagraph" || _event.inputType == "insertLineBreak")) {
+		_event.preventDefault();
+		if (view.composing) endComposition(view);
+		else view.domObserver.forceFlush();
+		const enter = keyEvent(13, "Enter");
+		enter.shiftKey = view.input.shiftKey;
+		view.someProp("handleKeyDown", (f) => f(view, enter));
+		return;
+	}`],
   // Links are printed as they look on the page, without their address behind them.
   ['.superdoc-link::after {\n    content: " (" attr(href) ")";', '.superdoc-link::after {\n    content: none;'],
 ];

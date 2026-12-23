@@ -120,7 +120,7 @@ async function open(password) {
         ready = true;
         if (!printing) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
-          touch ??= installTouch({ doc: () => doc, post, onFormula: editFormula });
+          touch ??= installTouch({ finishWord, doc: () => doc, post, onFormula: editFormula });
           toolbar.subscribe(postState);
           postState();
           fitText();
@@ -172,12 +172,18 @@ async function editFormula(at) {
   post('formula', { at, latex: window.fdpMath.toLatex(node.attrs.originalXml) });
 }
 
-/** Takes the word that the keyboard is still composing as it is. A command would otherwise get lost in it. */
+/**
+ * Takes the word that the keyboard is still composing as it is. A command would otherwise get lost in it.
+ * Returns true when the document changed by that, so that the page is about to be drawn again.
+ */
 function finishWord() {
   const view = ready && !printing && touch?.editor?.view;
-  if (!view?.composing) return;
+  if (!view?.composing) return false;
+  const before = view.state.doc;
   view.dom.blur();
+  view.dom.dispatchEvent(new Event('fdpfinish'));
   view.focus();
+  return view.state.doc !== before;
 }
 
 const CHUNK = 1 << 20;
