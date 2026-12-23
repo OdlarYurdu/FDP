@@ -386,26 +386,32 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     private fun freeTextRect(page: Int, at: PPoint, contents: String, size: Float): PRect {
         val bounds = session.page(page).bounds.toPRect()
         val font = Font(session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false))
-        val maxWidth = max(bounds.x1 - at.x - 6f, size * 6)
-        var widest = 0f
-        var lines = 0
-        contents.split('\n').forEach { paragraph ->
-            var width = 0f
-            lines++
-            paragraph.split(Regex("(?<=\\s)")).forEach { word ->
-                val w = font.measure(word, size)
-                if (width > 0 && width + w > maxWidth) {
-                    lines++
-                    width = 0f
+        fun box(maxWidth: Float): PRect {
+            var widest = 0f
+            var lines = 0
+            contents.split('\n').forEach { paragraph ->
+                var width = 0f
+                lines++
+                paragraph.split(Regex("(?<=\\s)")).forEach { word ->
+                    val w = font.measure(word, size)
+                    if (width > 0 && width + w > maxWidth) {
+                        lines++
+                        width = 0f
+                    }
+                    width += w
+                    widest = max(widest, min(width, maxWidth))
                 }
-                width += w
-                widest = max(widest, min(width, maxWidth))
             }
+            // A little slack: other viewers measure with a slightly different Helvetica.
+            val w = widest * 1.04f + size * 0.5f
+            val h = lines * size * 1.25f + size * 0.4f
+            return PRect(at.x, at.y, at.x + w, at.y + h)
         }
-        // A little slack: other viewers measure with a slightly different Helvetica.
-        val w = widest * 1.04f + size * 0.5f
-        val h = lines * size * 1.25f + size * 0.4f
-        return PRect(at.x, at.y, at.x + w, at.y + h).coerceInside(bounds)
+        // Much text close to the right edge becomes a wider box further to the left, not a thin strip.
+        val room = max(bounds.x1 - at.x - 6f, size * 6)
+        val widths = listOf(room) + listOf(0.33f, 0.5f, 0.9f).map { it * bounds.width }.filter { it > room }
+        val boxes = widths.asSequence().map(::box)
+        return (boxes.firstOrNull { it.height < max(it.width * 2, size * 8) } ?: boxes.minBy { it.height }).coerceInside(bounds)
     }
 
     private companion object {

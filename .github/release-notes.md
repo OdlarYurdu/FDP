@@ -1,12 +1,15 @@
-A free PDF and Word reader and editor for Android 12 and newer.
+This version makes both ways of editing better.
 
-## What's new
-- A new formula takes a free place near the middle of the screen instead of covering the text or the formula before it
-- A formula that grows into its neighbour while it is changed moves aside
-- The upper limit of an integral is no longer cut off while it is written
-- Integral signs written into the text of a page stand apart from what is beside them
-- Quick swipes turn every page in book mode, also when the phone is busy for a moment
+**Like in Word**
 
-## Which file?
-- **FDP-VERSION-arm64-v8a.apk** fits almost every phone
-- FDP-VERSION-universal.apk fits all devices but is larger
+- Typing is several times faster, most of all in long documents.
+- Letters appear as you type them. Before, a word often became visible only once it was finished.
+- After switching to bold or italic, and next to formulas and tabs, the first letter is no longer doubled.
+- Some Word files that could not be saved can now be saved. If saving fails, the app says so.
+
+**Edit text in a PDF**
+
+- After undo, text, pictures, signatures and stamps can be added again. Before, editing the same text again failed and pictures stayed invisible.
+- A line that gets longer goes on in the line below instead of running off the page.
+- A heading that grows no longer covers the text below it.
+- Text notes close to the right edge get a sensible width.
