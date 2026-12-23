@@ -45,6 +45,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      - name: Check the signing key
+        run: |
+          has() { keytool -list -v -keystore "$RUNNER_TEMP/fdp.keystore" -storepass android -alias "$1" 2> /dev/null | tr -d ':' | grep -qi "SHA256 *$2"; }
+          has androiddebugkey "$OLD_CERTIFICATE" || { echo "::error::FDP_SIGNING_KEY was not copied completely, or it is another key."; exit 1; }
+          has fdp "$CERTIFICATE" || { echo "::error::FDP_SIGNING_KEY still holds the old key. Put the text of the new file into it."; exit 1; }
+          echo "::notice::The new signing key is in place."
+
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Test and build
@@ -67,11 +75,9 @@ jobs:
           .github/sign.sh "$RUNNER_TEMP/fdp.keystore" .github/signing-lineage "$RUNNER_TEMP"/apk/*.apk
           for apk in "$RUNNER_TEMP"/apk/*.apk; do
             certificates=$("$signer" verify --min-sdk-version 31 --print-certs "$apk")
-            grep -qE "SHA-256 digest: ($CERTIFICATE|$OLD_CERTIFICATE)" <<< "$certificates" || { echo "::error::$apk is signed with another key: phones would refuse the update."; exit 1; }
-            if grep -q "SHA-256 digest: $CERTIFICATE" <<< "$certificates"; then
-              # Without the proof from the old key, phones would refuse the new one.
-              "$signer" lineage --in "$apk" --print-certs | grep -q "SHA-256 digest: $OLD_CERTIFICATE" || { echo "::error::$apk lacks the proof of the old key."; exit 1; }
-            fi
+            grep -q "SHA-256 digest: $CERTIFICATE" <<< "$certificates" || { echo "::error::$apk is signed with another key: phones would refuse the update."; exit 1; }
+            # Without the proof from the old key, phones would refuse the new one.
+            "$signer" lineage --in "$apk" --print-certs | grep -q "SHA-256 digest: $OLD_CERTIFICATE" || { echo "::error::$apk lacks the proof of the old key."; exit 1; }
           done
           sed "s/VERSION/$VERSION/g" .github/release-notes.md > "$RUNNER_TEMP/notes.md"
 
