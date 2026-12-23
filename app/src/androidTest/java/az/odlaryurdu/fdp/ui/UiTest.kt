@@ -640,6 +640,19 @@ class UiTest {
         tap(R.string.apply)
         until("new formula", SLOW) { model.formula == null && model.selectedAnnot?.formula?.contains("8") == true }
         shot("27-formula-changed")
+        // The next one does not land on the first, and neither covers the text.
+        val first = model.selectedAnnot!!.rect
+        tap(R.string.bar_tools)
+        tap(R.string.formula)
+        webKey("7", press = false)
+        webKey("7")
+        until("second written") { model.formula?.latex?.contains("7") == true }
+        tap(R.string.insert)
+        until("second formula", SLOW) { annotations(1).count { it.formula != null } == 2 && model.selectedAnnot?.formula == "7" }
+        val second = model.selectedAnnot!!.rect
+        assertFalse("$first $second", first.intersects(second))
+        until("second on screen") { model.viewport.isVisible(1, second) }
+        shot("28-second-formula")
         press(R.string.save)
         until("saved") { !model.isDirty }
     }

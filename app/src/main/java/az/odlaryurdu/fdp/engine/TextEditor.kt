@@ -603,7 +603,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
      */
     private fun chooser(style: TextStyle, letters: Set<Int>, own: OwnFont?): (Int) -> Choice {
         val bundled = bundled(style)
-        val (words, signs) = letters.partition { bundled.encodeCharacter(it) != 0 }
+        // The integral of ordinary fonts is wider than its place and runs into what stands beside it.
+        val (words, signs) = letters.partition { it != INTEGRAL && bundled.encodeCharacter(it) != 0 }
         val main = own?.takeIf { f -> words.all { f.glyph(it) != 0 } }
         return { c ->
             if (c in signs) {
@@ -676,6 +677,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     private companion object {
+        const val INTEGRAL = 0x222B
         const val SPACE = 0.25f
         val MONO_NAMES = listOf("courier", "mono", "consol", "menlo", "cmtt")
         val SANS_NAMES = listOf(

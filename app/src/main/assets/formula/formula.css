@@ -4,6 +4,8 @@ html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bar); color: var(--ink); font: 14px sans-serif; -webkit-user-select: none; user-select: none; overflow: hidden; touch-action: manipulation; }
 #paper { flex: 1 1 26%; min-height: 92px; overflow: auto; background: var(--surface); display: flex; }
 #field { margin: auto; min-width: 100%; padding: 16px 20px; font-size: 26px; text-align: center; border: 0; background: transparent; color: var(--ink); outline: none; }
+/* Room for the caret beside limits: without it the field scrolls a little and cuts off the upper one. */
+#field::part(content) { padding-top: 14px; padding-bottom: 14px; }
 #field::part(menu-toggle), #field::part(virtual-keyboard-toggle) { display: none; }
 #field { --caret-color: var(--accent); --selection-background-color: color-mix(in srgb, var(--accent) 30%, transparent); --placeholder-color: var(--accent); --contains-highlight-background-color: transparent; }
 #tabs { flex: none; display: flex; overflow-x: auto; scrollbar-width: none; padding: 6px 6px 0; gap: 4px; }

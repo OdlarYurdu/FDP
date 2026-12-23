@@ -114,6 +114,9 @@ window.fdp = {
     field.inlineShortcuts = {};
     field.addEventListener('input', state);
     field.addEventListener('selection-change', () => field.shadowRoot?.querySelector('.ML__caret, .ML__text-caret')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }));
+    // Only the paper around scrolls up and down.
+    const inside = field.shadowRoot?.querySelector('[part=content]');
+    inside?.addEventListener('scroll', () => { if (inside.scrollTop) inside.scrollTop = 0; });
     tabs.replaceChildren(...[['numbers', '123'], ['letters', 'abc'], ...GROUPS.map((g) => [g.id, g.icon])].map(([id, icon]) => {
       const t = key(show(icon), labels[id] ?? id, () => open(id));
       t.dataset.id = id;

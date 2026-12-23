@@ -131,23 +131,38 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             a.setStampImage(image)
         }
 
-    /** A formula with its lower left corner measured from the middle at [center]; [size] is the size of its letters. */
-    fun addFormula(page: Int, formula: Formula, center: PPoint, size: Float, color: Int): AnnotId = create(page, AnnotKind.STAMP) { a ->
+    /** A formula with its middle at [center]; [size] is the size of its letters. */
+    fun addFormula(page: Int, formula: Formula, center: PPoint, size: Float, color: Int): AnnotId =
+        addFormula(page, formula, formulaRect(page, formula, center, size), color)
+
+    /** Puts a formula where it covers nothing, as near to the middle of [visible] as possible. */
+    fun addFormula(page: Int, formula: Formula, visible: PRect, size: Float, color: Int): AnnotId =
+        addFormula(page, formula, FreeSpace(session, page).nearest(formulaRect(page, formula, PPoint(visible.centerX, visible.centerY), size), visible), color)
+
+    private fun addFormula(page: Int, formula: Formula, rect: PRect, color: Int) = create(page, AnnotKind.STAMP) { a ->
+        a.rect = rect.toFitz()
+        draw(a, formula, color)
+    }
+
+    private fun formulaRect(page: Int, formula: Formula, center: PPoint, size: Float): PRect {
         val bounds = session.page(page).bounds.toPRect()
         // Long ones are made smaller rather than cut off.
         val k = minOf(size / 1000, bounds.width * 0.94f / formula.width, bounds.height * 0.94f / formula.height)
         val w = formula.width * k
         val h = formula.height * k
-        a.rect = PRect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2).coerceInside(bounds).toFitz()
-        draw(a, formula, color)
+        return PRect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2).coerceInside(bounds)
     }
 
-    /** Puts [formula] in the place of the one at [id], with letters of the same size. */
+    /** Puts [formula] in the place of the one at [id], with letters of the same size. When it grows into something else, it moves aside a little. */
     fun changeFormula(id: AnnotId, formula: Formula) = change(id, "Edit formula") { a, info ->
         val old = a.`object`.get(APPEARANCE).get("N").get("BBox")
         val k = info.rect.height / max(1f, old.get(3).asFloat() - old.get(1).asFloat())
         val bounds = session.page(id.page).bounds.toPRect()
-        a.rect = PRect(info.rect.x0, info.rect.y0, info.rect.x0 + formula.width * k, info.rect.y0 + formula.height * k).coerceInside(bounds).toFitz()
+        val grown = PRect(info.rect.x0, info.rect.y0, info.rect.x0 + formula.width * k, info.rect.y0 + formula.height * k).coerceInside(bounds)
+        val space = FreeSpace(session, id.page, info.id)
+        // One that lay on something before was put there on purpose.
+        val aside = if (space.taken(info.rect) > 0 || space.taken(grown) == 0) null else space.free(grown, grown.inset(-maxOf(info.rect.height, grown.height)).within(bounds))
+        a.rect = (aside ?: grown).coerceInside(bounds).toFitz()
         draw(a, formula, info.color ?: BLACK)
     }
 

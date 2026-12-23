@@ -2,17 +2,25 @@ package az.odlaryurdu.fdp.engine
 
 import kotlin.math.abs
 
-/**
- * Left, top, right and bottom of what is printed in a gray picture of a page, or null if it is empty.
- * The most frequent shade of gray is taken for the paper.
- */
-internal fun printedArea(gray: ByteArray, w: Int, h: Int, stride: Int): IntArray? {
-    val count = IntArray(256)
-    for (y in 0 until h) for (x in 0 until w) count[gray[y * stride + x].toInt() and 0xFF]++
-    val paper = count.indices.maxBy { g -> (maxOf(0, g - 12)..minOf(255, g + 12)).sumOf { count[it] } }.let { g -> if (count[255] > w * h / 4 && g >= 243) 255 else g }
+/** Tells ink from paper in a gray picture of a page. The most frequent shade of gray is taken for the paper. */
+internal class Ink(private val gray: ByteArray, private val w: Int, private val h: Int, private val stride: Int) {
+    private val paper: Int
     // White paper from a file is exactly white; scanned or coloured paper varies.
-    val tolerance = if (paper >= 250) 10 else 36
-    fun ink(x: Int, y: Int) = x in 0 until w && y in 0 until h && abs((gray[y * stride + x].toInt() and 0xFF) - paper) > tolerance
+    private val tolerance: Int
+
+    init {
+        val count = IntArray(256)
+        for (y in 0 until h) for (x in 0 until w) count[gray[y * stride + x].toInt() and 0xFF]++
+        paper = count.indices.maxBy { g -> (maxOf(0, g - 12)..minOf(255, g + 12)).sumOf { count[it] } }.let { g -> if (count[255] > w * h / 4 && g >= 243) 255 else g }
+        tolerance = if (paper >= 250) 10 else 36
+    }
+
+    fun at(x: Int, y: Int) = x in 0 until w && y in 0 until h && abs((gray[y * stride + x].toInt() and 0xFF) - paper) > tolerance
+}
+
+/** Left, top, right and bottom of what is printed in a gray picture of a page, or null if it is empty. */
+internal fun printedArea(gray: ByteArray, w: Int, h: Int, stride: Int): IntArray? {
+    val ink = Ink(gray, w, h, stride)::at
 
     // What only runs along the edge is the shadow of a scan. A picture that fills the page goes on inside.
     val edgeX = w / 40

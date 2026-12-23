@@ -573,16 +573,20 @@ class ReaderModel(
     /** The formula that is being written. */
     var formula by mutableStateOf<FormulaDraft<AnnotId>?>(null)
 
-    /** Puts a new formula in the middle of the screen, or in the place of the one at [id]. */
+    /** Puts a new formula on a free place near the middle of the screen, or in the place of the one at [id]. */
     fun setFormula(drawing: Formula, id: AnnotId?) {
         if (id != null) {
             edit(id.page, after = { _: Unit -> select(id) }) { annotations.changeFormula(id, drawing) }
             return
         }
         val page = currentPage
-        val center = middleOf(page) ?: return
+        val visible = viewport.visibleBoxes().firstOrNull { it.page == page }?.let { viewport.visiblePart(it, clear = true) } ?: pageSizes.getOrNull(page) ?: return
         choose(Tool.VIEW)
-        edit(page, after = ::select) { annotations.addFormula(page, drawing, center, FORMULA_SIZE, 0xFF000000.toInt()) }
+        edit(page, after = { made: AnnotInfo? ->
+            selectedAnnot = made
+            // On a full page it may have found its place further down.
+            if (made != null && !viewport.isVisible(page, made.rect)) goTo(page, made.rect, jump = false)
+        }) { annotations.get(annotations.addFormula(page, drawing, visible, FORMULA_SIZE, 0xFF000000.toInt())) }
     }
 
     // ---- Existing annotations -----------------------------------------------------------------

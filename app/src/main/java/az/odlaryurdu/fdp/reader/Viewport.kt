@@ -255,10 +255,10 @@ class Viewport {
 
     fun toPage(box: PageBox, x: Float, y: Float) = box.toPage((x - ox) / scale, (y - oy) / scale)
 
-    /** Part of the page that is on screen, in points; null when none is. */
-    fun visiblePart(box: PageBox): PRect? {
-        val a = toPage(box, 0f, 0f)
-        val b = toPage(box, width.toFloat(), height.toFloat())
+    /** Part of the page that is on screen, in points; null when none is. [clear] leaves out what the bars cover. */
+    fun visiblePart(box: PageBox, clear: Boolean = false): PRect? {
+        val a = toPage(box, 0f, if (clear) topInset else 0f)
+        val b = toPage(box, width.toFloat(), height - if (clear) bottomInset else 0f)
         return PRect(max(a.x, box.crop.x0), max(a.y, box.crop.y0), min(b.x, box.crop.x1), min(b.y, box.crop.y1)).takeUnless { it.isEmpty }
     }
 }

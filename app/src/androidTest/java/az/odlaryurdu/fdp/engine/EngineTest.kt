@@ -221,6 +221,62 @@ class EngineTest {
         assertEquals("\\square", s.annotations.get(id)!!.formula)
     }
 
+    @Test fun newFormulasCoverNothing() {
+        val s = session(TestEnv.sample("avionika.pdf"))
+        val integral = Formula("\\int", 0f, -900f, 3200f, 2300f, "0 -900 m 3200 -900 l 3200 1400 l 0 1400 l h f")
+        val page = s.pageSize(1)
+        val visible = PRect(page.x0, page.y0 + 100f, page.x1, page.y1 - 150f)
+        val before = FreeSpace(s, 1)
+        val ids = (1..6).map { s.annotations.addFormula(1, integral, visible, 16f, 0xFF000000.toInt()) }
+        val made = ids.map { s.annotations.get(it)!!.rect }
+        made.forEachIndexed { i, r ->
+            assertEquals("$r", 0, before.taken(r))
+            assertTrue("$r", r.x0 >= page.x0 && r.y0 >= page.y0 && r.x1 <= page.x1 && r.y1 <= page.y1)
+            assertTrue("$made", made.drop(i + 1).none(r::intersects))
+        }
+        // The first ones are on the screen, near its middle.
+        assertTrue("$made", made.first().let { it.y0 >= visible.y0 && it.y1 <= visible.y1 })
+
+        // One that grows into its neighbour moves aside, one that was put on the text stays there.
+        val tall = Formula("\\iint", 0f, -900f, 3600f, 3400f, "0 -900 m 3600 -900 l 3600 2500 l 0 2500 l h f")
+        s.annotations.changeFormula(ids[0], tall)
+        val grown = s.annotations.get(ids[0])!!.rect
+        assertEquals(3400f * 16 / 1000, grown.height, 0.5f)
+        assertTrue("$grown $made", made.drop(1).none(grown::intersects))
+        val onText = s.text.lines(1).first { it.text.length > 40 }.rect
+        s.annotations.setRect(ids[1], PRect(onText.x0, onText.y0, onText.x0 + made[1].width, onText.y0 + made[1].height))
+        s.annotations.changeFormula(ids[1], tall)
+        assertEquals(onText.y0, s.annotations.get(ids[1])!!.rect.y0, 0.5f)
+    }
+
+    @Test fun formulasFindRoomOnFullAndEmptyPages() {
+        val wide = Formula("w", 0f, 0f, 60000f, 4000f, "0 0 m 60000 0 l 60000 4000 l h f")
+        val s = session(TestEnv.sample("avionika.pdf"))
+        val page = s.pageSize(1)
+        // Zoomed in on one line of text: there is no room at all, but the formula still comes.
+        val line = s.text.lines(1).first { it.text.length > 40 }.rect
+        val r = s.annotations.get(s.annotations.addFormula(1, wide, line, 16f, 0xFF000000.toInt()))!!.rect
+        assertEquals(page.width * 0.94f, r.width, 1f)
+        assertTrue("$r", r.x0 >= page.x0 && r.y0 >= page.y0 && r.x1 <= page.x1 && r.y1 <= page.y1)
+        s.pages.insertBlank(0)
+        val empty = s.pageSize(0)
+        val small = Formula("x", 0f, 0f, 1000f, 1000f, "0 0 m 1000 0 l 1000 1000 l h f")
+        val m = s.annotations.get(s.annotations.addFormula(0, small, empty, 16f, 0xFF000000.toInt()))!!.rect
+        assertEquals(empty.centerX, m.centerX, 0.5f)
+        assertEquals(empty.centerY, m.centerY, 0.5f)
+    }
+
+    /** The integral of ordinary fonts sticks out to both sides. */
+    @Test fun integralsInTextStandApart() {
+        val s = session(TestEnv.sample("avionika.pdf"))
+        val line = s.text.lines(1).first { it.text.length > 40 }
+        val paragraph = s.text.paragraph(line)
+        s.text.replace(paragraph, paragraph.text.replaceFirst(" ", " ∫∫∫∮∫ "), StyleOverride())
+        val signs = s.search(1, "∫∫∫∮∫", SearchOptions()).single().quads.single().bounds
+        // Their ink is 0.62 of the letter size wide.
+        assertTrue("$signs ${line.style.size}", signs.width >= 5 * 0.62f * line.style.size)
+    }
+
     @Test fun formulasHoldNothingButShapes() {
         for (bad in listOf("", "/X Do", "1 0 m BT (x) Tj", "1 0 0 rg 0 0 m")) assertThrows(IllegalArgumentException::class.java) { Formula("x", 0f, 0f, 1f, 1f, bad) }
     }

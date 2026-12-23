@@ -30,6 +30,9 @@ data class PRect(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
     fun union(o: PRect) = PRect(min(x0, o.x0), min(y0, o.y0), max(x1, o.x1), max(y1, o.y1))
     fun intersects(o: PRect) = x0 < o.x1 && o.x0 < x1 && y0 < o.y1 && o.y0 < y1
 
+    /** The part that lies in [o]. */
+    fun within(o: PRect) = PRect(max(x0, o.x0), max(y0, o.y0), min(x1, o.x1), min(y1, o.y1))
+
     /** Moves the rectangle so that it stays inside [bounds] where it fits. */
     fun coerceInside(bounds: PRect): PRect {
         val dx = when {
