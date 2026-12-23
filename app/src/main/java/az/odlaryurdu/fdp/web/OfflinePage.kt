@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
@@ -52,6 +53,8 @@ abstract class OfflinePage(
             setSupportZoom(false)
         }
         setBackgroundColor(Color.TRANSPARENT)
+        // Without this a web view takes the height of its page, and a page that fills the screen has none of its own.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         overScrollMode = OVER_SCROLL_NEVER
         webViewClient = Client()
         webChromeClient = object : WebChromeClient() {
@@ -87,7 +90,7 @@ abstract class OfflinePage(
         closed = true
         removeJavascriptInterface("app")
         stopLoading()
-        (parent as? android.view.ViewGroup)?.removeView(this)
+        (parent as? ViewGroup)?.removeView(this)
         destroy()
     }
 

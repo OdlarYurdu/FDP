@@ -617,6 +617,18 @@ class UiTest {
         webKey("x")
         shot("25-formula-written")
         until("written") { model.formula?.latex?.contains("x") == true }
+        // What is written outlives a turn of the phone.
+        try {
+            device.setOrientationLeft()
+            until("on its side") { model.viewport.width > model.viewport.height }
+            webKey("8", press = false)
+            shot("25-formula-landscape")
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
+        until("upright") { model.viewport.width < model.viewport.height }
+        webKey("8", press = false)
         tap(R.string.insert)
         until("formula", SLOW) { model.selectedAnnot?.formula != null }
         val made = annotations(1).single { it.formula != null }
