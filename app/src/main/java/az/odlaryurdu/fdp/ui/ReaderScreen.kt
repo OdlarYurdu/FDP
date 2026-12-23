@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MoreVert
@@ -104,6 +105,7 @@ import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
+import az.odlaryurdu.fdp.word.DOCX_TYPE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,7 +113,7 @@ import kotlinx.coroutines.withContext
 val BAR_HEIGHT = 64.dp
 
 /** Everything that opens on top of the page. */
-enum class Overlay { NONE, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT }
+enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT }
 
 @Composable
 fun ReaderScreen(app: AppModel, model: ReaderModel) {
@@ -149,6 +151,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     var searching by rememberSaveable { mutableStateOf(false) }
     var annotating by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    var settleFirst by remember { mutableStateOf(false) }
+    var wordFile by remember { mutableStateOf<java.io.File?>(null) }
     var afterSaveAs by remember { mutableStateOf({}) }
     var signatureField by remember { mutableStateOf<FormField?>(null) }
     var attachment by remember { mutableStateOf<AttachmentInfo?>(null) }
@@ -159,6 +163,15 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         afterSaveAs = {}
     }
     val textOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let(model::exportText) }
+    val wordOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
+        val from = wordFile
+        wordFile = null
+        if (from != null) scope.launch {
+            val ok = to == null || withContext(Dispatchers.IO) { runCatching { app.files.write(from, to) }.isSuccess }
+            if (to != null) if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, model.title)
+            from.delete()
+        }
+    }
     val imageOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { it?.let { to -> model.exportImage(model.currentPage, to) } }
     val attachmentOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { to ->
         val a = attachment
@@ -180,6 +193,11 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             afterSaveAs = then
             saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
         }
+    }
+
+    /** Marks made on the pages are not part of the Word document, so they are settled first. */
+    fun editWord() {
+        if (model.isDirty) settleFirst = true else app.editWord()
     }
 
     fun leave() {
@@ -238,8 +256,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
-                                    FileAction.SHARE -> scope.launch { model.sharedCopy()?.let { share(context, app.files.shareUri(it), if (model.isPdf) "application/pdf" else "*/*") } }
+                                    FileAction.SHARE -> scope.launch { model.sharedCopy()?.let { share(context, app.files.shareUri(it), fileType(it.name)) } }
                                     FileAction.PRINT -> scope.launch { model.sharedCopy(withoutPassword = true)?.let { printPdf(context, model.title, it, model.pageCount) } }
+                                    FileAction.WORD -> model.toWord { wordFile = it; wordOut.launch(model.title.substringBeforeLast('.') + ".docx") }
                                     FileAction.TEXT -> textOut.launch(model.title.substringBeforeLast('.') + ".txt")
                                     FileAction.IMAGE -> imageOut.launch("${model.title.substringBeforeLast('.')}-${model.currentPage + 1}.png")
                                     FileAction.PASSWORD -> overlay = Overlay.PASSWORD
@@ -264,7 +283,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                         annotating = true
                                         model.choose(Tool.HIGHLIGHT)
                                     },
-                                    onEditText = { model.choose(Tool.EDIT_TEXT) },
+                                    onEditText = { if (model.word != null) editWord() else overlay = Overlay.EDIT },
                                     onTools = { overlay = Overlay.TOOLS },
                                 )
                             }
@@ -283,6 +302,10 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val close = { overlay = Overlay.NONE }
     when (overlay) {
         Overlay.NONE -> Unit
+        Overlay.EDIT -> Sheet(close, stringResource(R.string.bar_edit_text)) {
+            ActionRow(Icons.Rounded.Description, stringResource(R.string.edit_word), stringResource(R.string.edit_word_hint), model.canCopy) { close(); app.editAsWord() }
+            ActionRow(Icons.Rounded.EditNote, stringResource(R.string.edit_in_place), stringResource(R.string.edit_in_place_hint), model.canEdit) { close(); model.choose(Tool.EDIT_TEXT) }
+        }
         Overlay.VIEW -> ViewSheet(model, close)
         Overlay.TOOLS -> ToolsSheet(model, close) { action ->
             close()
@@ -356,6 +379,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             confirmButton = { b.cancel?.let { TextButton(it) { Text(stringResource(R.string.cancel)) } } },
         )
     }
+    if (settleFirst) UnsavedDialog({ settleFirst = false }, onDiscard = app::editWord) { save(app::editWord) }
     if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeReader) { save(app::closeReader) }
     app.openNext?.let { next ->
         fun go() {
@@ -368,7 +392,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
 }
 
 @Composable
-private fun UnsavedDialog(onDismiss: () -> Unit, onDiscard: () -> Unit, onSave: () -> Unit) = AlertDialog(
+fun UnsavedDialog(onDismiss: () -> Unit, onDiscard: () -> Unit, onSave: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.unsaved_title)) },
     text = { Text(stringResource(R.string.unsaved_text)) },
@@ -394,7 +418,7 @@ private fun Drawer(open: Boolean, onClose: () -> Unit, content: @Composable () -
 
 // ---- Bars -------------------------------------------------------------------------------------
 
-private enum class FileAction { SAVE_AS, SHARE, PRINT, TEXT, IMAGE, PASSWORD, INFO }
+private enum class FileAction { SAVE_AS, SHARE, PRINT, WORD, TEXT, IMAGE, PASSWORD, INFO }
 
 @Composable
 private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit, onSave: () -> Unit, onMenu: (FileAction) -> Unit) {
@@ -424,13 +448,14 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit,
                     trailingIcon = { Icon(if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) },
                 )
                 HorizontalDivider()
-                if (model.isPdf) item(R.string.save_as) { onMenu(FileAction.SAVE_AS) }
+                if (model.isPdf) item(if (model.word != null) R.string.word_save_pdf else R.string.save_as) { onMenu(FileAction.SAVE_AS) }
                 item(R.string.share) { onMenu(FileAction.SHARE) }
                 if (model.isPdf) item(R.string.print) { onMenu(FileAction.PRINT) }
+                if (model.word == null) item(R.string.export_word, model.canCopy) { onMenu(FileAction.WORD) }
                 item(R.string.export_text, model.canCopy) { onMenu(FileAction.TEXT) }
                 item(R.string.export_image, model.canCopy) { onMenu(FileAction.IMAGE) }
                 HorizontalDivider()
-                if (model.isPdf) item(R.string.password) { onMenu(FileAction.PASSWORD) }
+                if (model.isPdf && model.word == null) item(R.string.password) { onMenu(FileAction.PASSWORD) }
                 item(R.string.properties) { onMenu(FileAction.INFO) }
             }
         }
@@ -443,7 +468,7 @@ private fun BottomBar(model: ReaderModel, onPanel: () -> Unit, onView: () -> Uni
         BarButton(Icons.AutoMirrored.Rounded.Toc, R.string.bar_contents, onClick = onPanel)
         BarButton(Icons.Rounded.Tune, R.string.bar_view, onClick = onView)
         BarButton(Icons.Rounded.Brush, R.string.bar_annotate, model.canAnnotate, onAnnotate)
-        BarButton(Icons.Rounded.EditNote, R.string.bar_edit_text, model.canEdit, onEditText)
+        BarButton(Icons.Rounded.EditNote, R.string.bar_edit_text, model.canEdit || model.canCopy, onEditText)
         BarButton(Icons.Rounded.Apps, R.string.bar_tools, onClick = onTools)
     }
 }
@@ -527,6 +552,13 @@ fun SystemBars(visible: Boolean) {
         if (visible) controller?.show(WindowInsetsCompat.Type.systemBars()) else controller?.hide(WindowInsetsCompat.Type.systemBars())
         onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
     }
+}
+
+/** What other apps are told about a file they get. */
+fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
+    "pdf" -> "application/pdf"
+    "docx" -> DOCX_TYPE
+    else -> "*/*"
 }
 
 fun share(context: Context, uri: Uri, type: String) {

@@ -42,6 +42,7 @@ import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.StyleOverride
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
+import az.odlaryurdu.fdp.engine.WordExport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,7 @@ class ReaderModel(
     uri: Uri,
     title: String,
     private var workFile: File,
+    word: File?,
     /** True for documents that exist only here so far, such as a restored one. */
     private var unsavedBase: Boolean,
     parent: CoroutineScope,
@@ -107,6 +109,9 @@ class ReaderModel(
     var uri by mutableStateOf(uri)
         private set
     var title by mutableStateOf(title)
+        private set
+    /** The Word document that is shown here as a PDF. */
+    var word by mutableStateOf(word)
         private set
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
@@ -301,23 +306,47 @@ class ReaderModel(
                 session = null
             }
             workFile.delete()
+            word?.delete()
             s.cancel()
         }
     }
 
     // ---- Layout -------------------------------------------------------------------------------
 
+    /** What is printed on the pages looked at so far, for [printedOf]. */
+    private var printed = HashMap<Int, PRect?>()
+    private var printedOf: List<PRect>? = null
+    private var measuring: Job? = null
+
     fun relayout(at: ReadingPosition = viewport.position()) {
-        scope.launch {
-            crops = if (settings.trimMargins) {
-                val sizes = pageSizes
-                val samples = engine { DocLayout.sampleForCrop(sizes).associateWith { runCatching { contentBounds(it) }.getOrDefault(sizes[it]) } }.orEmpty()
-                DocLayout.commonCrops(sizes, samples)
-            } else {
-                pageSizes
+        measuring?.cancel()
+        measuring = scope.launch {
+            val sizes = pageSizes
+            if (printedOf !== sizes) {
+                printed = HashMap()
+                printedOf = sizes
             }
-            viewport.configure(DocLayout(crops, settings.flow, settings.rtl), settings.continuous, at)
+            if (!settings.trimMargins) {
+                arrange(sizes, at)
+                return@launch
+            }
+            for (i in DocLayout.sampleForCrop(sizes)) measure(i)
+            arrange(DocLayout.commonCrops(sizes, printed), at)
+            // The rest is looked at in the background, one page at a time, so that reading goes on.
+            for (i in sizes.indices) measure(i)
+            val all = DocLayout.commonCrops(sizes, printed)
+            if (all != crops) arrange(all, viewport.position())
         }
+    }
+
+    private suspend fun measure(page: Int) {
+        val sizes = printedOf.orEmpty()
+        if (page !in printed) printed[page] = engine { runCatching { contentBounds(page) }.getOrElse { sizes.getOrNull(page) } }
+    }
+
+    private fun arrange(newCrops: List<PRect>, at: ReadingPosition) {
+        crops = newCrops
+        viewport.configure(DocLayout(crops, settings.flow, settings.rtl), settings.continuous, at)
     }
 
     fun setFit(mode: FitMode) {
@@ -788,6 +817,22 @@ class ReaderModel(
         if (cancellable) busy = Busy(label, 0f, job::cancel)
     }
 
+    /** Makes a Word document out of this one and hands it to [then], which owns it from there on. */
+    fun toWord(then: (File) -> Unit) = longTask(R.string.busy_word, cancellable = true) {
+        val folder = files.newWorkFile("pictures")
+        WordExport(folder).use { export ->
+            for (page in 0 until pageCount) {
+                engine { export.add(this, page) }
+                busy = busy?.let { Busy(it.label, (page + 1f) / pageCount, it.cancel) }
+                yield()
+            }
+            if (export.letters == 0) return@longTask say(R.string.word_no_text)
+            val file = files.newWorkFile("x.docx")
+            withContext(Dispatchers.IO) { file.outputStream().use { export.write(it, title) } }
+            then(file)
+        }
+    }
+
     fun recognizeText(ocr: Ocr, languages: List<String>, which: List<Int>) = longTask(R.string.busy_ocr, cancellable = true) {
         val todo = which.filter { engine { hasText(it) } == false }
         if (todo.isEmpty()) return@longTask say(R.string.msg_already_text)
@@ -821,7 +866,8 @@ class ReaderModel(
 
     // ---- Saving -------------------------------------------------------------------------------
 
-    fun canSaveInPlace() = isPdf && files.canWrite(uri)
+    /** A PDF is never written over the Word document it was made from. */
+    fun canSaveInPlace() = isPdf && word == null && files.canWrite(uri)
 
     /** Continues with the file just written when the engine cannot go on with the old one. */
     private suspend fun afterWrite(written: File? = null) {
@@ -903,6 +949,8 @@ class ReaderModel(
     private fun moveTo(to: Uri) {
         if (to != uri) {
             val marks = bookmarks
+            word?.delete()
+            word = null
             uri = to
             title = files.displayName(to)
             setBookmarks(marks)
@@ -912,7 +960,9 @@ class ReaderModel(
 
     /** A copy with all changes that other apps can read, or null when it failed. */
     suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
-        files.shareFile(title).also { if (withoutPassword && isEncrypted) writeProtected(it, Encryption.Remove) else writeTo(it) }
+        val source = word
+        if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) { source.copyTo(files.shareFile(title)) }
+        files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { if (withoutPassword && isEncrypted) writeProtected(it, Encryption.Remove) else writeTo(it) }
     }
 
     /** Keeps unsaved work safe when the system ends the app in the background. */

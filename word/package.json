@@ -1,0 +1,10 @@
+{
+  "name": "fdp-word",
+  "private": true,
+  "description": "The Word editor of FDP: SuperDoc 1 (AGPL-3.0) in one offline page. `npm ci && npm run build` writes app/src/main/assets/word.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "superdoc": "1.47.7" },
+  "devDependencies": { "esbuild": "0.25.12" }
+}

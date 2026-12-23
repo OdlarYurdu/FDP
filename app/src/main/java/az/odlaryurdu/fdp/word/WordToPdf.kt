@@ -1,0 +1,89 @@
+package az.odlaryurdu.fdp.word
+
+import android.content.Context
+import android.print.PdfPrint
+import android.print.PrintAttributes
+import android.view.View
+import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.reader.Engine
+import com.artifex.mupdf.fitz.PDFDocument
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import kotlin.math.ceil
+
+class WordPasswordException : IOException()
+
+/** Lays a Word document out in its pages and writes them as a PDF, so that it can be read like one. */
+object WordToPdf {
+    private const val TIMEOUT = 120_000L
+    private const val PX_PER_INCH = 96f
+
+    suspend fun convert(context: Context, source: File, target: File, password: String? = null) = withContext(Dispatchers.Main) {
+        val sizes = CompletableDeferred<List<Pair<Int, Int>>>()
+        val page = WordPage(context, source, printing = true, author = "", password = password) { event, value ->
+            when (event) {
+                "print" -> sizes.complete((value as JSONArray).let { a -> List(a.length()) { a.getJSONArray(it).let { p -> p.getInt(0) to p.getInt(1) } } })
+                "password" -> sizes.completeExceptionally(WordPasswordException())
+                "error" -> sizes.completeExceptionally(IOException(value.toString()))
+                "gone" -> sizes.completeExceptionally(IOException(context.getString(R.string.word_webview_old)))
+            }
+        }
+        try {
+            // It is never shown, but without a size it would lay nothing out.
+            page.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
+            page.layout(0, 0, 1200, 1600)
+            val pages = withTimeout(TIMEOUT) { sizes.await() }
+            if (pages.isEmpty()) throw IOException("No pages")
+            print(page, pages, target)
+        } finally {
+            page.close()
+        }
+    }
+
+    private suspend fun print(page: WordPage, pages: List<Pair<Int, Int>>, target: File) {
+        // All sheets of a print have one size; pages that are smaller are cut out of theirs afterwards.
+        val width = pages.maxOf { it.first }
+        val height = pages.maxOf { it.second }
+        fun mils(px: Int) = ceil(px / PX_PER_INCH * 1000).toInt()
+        val attributes = PrintAttributes.Builder()
+            .setMediaSize(PrintAttributes.MediaSize("fdp", "FDP", mils(width), mils(height)))
+            .setResolution(PrintAttributes.Resolution("fdp", "FDP", 300, 300))
+            .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+            .build()
+        val done = CompletableDeferred<Exception?>()
+        val raw = File(target.path + ".raw")
+        try {
+            PdfPrint(attributes).write(page.createPrintDocumentAdapter("FDP"), raw) { done.complete(it) }
+            withTimeout(TIMEOUT) { done.await() }?.let { throw it }
+            withContext(Engine.dispatcher) { cut(raw, pages, target) }
+        } finally {
+            raw.delete()
+        }
+    }
+
+    private fun cut(raw: File, pages: List<Pair<Int, Int>>, target: File) {
+        val doc = PDFDocument.openDocument(raw.path) as PDFDocument
+        try {
+            while (doc.countPages() > pages.size) doc.deletePage(doc.countPages() - 1)
+            for (i in 0 until doc.countPages()) {
+                val (w, h) = pages[i].let { it.first * 72 / PX_PER_INCH to it.second * 72 / PX_PER_INCH }
+                val page = doc.findPage(i)
+                val media = doc.loadPage(i).bounds
+                if (media.x1 - w < 2 && media.y1 - h < 2) continue
+                val box = doc.newArray()
+                for (v in floatArrayOf(0f, media.y1 - h, w, media.y1)) box.push(v)
+                page.put("MediaBox", box)
+                page.delete("CropBox")
+            }
+            doc.save(target.path, "compress,garbage=compact")
+        } finally {
+            doc.destroy()
+        }
+    }
+}

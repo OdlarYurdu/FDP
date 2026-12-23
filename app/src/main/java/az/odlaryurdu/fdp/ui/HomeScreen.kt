@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -79,12 +80,13 @@ import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.Screen
 import az.odlaryurdu.fdp.data.LibraryEntry
+import az.odlaryurdu.fdp.word.DOCX_TYPE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** File types MuPDF opens. All but PDF are for reading only. */
+/** File types the app opens. All but PDF and Word are for reading only. */
 val OPEN_TYPES = arrayOf(
-    "application/pdf", "application/epub+zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/oxps",
+    "application/pdf", DOCX_TYPE, "application/epub+zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/oxps",
     "application/vnd.ms-xpsdocument", "application/x-fictionbook+xml", "application/x-mobipocket-ebook", "application/octet-stream",
 )
 
@@ -92,6 +94,7 @@ val OPEN_TYPES = arrayOf(
 @Composable
 fun HomeScreen(app: AppModel) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<LibraryEntry?>(null) }
     val open = rememberLauncherForActivityResult(object : ActivityResultContracts.OpenDocument() {
         override fun createIntent(context: android.content.Context, input: Array<String>) =
@@ -137,7 +140,7 @@ fun HomeScreen(app: AppModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Quick(Icons.Rounded.DocumentScanner, R.string.scan, Modifier.weight(1f)) { app.screen = Screen.SCAN }
                     Quick(Icons.Rounded.Image, R.string.images_to_pdf, Modifier.weight(1f)) { images.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                    Quick(Icons.Rounded.NoteAdd, R.string.new_document, Modifier.weight(1f)) { app.createBlank(newTitle) }
+                    Quick(Icons.Rounded.NoteAdd, R.string.new_document, Modifier.weight(1f)) { creating = true }
                 }
             }
             if (app.library.entries.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Welcome() }
@@ -147,6 +150,11 @@ fun HomeScreen(app: AppModel) {
             items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), onRemove = { removing = e }) }
         }
         if (app.opening) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+    }
+
+    if (creating) Sheet({ creating = false }, stringResource(R.string.new_document)) {
+        ActionRow(Icons.Rounded.PictureAsPdf, stringResource(R.string.new_pdf), stringResource(R.string.new_pdf_hint)) { creating = false; app.createBlank(newTitle) }
+        ActionRow(Icons.Rounded.Description, stringResource(R.string.new_word), stringResource(R.string.new_word_hint)) { creating = false; app.createWord(newTitle.removeSuffix(".pdf") + ".docx") }
     }
 
     removing?.let { e ->
@@ -212,7 +220,7 @@ private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRem
                     DropdownMenuItem({ Text(stringResource(R.string.share)) }, {
                         menu = false
                         val uri = e.uri.toUri()
-                        runCatching { share(context, if (uri.scheme == "file") app.files.shareUri(java.io.File(uri.path!!)) else uri, "application/pdf") }
+                        runCatching { share(context, if (uri.scheme == "file") app.files.shareUri(java.io.File(uri.path!!)) else uri, fileType(e.title)) }
                     })
                     DropdownMenuItem({ Text(stringResource(if (app.files.isOwn(e.uri.toUri())) R.string.delete else R.string.remove)) }, { menu = false; onRemove() })
                 }

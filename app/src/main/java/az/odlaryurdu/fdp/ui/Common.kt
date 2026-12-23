@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -163,12 +164,13 @@ fun SheetSection(@StringRes title: Int) {
 }
 
 @Composable
-fun SwitchRow(@StringRes label: Int, checked: Boolean, onChange: (Boolean) -> Unit, @StringRes hint: Int? = null) {
+fun SwitchRow(@StringRes label: Int, checked: Boolean, onChange: (Boolean) -> Unit, @StringRes hint: Int? = null, enabled: Boolean = true) {
+    val alpha = if (enabled) 1f else 0.38f
     ListItem(
-        headlineContent = { Text(stringResource(label)) },
+        headlineContent = { Text(stringResource(label), color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)) },
         supportingContent = hint?.let { { Text(stringResource(it)) } },
-        trailingContent = { Switch(checked, onChange) },
-        modifier = Modifier.clickable { onChange(!checked) }.padding(horizontal = 8.dp),
+        trailingContent = { Switch(checked, null, enabled = enabled) },
+        modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(horizontal = 8.dp),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }

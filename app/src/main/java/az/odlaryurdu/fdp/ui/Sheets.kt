@@ -160,7 +160,8 @@ fun ViewSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stri
         model.relayout()
     }, R.string.continuous_hint)
     SwitchRow(R.string.trim, s.trimMargins, { s.trimMargins = it; model.relayout() }, R.string.trim_hint)
-    SwitchRow(R.string.rtl, s.rtl, { s.rtl = it; model.relayout() })
+    // In one column of pages there is no left and right.
+    SwitchRow(R.string.rtl, s.rtl, { s.rtl = it; model.relayout() }, R.string.rtl_hint, enabled = s.flow != PageFlow.SINGLE || !s.continuous)
 }
 
 // ---- Tools ------------------------------------------------------------------------------------

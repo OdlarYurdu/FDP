@@ -109,7 +109,28 @@ class ViewportTest {
         assertEquals(20, crops.size)
         assertEquals(60f, crops[0].x0, 0f)
         assertEquals(61f, crops[1].x0, 0f)
-        assertTrue(samples.size <= 12 && crops[0].y1 >= 718f)
-        assertEquals(a4, DocLayout.commonCrops(sizes, mapOf(0 to PRect(300f, 300f, 301f, 301f)))[0])
+        assertTrue(samples.size <= 14 && crops[0].y1 >= 718f)
+    }
+
+    @Test fun oneFullPageDoesNotStopTheTrimmingOfTheOthers() {
+        val sizes = List(20) { a4 }
+        val text = PRect(60f, 70f, 500f, 700f)
+        val crops = DocLayout.commonCrops(sizes, DocLayout.sampleForCrop(sizes).associateWith { if (it == 0) a4 else text })
+        assertEquals(a4, crops[0])
+        assertEquals(text, crops[2])
+        assertEquals(text, crops[1])
+        // An empty page follows the others, and a wide page seen later is not cut.
+        val wide = PRect(20f, 70f, 580f, 700f)
+        val later = DocLayout.commonCrops(sizes, List(20) { if (it == 4) null else if (it == 6) wide else text }.withIndex().associate { it.index to it.value })
+        assertEquals(text, later[4])
+        assertEquals(wide, later[6])
+        assertEquals(text, later[8])
+    }
+
+    @Test fun aFewWordsAreNotBlownUp() {
+        val c = DocLayout.commonCrops(listOf(a4), mapOf(0 to PRect(60f, 70f, 90f, 90f)))[0]
+        assertEquals(a4.width * 0.45f, c.width, 0.1f)
+        assertTrue(c.x0 <= 60f && c.x1 >= 90f && c.y0 <= 70f && c.y1 >= 90f && c.x0 >= 0f && c.y0 >= 0f)
+        assertEquals(listOf(a4), DocLayout.commonCrops(listOf(a4), mapOf(0 to null)))
     }
 }

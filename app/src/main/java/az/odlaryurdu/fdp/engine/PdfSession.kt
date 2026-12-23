@@ -172,40 +172,23 @@ class PdfSession private constructor(
         page(index).run(device, Matrix(scale, scale), cookie)
     }
 
-    /** Bounding box of what is printed on the page, used to trim white margins. */
-    fun contentBounds(index: Int): PRect {
+    /**
+     * Bounding box of what is printed on the page, used to trim the margins; null for an empty page.
+     * Coloured paper counts as empty, and so do the specks and dark edges of a scan.
+     */
+    fun contentBounds(index: Int): PRect? {
         val full = loadedPageSize(index)
-        val scale = 0.5f
-        val pix = page(index).toPixmap(Matrix(scale, scale), ColorSpace.DeviceGray, false, true)
-        try {
-            val w = pix.width
-            val h = pix.height
-            val stride = pix.stride
-            val samples = pix.samples
-            var x0 = w
-            var y0 = h
-            var x1 = -1
-            var y1 = -1
-            for (y in 0 until h) {
-                val row = y * stride
-                for (x in 0 until w) {
-                    if ((samples[row + x].toInt() and 0xFF) < 245) {
-                        if (x < x0) x0 = x
-                        if (x > x1) x1 = x
-                        if (y < y0) y0 = y
-                        if (y > y1) y1 = y
-                    }
-                }
-            }
-            if (x1 < 0) return full
-            val pad = 8f
-            return PRect(
-                maxOf(full.x0, x0 / scale - pad), maxOf(full.y0, y0 / scale - pad),
-                minOf(full.x1, (x1 + 1) / scale + pad), minOf(full.y1, (y1 + 1) / scale + pad),
-            )
+        val pix = page(index).toPixmap(Matrix(TRIM_SCALE, TRIM_SCALE), ColorSpace.DeviceGray, false, true)
+        val area = try {
+            printedArea(pix.samples, pix.width, pix.height, pix.stride)
         } finally {
             pix.destroy()
-        }
+        } ?: return null
+        val pad = 8f
+        return PRect(
+            maxOf(full.x0, area[0] / TRIM_SCALE - pad), maxOf(full.y0, area[1] / TRIM_SCALE - pad),
+            minOf(full.x1, area[2] / TRIM_SCALE + pad), minOf(full.y1, area[3] / TRIM_SCALE + pad),
+        )
     }
 
     // ---- Navigation ---------------------------------------------------------------------------
@@ -359,6 +342,7 @@ class PdfSession private constructor(
     }
 
     companion object {
+        private const val TRIM_SCALE = 0.5f
         private const val PAGE_CACHE = 6
 
         /**

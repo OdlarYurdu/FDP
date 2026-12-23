@@ -93,22 +93,45 @@ class DocLayout(crops: List<PRect>, val flow: PageFlow = PageFlow.SINGLE, val rt
         const val INNER_GAP = 8f
 
         /**
-         * One crop for all pages of the same size and side, from the printed areas of a few samples:
-         * pages keep their common scale and nothing jumps while scrolling.
+         * One crop for all pages of the same size and side, so that they keep their common scale and
+         * nothing jumps while scrolling. Pages that need clearly more room than the others, like a
+         * cover, do not decide for all; once they are [measured], they get their own crop.
+         * @param measured printed areas of the pages looked at so far, null for empty ones
          */
-        fun commonCrops(sizes: List<PRect>, samples: Map<Int, PRect>): List<PRect> {
-            fun key(i: Int) = Triple(sizes[i].width.toInt(), sizes[i].height.toInt(), i % 2)
-            val union = samples.entries.groupBy({ key(it.key) }, { it.value }).mapValues { it.value.reduce(PRect::union) }
+        fun commonCrops(sizes: List<PRect>, measured: Map<Int, PRect?>): List<PRect> {
+            val common = measured.entries.filter { it.value != null }.groupBy({ sideOf(sizes, it.key) }, { it.value!! }).mapValues { (_, all) ->
+                fun side(values: List<Float>, size: Float): Float {
+                    val usual = values.sorted()[values.size / 4]
+                    return values.filter { it >= usual - size * 0.04f }.min()
+                }
+                val w = all.maxOf { it.x1 }
+                val h = all.maxOf { it.y1 }
+                PRect(side(all.map { it.x0 }, w), side(all.map { it.y0 }, h), -side(all.map { -it.x1 }, w), -side(all.map { -it.y1 }, h))
+            }
             return sizes.mapIndexed { i, full ->
-                val c = union[key(i)] ?: return@mapIndexed full
-                val r = PRect(maxOf(c.x0, 0f), maxOf(c.y0, 0f), minOf(c.x1, full.x1), minOf(c.y1, full.y1))
-                if (r.width < full.width * 0.2f || r.height < full.height * 0.2f) full else r
+                val c = common[sideOf(sizes, i)] ?: return@mapIndexed full
+                val own = measured[i]?.takeIf { it.x0 < c.x0 || it.y0 < c.y0 || it.x1 > c.x1 || it.y1 > c.y1 }
+                atLeast(if (own == null) c else c.union(own), full)
             }
         }
 
+        /** A few words on a page must not fill the whole screen. */
+        private fun atLeast(c: PRect, full: PRect): PRect {
+            fun widen(a: Float, b: Float, from: Float, to: Float, share: Float): Pair<Float, Float> {
+                val length = maxOf(b - a, (to - from) * share)
+                val start = ((a + b - length) / 2).coerceIn(from, to - length)
+                return start to start + length
+            }
+            val (x0, x1) = widen(maxOf(c.x0, full.x0), minOf(c.x1, full.x1), full.x0, full.x1, 0.45f)
+            val (y0, y1) = widen(maxOf(c.y0, full.y0), minOf(c.y1, full.y1), full.y0, full.y1, 0.2f)
+            return PRect(x0, y0, x1, y1)
+        }
+
+        private fun sideOf(sizes: List<PRect>, i: Int) = Triple(sizes[i].width.toInt(), sizes[i].height.toInt(), i % 2)
+
         /** Pages worth looking at to find the common margins. */
-        fun sampleForCrop(sizes: List<PRect>, perGroup: Int = 6): List<Int> =
-            sizes.indices.groupBy { Triple(sizes[it].width.toInt(), sizes[it].height.toInt(), it % 2) }.values.flatMap { group ->
+        fun sampleForCrop(sizes: List<PRect>, perGroup: Int = 7): List<Int> =
+            sizes.indices.groupBy { sideOf(sizes, it) }.values.flatMap { group ->
                 if (group.size <= perGroup) group else List(perGroup) { group[it * (group.size - 1) / (perGroup - 1)] }
             }
     }

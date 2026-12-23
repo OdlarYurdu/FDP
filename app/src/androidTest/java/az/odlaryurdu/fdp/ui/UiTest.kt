@@ -41,6 +41,9 @@ import az.odlaryurdu.fdp.reader.ColorMode
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.WordModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,6 +58,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Locale
 import java.util.regex.Pattern
+import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
 /**
@@ -135,8 +139,8 @@ class UiTest {
         device.takeScreenshot(File(shots, "$language-$name.png"))
     }
 
-    private fun until(what: String, condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + TIMEOUT
+    private fun until(what: String, limit: Long = TIMEOUT, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + limit
         while (!onMain(condition)) {
             if (System.currentTimeMillis() > end) {
                 shot("timeout")
@@ -166,15 +170,15 @@ class UiTest {
     }
 
     /** Hands [file] over like a file manager would. */
-    private fun open(file: File, title: String = "Avionika.pdf") {
+    private fun open(file: File, title: String = "Avionika.pdf", type: String = "application/pdf") {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, title)
-            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+            put(MediaStore.Downloads.MIME_TYPE, type)
         }
         val uri: Uri = target.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
         target.contentResolver.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } }
-        start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        until("document") { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        until("document", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
         find(By.text(s(R.string.bar_tools)))
         // The app may know the file from another test and continue where that one stopped.
         if (onMain { model.currentPage != 0 }) goTo(0)
@@ -395,6 +399,8 @@ class UiTest {
         open(demoFile())
         goTo(1)
         tap(R.string.bar_edit_text)
+        shot("19-edit-choice")
+        tap(R.string.edit_in_place)
         val p = at("bir neçə müstəqil", 1)
         device.click(p.x, p.y)
         val field = find(By.clazz("android.widget.EditText"))
@@ -625,6 +631,59 @@ class UiTest {
         }
     }
 
+    private fun wordText(): String {
+        val file = File(target.cacheDir, "saved.docx")
+        runBlocking(Dispatchers.Main) { assertTrue(app.word!!.snapshot(file)) }
+        return ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("word/document.xml")).readBytes().decodeToString() }
+    }
+
+    /** A Word document is read like a PDF and edited like in Word. */
+    @Test fun readsAndEditsAWordDocument() {
+        open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
+        assertEquals(3, onMain { model.pageCount })
+        shot("60-word-reading")
+        tap(R.string.bar_edit_text)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        until("pages", SLOW) { app.word!!.pages == 3 }
+        shot("61-word-editor")
+        // Somewhere in the first paragraph: the caret goes there and the keyboard opens.
+        val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
+        device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
+        until("caret") { onMain { app.word!!.page.hasFocus() } }
+        press(R.string.word_bold)
+        until("bold") { "bold" in app.word!!.state.on }
+        shot("62-word-bold")
+        device.executeShellCommand("input text SALAMFDP")
+        until("typed", SLOW) { app.word!!.isDirty }
+        shot("63-word-typed")
+        val xml = wordText()
+        assertTrue("SALAMFDP" in xml)
+        assertTrue(Regex("<w:b/>(?:(?!</w:r>).)*SALAMFDP").containsMatchIn(xml))
+        press(R.string.undo)
+        onMain { app.closeWord(reopen = false) }
+        until("reader") { app.word == null && app.reader != null }
+    }
+
+    /** The PDF becomes a Word copy; the PDF itself is not touched. */
+    @Test fun editsAPdfLikeWord() {
+        open(demoFile())
+        tap(R.string.bar_edit_text)
+        tap(R.string.edit_word)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        until("pages", SLOW) { app.word!!.pages >= 6 }
+        shot("64-pdf-as-word")
+        assertTrue("Avionikanın əsasları" in wordText())
+        press(R.string.save)
+        find(By.text(s(R.string.word_save_pdf)))
+        shot("65-word-save")
+        device.pressBack()
+        device.pressBack()
+        find(By.text(s(R.string.discard)))
+        tap(R.string.discard)
+        until("reader") { app.word == null && app.reader != null }
+        assertFalse(onMain { model.isDirty })
+    }
+
     @Test fun recoversUnsavedWork() {
         open(demoFile())
         goTo(1)
@@ -645,5 +704,7 @@ class UiTest {
 
     private companion object {
         const val TIMEOUT = 20_000L
+        /** Laying out a Word document takes long on an emulator without a graphics card. */
+        const val SLOW = 120_000L
     }
 }

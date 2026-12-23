@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.net.toFile
 import androidx.core.net.toUri
+import az.odlaryurdu.fdp.word.DOCX_TYPE
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -73,7 +74,11 @@ class DocumentFiles(private val context: Context) {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "FDP"
         if ('.' in name) return name
-        return if (resolver.getType(uri) == "application/pdf") "$name.pdf" else name
+        return when (resolver.getType(uri)) {
+            "application/pdf" -> "$name.pdf"
+            DOCX_TYPE -> "$name.docx"
+            else -> name
+        }
     }
 
     fun canWrite(uri: Uri): Boolean {

@@ -4,10 +4,10 @@
         <item name="android:windowBackground">@color/window</item>
     </style>
     <style name="Theme.Fdp.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/window</item>
+        <item name="windowSplashScreenBackground">@color/ic_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="postSplashScreenTheme">@style/Theme.Fdp</item>
     </style>
-    <color name="window">#F8F9FD</color>
-    <color name="ic_background">#1F5FA8</color>
+    <color name="window">#FAF8FF</color>
+    <color name="ic_background">#000000</color>
 </resources>

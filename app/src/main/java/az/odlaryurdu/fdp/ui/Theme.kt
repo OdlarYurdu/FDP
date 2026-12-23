@@ -19,26 +19,27 @@ import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.data.ThemeMode
 import az.odlaryurdu.fdp.reader.ColorMode
 
+// The violet and blue of the logo.
 private val Light = lightColorScheme(
-    primary = Color(0xFF1F5FA8), onPrimary = Color.White, primaryContainer = Color(0xFFD5E3FF), onPrimaryContainer = Color(0xFF001B3C),
-    secondary = Color(0xFF545F71), onSecondary = Color.White, secondaryContainer = Color(0xFFD8E3F8), onSecondaryContainer = Color(0xFF111C2B),
-    tertiary = Color(0xFF8A5100), onTertiary = Color.White, tertiaryContainer = Color(0xFFFFDDB8), onTertiaryContainer = Color(0xFF2C1600),
+    primary = Color(0xFF5A3DE0), onPrimary = Color.White, primaryContainer = Color(0xFFE5DEFF), onPrimaryContainer = Color(0xFF1A0063),
+    secondary = Color(0xFF5D5A78), onSecondary = Color.White, secondaryContainer = Color(0xFFE3DFFF), onSecondaryContainer = Color(0xFF1A1832),
+    tertiary = Color(0xFF9A2DB5), onTertiary = Color.White, tertiaryContainer = Color(0xFFFAD7FF), onTertiaryContainer = Color(0xFF330043),
     error = Color(0xFFBA1A1A), onError = Color.White, errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
-    background = Color(0xFFF8F9FD), onBackground = Color(0xFF191C20), surface = Color(0xFFF8F9FD), onSurface = Color(0xFF191C20),
-    surfaceVariant = Color(0xFFDFE2EB), onSurfaceVariant = Color(0xFF43474E), outline = Color(0xFF73777F), outlineVariant = Color(0xFFC3C6CF),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF2F3F8), surfaceContainer = Color(0xFFECEDF3),
-    surfaceContainerHigh = Color(0xFFE6E8ED), surfaceContainerHighest = Color(0xFFE1E2E8),
+    background = Color(0xFFFAF8FF), onBackground = Color(0xFF1B1B21), surface = Color(0xFFFAF8FF), onSurface = Color(0xFF1B1B21),
+    surfaceVariant = Color(0xFFE4E1EC), onSurfaceVariant = Color(0xFF47464F), outline = Color(0xFF777680), outlineVariant = Color(0xFFC8C5D0),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF4F2FA), surfaceContainer = Color(0xFFEFECF5),
+    surfaceContainerHigh = Color(0xFFE9E7EF), surfaceContainerHighest = Color(0xFFE3E1E9),
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFFA6C8FF), onPrimary = Color(0xFF003060), primaryContainer = Color(0xFF004787), onPrimaryContainer = Color(0xFFD5E3FF),
-    secondary = Color(0xFFBCC7DB), onSecondary = Color(0xFF263141), secondaryContainer = Color(0xFF3C4758), onSecondaryContainer = Color(0xFFD8E3F8),
-    tertiary = Color(0xFFFFB95F), onTertiary = Color(0xFF492900), tertiaryContainer = Color(0xFF693C00), onTertiaryContainer = Color(0xFFFFDDB8),
+    primary = Color(0xFFBFB2FF), onPrimary = Color(0xFF2B0B96), primaryContainer = Color(0xFF4527C4), onPrimaryContainer = Color(0xFFE5DEFF),
+    secondary = Color(0xFFC6C2E4), onSecondary = Color(0xFF2F2D48), secondaryContainer = Color(0xFF454360), onSecondaryContainer = Color(0xFFE3DFFF),
+    tertiary = Color(0xFFF0B0FF), onTertiary = Color(0xFF53006B), tertiaryContainer = Color(0xFF771394), onTertiaryContainer = Color(0xFFFAD7FF),
     error = Color(0xFFFFB4AB), onError = Color(0xFF690005), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF111418), onBackground = Color(0xFFE1E2E8), surface = Color(0xFF111418), onSurface = Color(0xFFE1E2E8),
-    surfaceVariant = Color(0xFF43474E), onSurfaceVariant = Color(0xFFC3C6CF), outline = Color(0xFF8D9199), outlineVariant = Color(0xFF43474E),
-    surfaceContainerLowest = Color(0xFF0B0E13), surfaceContainerLow = Color(0xFF191C20), surfaceContainer = Color(0xFF1D2024),
-    surfaceContainerHigh = Color(0xFF272A2F), surfaceContainerHighest = Color(0xFF32353A),
+    background = Color(0xFF131318), onBackground = Color(0xFFE4E1E9), surface = Color(0xFF131318), onSurface = Color(0xFFE4E1E9),
+    surfaceVariant = Color(0xFF47464F), onSurfaceVariant = Color(0xFFC8C5D0), outline = Color(0xFF928F9A), outlineVariant = Color(0xFF47464F),
+    surfaceContainerLowest = Color(0xFF0E0E13), surfaceContainerLow = Color(0xFF1B1B21), surfaceContainer = Color(0xFF1F1F25),
+    surfaceContainerHigh = Color(0xFF2A292F), surfaceContainerHighest = Color(0xFF35343A),
 )
 
 private fun ColorScheme.onBlack() = copy(
@@ -86,11 +87,11 @@ fun pageColors(mode: ColorMode): PageColors {
             mode = mode,
             desk = if (mode == ColorMode.BLACK || scheme.isBlack) Color.Black else if (mode.isDark) Color(0xFF08090B) else scheme.surfaceContainerHighest,
             shadow = if (mode.isDark) Color(0xFF2B2E33) else Color(0x26000000),
-            accent = if (mode.isDark) Color(0xFF8AB4F8) else Color(0xFF1F6FD6),
-            selection = Color(0x553D7EFF),
+            accent = if (mode.isDark) Color(0xFFB3A4FF) else Color(0xFF6A46F0),
+            selection = Color(0x556E4DFF),
             hit = Color(0x66FFD600),
             currentHit = Color(0x99FF8F00),
-            field = Color(0x223D7EFF),
+            field = Color(0x226E4DFF),
         )
     }
 }

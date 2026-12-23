@@ -121,7 +121,7 @@ class EngineTest {
     }
 
     @Test fun trimsMargins() {
-        val b = session(textPdf(listOf("Salam"))).contentBounds(0)
+        val b = session(textPdf(listOf("Salam"))).contentBounds(0)!!
         assertTrue("$b", b.x0 in 55f..75f && b.y0 in 70f..100f && b.width < 80f)
     }
 

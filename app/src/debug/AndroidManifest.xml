@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Tests offer an update from a server on the device itself. Release builds accept https only. -->
-    <application android:networkSecurityConfig="@xml/test_network" />
+    <application
+        android:networkSecurityConfig="@xml/test_network"
+        tools:replace="android:networkSecurityConfig" />
 </manifest>

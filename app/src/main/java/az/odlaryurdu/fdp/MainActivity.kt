@@ -39,6 +39,7 @@ import az.odlaryurdu.fdp.ui.ReaderScreen
 import az.odlaryurdu.fdp.ui.ScanScreen
 import az.odlaryurdu.fdp.ui.SettingsScreen
 import az.odlaryurdu.fdp.ui.UpdateDialog
+import az.odlaryurdu.fdp.ui.WordScreen
 import az.odlaryurdu.fdp.ui.sideInsetsPadding
 
 class MainActivity : ComponentActivity() {
@@ -66,13 +67,14 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { for (m in app.messages) snackbar.showSnackbar(getString(m.text, *m.args)) }
                 val scheme = MaterialTheme.colorScheme
                 // Also seen beside the content in landscape, where it continues the bars.
-                val background = if (app.screen == Screen.READER || app.screen == Screen.SCAN) scheme.surfaceContainer else scheme.surface
+                val background = if (app.screen == Screen.READER || app.screen == Screen.WORD || app.screen == Screen.SCAN) scheme.surfaceContainer else scheme.surface
                 Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }, color = background) {
                     // The reader does this itself, because a presentation covers the whole screen.
                     Box(if (app.screen == Screen.READER) Modifier else Modifier.sideInsetsPadding()) {
                         when (app.screen) {
                             Screen.HOME -> HomeScreen(app)
                             Screen.READER -> app.reader?.let { key(it) { ReaderScreen(app, it) } }
+                            Screen.WORD -> app.word?.let { key(it) { WordScreen(app, it) } }
                             Screen.SETTINGS -> SettingsScreen(app)
                             Screen.ABOUT -> AboutScreen(app)
                             Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }

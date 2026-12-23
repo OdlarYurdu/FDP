@@ -832,8 +832,8 @@ private fun DrawScope.drawMark(
         }
         Tool.AREA -> if (points.size == 2) {
             val r = box(at(points[0]), at(points[1]))
-            drawRect(Color(0x333D7EFF), r.topLeft, r.size)
-            drawRect(Color(0xFF3D7EFF), r.topLeft, r.size, style = Stroke(1.5.dp.toPx()))
+            drawRect(Color(0x336E4DFF), r.topLeft, r.size)
+            drawRect(Color(0xFF6E4DFF), r.topLeft, r.size, style = Stroke(1.5.dp.toPx()))
         }
         else -> Unit
     }

@@ -1,0 +1,293 @@
+package az.odlaryurdu.fdp.word
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.data.DocumentFiles
+import az.odlaryurdu.fdp.reader.Message
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+const val DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+/** How the text at the caret looks and what can be done with it. */
+data class WordState(
+    val on: Set<String> = emptySet(),
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val selected: Boolean = false,
+    val inTable: Boolean = false,
+    val size: Float? = null,
+    val font: String? = null,
+    val align: String? = null,
+    val style: String? = null,
+    val color: String? = null,
+    val highlight: String? = null,
+    val link: String? = null,
+) {
+    companion object {
+        fun of(o: JSONObject): WordState {
+            fun text(key: String) = o.opt(key)?.takeIf { it is String || it is Number }?.toString()?.ifBlank { null }
+            val on = o.optJSONArray("on")
+            return WordState(
+                on = List(on?.length() ?: 0) { on!!.getString(it) }.toSet(),
+                canUndo = o.optBoolean("undo"), canRedo = o.optBoolean("redo"), selected = o.optBoolean("selected"), inTable = o.optBoolean("table"),
+                size = text("font-size")?.removeSuffix("pt")?.toFloatOrNull(),
+                font = text("font-family")?.substringBefore(',')?.trim('"', '\'', ' '),
+                align = text("text-align"), style = text("linked-style"), color = text("text-color"), highlight = text("highlight-color"), link = text("link"),
+            )
+        }
+    }
+}
+
+/** One Word document that is being edited. */
+@Stable
+class WordModel(
+    private val context: Context,
+    /** Where the document lives, or null while it exists only here, like one made from a PDF. */
+    uri: Uri?,
+    title: String,
+    private val source: File,
+    unsaved: Boolean,
+    /** Had a password. The editor writes files without one, so the original must not be replaced. */
+    private var protected: Boolean,
+    parent: CoroutineScope,
+    private val files: DocumentFiles,
+    private val author: String,
+    private val messages: Channel<Message>,
+    private val onSaved: () -> Unit,
+) {
+    sealed interface Phase {
+        data object Loading : Phase
+        data class Password(val wrong: Boolean) : Phase
+        data class Failed(val reason: String) : Phase
+        data object Ready : Phase
+    }
+
+    private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
+    private val saving = Mutex()
+    private var saved: CompletableDeferred<String?>? = null
+    private var password: String? = null
+
+    var uri by mutableStateOf(uri)
+        private set
+    var title by mutableStateOf(title)
+        private set
+    var phase by mutableStateOf<Phase>(Phase.Loading)
+        private set
+    var state by mutableStateOf(WordState())
+        private set
+    var pages by mutableIntStateOf(0)
+        private set
+    var isDirty by mutableStateOf(unsaved)
+        private set
+    var busy by mutableStateOf<Int?>(null)
+        private set
+    /** Paragraph styles the document has, by their Word names. */
+    var styles by mutableStateOf<List<String>>(emptyList())
+        private set
+    /** Cut, copy and paste are shown after a long press. */
+    var clipboardMenu by mutableStateOf(false)
+    /** Where the document was last saved, as a Word file or a PDF. */
+    var savedAs: Uri? = null
+        private set
+    /** Counts changes, so that a change made while saving is not taken for saved. */
+    private var changes = 0
+
+    /** Lives as long as the document: turning the phone must not load it again. */
+    var page by mutableStateOf(newPage())
+        private set
+
+    private fun newPage() = WordPage(context, source, printing = false, author, password, ::on)
+
+    private fun on(event: String, value: Any?) {
+        when (event) {
+            "ready" -> phase = Phase.Ready
+            "state" -> (value as? JSONObject)?.let {
+                state = WordState.of(it)
+                if (!state.selected) clipboardMenu = false
+            }
+            "styles" -> (value as? org.json.JSONArray)?.let { a -> styles = List(a.length()) { a.getString(it) } }
+            "hold" -> clipboardMenu = true
+            "pages" -> pages = (value as? Int) ?: pages
+            "changed" -> {
+                changes++
+                isDirty = true
+            }
+            "password" -> phase = Phase.Password(wrong = value == "password-invalid")
+            "keyboard" -> {
+                if (state.selected) clipboardMenu = true
+                showKeyboard()
+            }
+            "saved" -> (value as? JSONObject)?.let { saved?.complete(it.optString("error").ifEmpty { null }) }
+            "error" -> if (phase != Phase.Ready) phase = Phase.Failed(value?.toString().orEmpty()) else say(R.string.msg_failed, value?.toString().orEmpty())
+            "gone" -> {
+                saved?.completeExceptionally(IOException("The Word page stopped"))
+                // A web view that ends before the page has even appeared is too old for it.
+                phase = Phase.Failed(context.getString(if (phase == Phase.Loading) R.string.word_webview_old else R.string.word_stopped))
+            }
+        }
+    }
+
+    fun open(withPassword: String) {
+        password = withPassword
+        phase = Phase.Loading
+        page.close()
+        page = newPage()
+    }
+
+    private fun showKeyboard() {
+        page.requestFocus()
+        context.getSystemService(InputMethodManager::class.java).showSoftInput(page, 0)
+    }
+
+    fun say(text: Int, vararg args: Any) = messages.trySend(Message(text, *args))
+
+    // ---- Editing ------------------------------------------------------------------------------
+
+    /** Runs a command of the editor on the selection or at the caret. */
+    fun run(command: String, value: String? = null) = page.call("run", command, value)
+    fun setLink(address: String?) = page.call("run", "link", JSONObject().put("href", address ?: JSONObject.NULL))
+    fun addTable(rows: Int, columns: Int) = page.call("run", "table-insert", JSONObject().put("rows", rows).put("cols", columns))
+    fun setStyle(id: String) = page.call("setStyle", id)
+    fun undo() = run("undo")
+    fun redo() = run("redo")
+    fun selectAll() = page.call("selectAll")
+
+    fun copy(cut: Boolean = false) = page.call(if (cut) "cut" else "copy") { answer ->
+        val o = answer as? JSONObject ?: return@call
+        val clip = ClipData.newHtmlText(title, o.optString("text"), o.optString("html"))
+        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.onFailure { say(R.string.msg_failed, it.message.orEmpty()) }
+    }
+
+    fun paste() {
+        val item = context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return
+        page.call("paste", item.htmlText, item.coerceToText(context).toString())
+    }
+
+    fun addImage(bytes: ByteArray, type: String) = page.call("addImage", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), type)
+
+    // ---- Saving -------------------------------------------------------------------------------
+
+    fun canSaveInPlace() = !protected && uri?.let(files::canWrite) == true
+
+    /** Writes the document as it is now to a private file. */
+    private suspend fun writeTo(file: File) = saving.withLock {
+        if (phase != Phase.Ready) throw IOException("Not open")
+        val answer = CompletableDeferred<String?>()
+        saved = answer
+        try {
+            page.save(file)
+            withTimeout(60_000) { answer.await() }?.let { throw IOException(it) }
+            if (!withContext(Dispatchers.IO) { WordFile.isWord(file) }) throw IOException("The document could not be written")
+        } finally {
+            saved = null
+        }
+    }
+
+    private fun task(label: Int, block: suspend () -> Unit) {
+        if (busy != null) return
+        busy = label
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                say(R.string.msg_failed, e.message.orEmpty())
+            } catch (e: Exception) {
+                say(R.string.msg_failed, e.message.orEmpty())
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    fun save(to: Uri = uri!!, then: () -> Unit = {}) = task(R.string.busy_saving) {
+        val file = files.newWorkFile("x.docx")
+        try {
+            val before = changes
+            writeTo(file)
+            withContext(Dispatchers.IO) { files.write(file, to) }
+            uri = to
+            savedAs = to
+            protected = false
+            title = withContext(Dispatchers.IO) { files.displayName(to) }
+            if (changes == before) isDirty = false
+            onSaved()
+            say(R.string.msg_saved)
+            then()
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** Writes the document as a PDF; the Word document stays as it is. */
+    fun savePdf(to: Uri, then: () -> Unit = {}) = task(R.string.busy_saving) {
+        val pdf = files.newWorkFile("x.pdf")
+        try {
+            pdfTo(pdf)
+            val before = changes
+            withContext(Dispatchers.IO) { files.write(pdf, to) }
+            savedAs = to
+            // A copy made from a PDF is meant to become one again; nothing is left to save.
+            if (uri == null && changes == before) isDirty = false
+            say(R.string.msg_saved)
+            then()
+        } finally {
+            pdf.delete()
+        }
+    }
+
+    private suspend fun pdfTo(pdf: File) {
+        val word = files.newWorkFile("x.docx")
+        try {
+            writeTo(word)
+            WordToPdf.convert(context, word, pdf)
+        } finally {
+            word.delete()
+        }
+    }
+
+    fun share(asPdf: Boolean, then: (File) -> Unit) = task(R.string.busy_saving) {
+        val file = files.shareFile(title.substringBeforeLast('.') + if (asPdf) ".pdf" else ".docx")
+        if (asPdf) pdfTo(file) else writeTo(file)
+        then(file)
+    }
+
+    /** Keeps unsaved work safe when the system ends the app in the background. */
+    suspend fun snapshot(file: File): Boolean {
+        if (!isDirty || phase != Phase.Ready) return false
+        val part = File(file.path + ".part")
+        return runCatching {
+            writeTo(part)
+            part.renameTo(file)
+        }.getOrDefault(false)
+    }
+
+    fun close() {
+        scope.cancel()
+        page.close()
+        source.delete()
+    }
+}

@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -83,7 +85,8 @@ fun SettingsScreen(app: AppModel) {
         ThemeMode.entries.forEach { m ->
             androidx.compose.material3.ListItem(
                 headlineContent = { Text(stringResource(m.label())) },
-                leadingContent = { androidx.compose.material3.RadioButton(m == s.theme, { s.theme = m; theming = false }) },
+                leadingContent = { androidx.compose.material3.RadioButton(m == s.theme, null) },
+                modifier = Modifier.selectable(m == s.theme, role = Role.RadioButton) { s.theme = m; theming = false }.padding(horizontal = 8.dp),
                 colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
             )
         }
