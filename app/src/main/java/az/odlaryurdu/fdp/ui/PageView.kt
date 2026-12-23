@@ -755,9 +755,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
             }
         }
         model.search.let { s ->
-            s.hits.forEachIndexed { i, hit ->
-                if (hit.page == page) hit.quads.forEach { fill(it, if (i == s.current) colors.currentHit else colors.hit, BlendMode.SrcOver) }
-            }
+            if (s.hits.isNotEmpty()) for ((i, hit) in s.on(page)) hit.quads.forEach { fill(it, if (i == s.current) colors.currentHit else colors.hit, BlendMode.SrcOver) }
         }
         for (m in model.pending) if (m.page == page) drawMark(m.tool, m.style, m.points, m.quads, px, ::at, ::fill)
         if (live != null && live.page == page) drawMark(live.tool, live.style, live.points, emptyList(), px, ::at, ::fill)

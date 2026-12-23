@@ -810,6 +810,60 @@ class EngineTest {
         assertFalse(DocumentSaver.isValidPassword("a,b"))
     }
 
+    @Test fun everyPasswordThatIsTakenOpensTheDocument() {
+        // The limit is 127 bytes, and an "ə" has two.
+        assertFalse(DocumentSaver.isValidPassword("ə".repeat(64)))
+        assertFalse(DocumentSaver.isValidPassword("\"ab"))
+        val out = File(dir, "odd.pdf")
+        for (password in listOf("ə".repeat(63) + "a", "a".repeat(127), "a=b", " a b ", "a\"b'", "yes", "garbage=4", "a\\b", "x\u00a0😀")) {
+            assertTrue(DocumentSaver.isValidPassword(password))
+            session(textPdf(listOf("Secret"))).saver.save(out, Encryption.Password(password))
+            assertThrows(password, PasswordRequiredException::class.java) { session(out, password.dropLast(1)) }
+            assertEquals(password, "Secret", session(out, password).plainText(0).trim())
+        }
+    }
+
+    @Test fun theOnlyLinkOfAPageStaysOverEditedText() {
+        val s = session(textPdf(listOf("Click here")))
+        s.edit("Link") { s.pdfPage(0).createLink(com.artifex.mupdf.fitz.Rect(40f, 40f, 400f, 120f), "https://example.org") }
+        s.reloadPage(0)
+        assertEquals(1, s.links(0).size)
+        s.editLine("Click here", { "Tap here" })
+        assertEquals(1, s.links(0).size)
+        assertEquals(1, s.savedCopy().links(0).size)
+    }
+
+    @Test fun pagesKeepTheirKeysWhereverTheyGo() {
+        val s = session(textPdf(listOf("a"), listOf("b"), listOf("c")))
+        val (a, b, c) = s.pageKeys()
+        assertEquals(3, setOf(a, b, c).size)
+        s.pages.move(0, 2)
+        assertEquals(listOf(b, c, a), s.pageKeys())
+        s.pages.delete(listOf(1))
+        assertEquals(listOf(b, a), s.pageKeys())
+        s.pages.duplicate(0)
+        assertEquals(listOf(b, a), s.pageKeys().let { listOf(it[0], it[2]) })
+        assertEquals(3, s.pageKeys().toSet().size)
+        repeat(3) { s.undo() }
+        assertEquals(listOf(a, b, c), s.pageKeys())
+        // Changing a page does not make another one of it.
+        s.editLine("a", { "changed" })
+        s.pages.rotate(listOf(1), 90)
+        assertEquals(listOf(a, b, c), s.pageKeys())
+    }
+
+    @Test fun onlyWhatWasWrittenCountsAsSaved() {
+        val s = session(textPdf(listOf("One"), listOf("Two")))
+        s.editLine("One", { "First" })
+        s.saver.save(File(dir, "x.pdf"))
+        val written = s.saver.state
+        s.pages.rotate(listOf(0), 90)
+        s.saver.markSaved(written)
+        assertTrue(s.isDirty)
+        s.undo()
+        assertFalse(s.isDirty)
+    }
+
     @Test fun editedFontsStaySmall() {
         val s = session(textPdf(listOf("Tiny")))
         s.editLine("Tiny", { "Kiçik fayl ə" })
@@ -857,5 +911,30 @@ class EngineTest {
         val s = session(f)
         assertEquals("a.txt", s.attachments().single().name)
         assertEquals("hello", String(s.attachmentBytes(0)))
+    }
+
+    /** Half a download or a careless program: what can be read is shown, and the rest does not keep it from opening. */
+    @Test fun damagedPagesDoNotKeepTheOthersFromOpening() {
+        val damaged = listOf(
+            "9 0 R", "4 0 R", "null", "<< /Type /Page /MediaBox [0 0 0 0] >>", "<< /Type /Page /MediaBox [(a) /b] /Contents 9 0 R /Annots 7 /Resources 8 >>",
+            "<< /Type /Page /MediaBox [0 0 300 300] /Annots [null 9 0 R 5 << >> << /Subtype /Link /A 3 >> << /Subtype /Widget /Rect [0] >>] >>",
+        )
+        for (bad in damaged) {
+            val file = File(TestEnv.tempDir, "damaged.pdf")
+            file.writeText(
+                "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+                    "2 0 obj\n<< /Type /Pages /Count 3 /Kids [3 0 R $bad 5 0 R] >>\nendobj\n" +
+                    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>\nendobj\n" +
+                    "4 0 obj\n(no page)\nendobj\n" +
+                    "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>\nendobj\n" +
+                    "trailer\n<< /Root 1 0 R /Size 6 >>\n%%EOF\n",
+            )
+            PdfSession.open(file, null, TestEnv.fonts).use { s ->
+                val sizes = s.pageSizes()
+                assertTrue("$bad $sizes", sizes.size == s.pageCount && sizes.size >= 2 && sizes.all { it.width > 0 && it.height > 0 })
+                assertEquals(bad, s.pageCount, s.pageKeys().size)
+                assertEquals(bad, PRect(0f, 0f, 200f, 300f), sizes.first())
+            }
+        }
     }
 }

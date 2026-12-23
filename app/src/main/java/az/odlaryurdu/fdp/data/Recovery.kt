@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.data
 
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * Copies of unsaved work, for when the system ends the app. The document in the reader and the one in the Word
@@ -19,9 +20,12 @@ class Recovery(private val folder: File) {
     inner class Slot(extension: String) {
         val file = File(folder, "document.$extension")
 
-        fun describe(uri: String, title: String, protected: Boolean = false) = infoOf(file).writeText(
-            JSONObject().put("uri", uri).put("title", title).put("protected", protected).toString(),
-        )
+        /** Call before the copy is written: a copy without a description has lost its name and place. */
+        fun describe(uri: String, title: String, protected: Boolean = false) {
+            val part = File(infoOf(file).path + ".part")
+            part.writeText(JSONObject().put("uri", uri).put("title", title).put("protected", protected).toString())
+            if (!part.renameTo(infoOf(file))) throw IOException("The description could not be written")
+        }
 
         fun forget() {
             file.delete()
@@ -31,8 +35,8 @@ class Recovery(private val folder: File) {
         /** Takes over work that was found and is open again. */
         fun adopt(found: Found) {
             forget()
-            if (found.file.renameTo(file)) describe(found.uri, found.title, found.protected)
-            infoOf(found.file).delete()
+            describe(found.uri, found.title, found.protected)
+            if (found.file.renameTo(file)) infoOf(found.file).delete() else infoOf(file).delete()
         }
 
         /** Puts the copy aside for later, like after an end of the app. */
@@ -42,7 +46,14 @@ class Recovery(private val folder: File) {
             val info = infoOf(file).takeIf { it.exists() } ?: File(folder, "info.json")
             aside.mkdirs()
             val to = generateSequence(1) { it + 1 }.map { File(aside, "$it.${file.extension}") }.first { !it.exists() }
-            return if (info.copyTo(infoOf(to), overwrite = true).exists() && file.renameTo(to)) read(to).also { forget() } else null
+            // Work without a description is still work.
+            runCatching { info.copyTo(infoOf(to), overwrite = true) }
+            if (!file.renameTo(to)) {
+                infoOf(to).delete()
+                return null
+            }
+            infoOf(file).delete()
+            return read(to)
         }
     }
 
@@ -56,16 +67,18 @@ class Recovery(private val folder: File) {
 
     private fun infoOf(file: File) = File(file.path + ".json")
 
-    private fun read(file: File) = runCatching {
-        JSONObject(infoOf(file).readText()).let { Found(it.optString("uri"), it.getString("title"), it.optBoolean("protected"), file) }
-    }.getOrNull()
+    /** A copy whose description is lost or damaged comes back as a new document. */
+    private fun read(file: File): Found {
+        val info = runCatching { JSONObject(infoOf(file).readText()) }.getOrDefault(JSONObject())
+        return Found(info.optString("uri"), info.optString("title").ifBlank { "FDP.${file.extension}" }, info.optBoolean("protected"), file)
+    }
 
     /** What earlier runs left behind. Call once, before anything is opened. */
     fun find(): List<Found> {
         for (slot in listOf(reader, word)) runCatching { slot.release() }
         File(folder, "info.json").delete()
         // The editor opens on top of the reader, so its document comes last.
-        return aside.listFiles().orEmpty().filter { it.extension == "pdf" || it.extension == WORD }.mapNotNull(::read).sortedBy { it.isWord }
+        return aside.listFiles().orEmpty().filter { it.extension == "pdf" || it.extension == WORD }.map(::read).sortedBy { it.isWord }
     }
 
     fun discard(found: Found) {

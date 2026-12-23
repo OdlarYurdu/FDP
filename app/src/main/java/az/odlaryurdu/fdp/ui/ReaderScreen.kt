@@ -95,7 +95,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.lifecycle.viewModelScope
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.AttachmentInfo
@@ -165,7 +164,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val wordOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
         val from = model.wordFile
         model.wordFile = null
-        if (from != null) app.viewModelScope.launch {
+        if (from != null) app.scope.launch {
             val ok = to == null || withContext(Dispatchers.IO) { runCatching { app.files.write(from, to) }.isSuccess }
             if (to != null) if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, model.title)
             from.delete()
@@ -174,14 +173,14 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val imageOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { it?.let { to -> model.exportImage(model.currentPage, to) } }
     val attachmentOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { to ->
         val a = model.attachment
-        if (to != null && a != null) app.viewModelScope.launch {
+        if (to != null && a != null) app.scope.launch {
             val bytes = model.contentOf(a) ?: return@launch
             val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openOutputStream(to, "wt")!!.use { it.write(bytes) } }.isSuccess }
             if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, a.name)
         }
     }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
-        if (from != null) app.viewModelScope.launch {
+        if (from != null) app.scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }
             if (bytes == null) model.say(R.string.msg_bad_image) else model.addImage(bytes, 0.5f)
         }

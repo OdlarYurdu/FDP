@@ -20,6 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -74,6 +75,8 @@ class WordModel(
     unsaved: Boolean,
     /** Had a password. The editor writes files without one, so the original must not be replaced. */
     protected: Boolean,
+    /** Made from a PDF, so that a PDF is all the user may want of it. */
+    private val fromPdf: Boolean,
     parent: CoroutineScope,
     private val files: DocumentFiles,
     private val author: String,
@@ -87,7 +90,7 @@ class WordModel(
         data object Ready : Phase
     }
 
-    private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val saving = Mutex()
     private var saved: CompletableDeferred<String?>? = null
     private var password: String? = null
@@ -120,6 +123,10 @@ class WordModel(
     var formula by mutableStateOf<FormulaDraft<Int>?>(null)
     /** Counts changes, so that a change made while saving is not taken for saved. */
     private var changes = 0
+    /** The changes from before the page was loaded again; the page counts from zero. */
+    private var earlier = 0
+    /** The changes that the file written last has. */
+    private var written = 0
     /** The changes that [source] already has. */
     private var kept = 0
     private var changedAt = 0L
@@ -153,7 +160,7 @@ class WordModel(
             "formula" -> (value as? JSONObject)?.let { formula = FormulaDraft(it.getInt("at"), it.getString("latex")) }
             "pages" -> pages = (value as? Int) ?: pages
             "changed" -> {
-                changes++
+                changes = earlier + (value as? Int ?: 0)
                 changedAt = SystemClock.elapsedRealtime()
                 isDirty = true
             }
@@ -162,7 +169,10 @@ class WordModel(
                 if (state.selected) clipboardMenu = true
                 showKeyboard()
             }
-            "saved" -> (value as? JSONObject)?.let { saved?.complete(it.optString("error").ifEmpty { null }) }
+            "saved" -> (value as? JSONObject)?.let {
+                written = earlier + it.optInt("changes")
+                saved?.complete(it.optString("error").ifEmpty { null })
+            }
             "error" -> if (phase != Phase.Ready) phase = Phase.Failed(value?.toString().orEmpty()) else say(R.string.msg_failed, value?.toString().orEmpty())
             "gone" -> {
                 saved?.completeExceptionally(IOException("The Word page stopped"))
@@ -201,6 +211,7 @@ class WordModel(
 
     private fun reload() {
         phase = Phase.Loading
+        earlier = changes
         page.close()
         page = newPage()
     }
@@ -248,16 +259,15 @@ class WordModel(
 
     fun canSaveInPlace() = !protected && uri?.let(files::canWrite) == true
 
-    /** Writes the document as it is now to a private file. */
-    private suspend fun writeTo(file: File) = saving.withLock {
+    /** Writes the document as it is now to a private file. Returns which of the [changes] it has. */
+    private suspend fun writeTo(file: File): Int = saving.withLock {
         if (phase is Phase.Failed) {
             // The last copy is all there is.
             withContext(Dispatchers.IO) { source.copyTo(file, overwrite = true) }
-            return@withLock
+            return@withLock changes
         }
         if (phase != Phase.Ready) throw IOException("Not open")
         val answer = CompletableDeferred<String?>()
-        val before = changes
         saved = answer
         try {
             page.save(file)
@@ -270,7 +280,8 @@ class WordModel(
             }
             // The editor writes without a password.
             password = null
-            kept = before
+            kept = written
+            written
         } finally {
             // After a failure it must not be tried again every second.
             keptAt = SystemClock.elapsedRealtime()
@@ -298,17 +309,17 @@ class WordModel(
     fun save(to: Uri = uri!!, then: () -> Unit = {}) = task(R.string.busy_saving) {
         val file = files.newWorkFile("x.docx")
         try {
-            val before = changes
-            writeTo(file)
+            val has = writeTo(file)
+            // The editor writes without a password. After it has stopped, the file may still be the one with it.
+            val opened = protected && withContext(Dispatchers.IO) { WordFile.isWord(file) }
             withContext(Dispatchers.IO) { files.write(file, to) }
+            if (opened) protected = false
             uri = to
             savedAs = to
-            val wasProtected = protected
-            protected = false
             title = withContext(Dispatchers.IO) { files.displayName(to) }
-            if (changes == before) isDirty = false
+            if (changes == has) isDirty = false
             onSaved()
-            say(if (wasProtected) R.string.msg_saved_open else R.string.msg_saved)
+            say(if (opened) R.string.msg_saved_open else R.string.msg_saved)
             then()
         } finally {
             file.delete()
@@ -319,12 +330,11 @@ class WordModel(
     fun savePdf(to: Uri, then: () -> Unit = {}) = task(R.string.busy_saving) {
         val pdf = files.newWorkFile("x.pdf")
         try {
-            pdfTo(pdf)
-            val before = changes
+            val has = pdfTo(pdf)
             withContext(Dispatchers.IO) { files.write(pdf, to) }
             savedAs = to
             // A copy made from a PDF is meant to become one again; nothing is left to save.
-            if (uri == null && changes == before) isDirty = false
+            if (fromPdf && uri == null && changes == has) isDirty = false
             say(R.string.msg_saved)
             then()
         } finally {
@@ -332,11 +342,10 @@ class WordModel(
         }
     }
 
-    private suspend fun pdfTo(pdf: File) {
+    private suspend fun pdfTo(pdf: File): Int {
         val word = files.newWorkFile("x.docx")
         try {
-            writeTo(word)
-            WordToPdf.convert(context, word, pdf)
+            return writeTo(word).also { WordToPdf.convert(context, word, pdf) }
         } finally {
             word.delete()
         }

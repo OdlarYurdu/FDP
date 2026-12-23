@@ -64,10 +64,8 @@ class DocumentFiles(private val context: Context) {
 
     /** A free file name in the app's own folder. */
     fun newOwnFile(title: String): File {
-        val clean = title.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").take(120).ifBlank { "FDP.pdf" }
-        val base = clean.substringBeforeLast('.')
-        val ext = clean.substringAfterLast('.', "pdf")
-        return generateSequence(1) { it + 1 }.map { File(ownDir, if (it == 1) "$base.$ext" else "$base ($it).$ext") }.first { !it.exists() }
+        val (base, ext) = fileName(title.replace(Regex("""[\\:*?"<>|\u0000-\u001f]"""), "_"))
+        return generateSequence(1) { it + 1 }.map { File(ownDir, base + (if (it == 1) "" else " ($it)") + ext.ifEmpty { ".pdf" }) }.first { !it.exists() }
     }
 
     fun isOwn(uri: Uri) = uri.scheme == ContentResolver.SCHEME_FILE && uri.toFile().parentFile == ownDir
@@ -125,8 +123,12 @@ class DocumentFiles(private val context: Context) {
         if (to.scheme == ContentResolver.SCHEME_FILE) {
             val target = to.toFile()
             val part = File(target.path + ".part")
-            from.copyTo(part, overwrite = true)
-            if (!part.renameTo(target)) throw IOException("Cannot replace ${target.name}")
+            try {
+                from.copyTo(part, overwrite = true)
+                if (!part.renameTo(target)) throw IOException("Cannot replace ${target.name}")
+            } finally {
+                part.delete()
+            }
             return
         }
         try {
@@ -145,7 +147,7 @@ class DocumentFiles(private val context: Context) {
     /** A file other apps may read once its [shareUri] is handed to them. */
     fun shareFile(name: String): File {
         val dir = File(shareDir, UUID.randomUUID().toString()).apply { mkdirs() }
-        return File(dir, name.replace('/', '_'))
+        return File(dir, fileName(name).let { (base, ext) -> base + ext })
     }
 
     fun shareUri(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
@@ -180,4 +182,16 @@ class DocumentFiles(private val context: Context) {
         val old = System.currentTimeMillis() - 24 * 3600 * 1000L
         shareDir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.deleteRecursively() }
     }
+}
+
+/** A name that Android accepts, without and with only its extension. It allows 255 bytes, and many letters take two or three. */
+internal fun fileName(title: String): Pair<String, String> {
+    val clean = title.replace('/', '_')
+    val ext = Regex("""\.[A-Za-z0-9]{1,8}$""").find(clean)?.value.orEmpty()
+    val name = clean.removeSuffix(ext)
+    var end = minOf(name.length, 120)
+    while (name.take(end).toByteArray().size > 200) end--
+    // Not in the middle of an emoji.
+    if (end in 1 until name.length && name[end - 1].isHighSurrogate()) end--
+    return name.take(end).ifBlank { "FDP" } to ext
 }

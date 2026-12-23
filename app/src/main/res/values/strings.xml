@@ -217,7 +217,7 @@
     <string name="panel_signatures">Digital signatures</string>
     <string name="panel_thumbnails">Thumbnails</string>
     <string name="password">Password</string>
-    <string name="password_invalid">This password cannot be used (no commas, at most 127 characters)</string>
+    <string name="password_invalid">This password cannot be used: it is too long, has a comma or starts with a quotation mark</string>
     <string name="password_needed">This document is protected</string>
     <string name="password_new">New password</string>
     <string name="password_remove">Remove protection</string>

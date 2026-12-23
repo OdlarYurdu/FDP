@@ -27,6 +27,8 @@ import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordModel
 import az.odlaryurdu.fdp.word.WordToPdf
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -43,15 +45,17 @@ enum class Screen { HOME, READER, WORD, SETTINGS, SCAN, ABOUT }
 
 /** Holds the app together across screens and configuration changes. */
 class AppModel(app: Application) : AndroidViewModel(app) {
+    val messages = Channel<Message>(Channel.UNLIMITED)
+    /** For all work of the app. What goes wrong unexpectedly, as with a full storage, is told and does not end the app. */
+    val scope = CoroutineScope(viewModelScope.coroutineContext + CoroutineExceptionHandler { _, e -> messages.trySend(Message(R.string.msg_failed, e.message ?: e.javaClass.simpleName)) })
     val settings = Settings(app)
     val files = DocumentFiles(app)
     private val writer = Mutex()
     val library = Library(File(app.filesDir, "library.json")) { work ->
-        viewModelScope.launch(Dispatchers.IO + NonCancellable) { writer.withLock { work() } }
+        scope.launch(Dispatchers.IO + NonCancellable) { writer.withLock { work() } }
     }
-    val messages = Channel<Message>(Channel.UNLIMITED)
     val ocr = Ocr(app)
-    val speech = Speech(app, viewModelScope)
+    val speech = Speech(app, scope)
     private val fonts = BundledFonts(app)
 
     var screen by mutableStateOf(Screen.HOME)
@@ -68,12 +72,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val recovered: Recovery.Found?
         get() = if (opening || word != null) null else found.firstOrNull { it.isWord || reader?.isDirty != true }
 
-    val updates = Updates(app, viewModelScope, settings, messages) { storeUnsaved() }
+    val updates = Updates(app, scope, settings, messages) { storeUnsaved() }
 
     init {
         // Development builds are signed differently and could not be replaced anyway.
         if (settings.checkUpdates && !BuildConfig.DEBUG) updates.check(asked = false)
-        viewModelScope.launch(Dispatchers.IO) { files.cleanUp() }
+        scope.launch(Dispatchers.IO) { files.cleanUp() }
     }
 
     // ---- Documents ----------------------------------------------------------------------------
@@ -88,7 +92,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         opening = true
-        viewModelScope.launch {
+        scope.launch {
             try {
                 val opened = withContext(Dispatchers.IO) { files.open(source) }
                 // Getting the file can take long, and meanwhile one can go on writing in the open one.
@@ -130,7 +134,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null) {
         closeReader()
-        reader = ReaderModel(uri, title, work, word, unsaved, viewModelScope, settings, library, files, fonts, messages, recovery.reader::forget)
+        reader = ReaderModel(uri, title, work, word, unsaved, scope, settings, library, files, fonts, messages, recovery.reader::forget)
         screen = Screen.READER
         // Documents that exist only in the app leave the list only when the user deletes them.
         library.trim { files.isOwn(it.uri.toUri()) }.forEach { files.forget(it.uri.toUri()) }
@@ -157,7 +161,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val source = doc.word ?: return
         val uri = doc.uri
         val title = doc.title
-        viewModelScope.launch {
+        scope.launch {
             val copy = files.newWorkFile(title)
             withContext(Dispatchers.IO) { source.copyTo(copy, overwrite = true) }
             first { editWord(uri, title, copy, unsaved = false) }
@@ -167,16 +171,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Edits a Word copy of the PDF in the reader. The PDF itself is never changed. */
     fun editAsWord() {
         val doc = reader ?: return
-        doc.toWord { file -> editWord(null, doc.title.substringBeforeLast('.') + ".docx", file, unsaved = true) }
+        doc.toWord { file -> editWord(null, doc.title.substringBeforeLast('.') + ".docx", file, unsaved = true, fromPdf = true) }
     }
 
-    private fun editWord(uri: Uri?, title: String, work: File, unsaved: Boolean, protected: Boolean = false) {
+    private fun editWord(uri: Uri?, title: String, work: File, unsaved: Boolean, protected: Boolean = false, fromPdf: Boolean = false) {
         speech.stop()
         word?.close()
-        word = WordModel(getApplication(), uri, title, work, unsaved, protected, viewModelScope, files, settings.author, messages, recovery.word::forget)
+        word = WordModel(getApplication(), uri, title, work, unsaved, protected, fromPdf, scope, files, settings.author, messages, recovery.word::forget)
         screen = Screen.WORD
         val w = word
-        viewModelScope.launch {
+        scope.launch {
             while (true) {
                 delay(1000)
                 if (w == null || w !== word) break
@@ -201,7 +205,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun createWord(title: String) {
         if (opening) return
-        viewModelScope.launch {
+        scope.launch {
             val work = files.newWorkFile(title)
             withContext(Dispatchers.IO) { WordFile.createBlank(work) }
             editWord(null, title, work, unsaved = false)
@@ -210,7 +214,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun remove(entry: LibraryEntry) {
         library.remove(entry.uri)
-        viewModelScope.launch(Dispatchers.IO) { files.forget(entry.uri.toUri()) }
+        scope.launch(Dispatchers.IO) { files.forget(entry.uri.toUri()) }
     }
 
     fun togglePin(entry: LibraryEntry) = library.update(entry.uri, entry.title) { it.copy(pinned = !it.pinned) }
@@ -219,7 +223,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun create(title: String, done: () -> Unit = {}, build: (File) -> Unit) {
         if (opening) return
         opening = true
-        viewModelScope.launch {
+        scope.launch {
             try {
                 val file = withContext(Dispatchers.IO) { files.newOwnFile(title) }
                 withContext(Engine.dispatcher) { build(file) }
@@ -257,7 +261,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Called when the app leaves the screen; from then on the system may end it at any time. */
     fun onBackground() {
-        viewModelScope.launch(NonCancellable) { storeUnsaved() }
+        scope.launch(NonCancellable) { storeUnsaved() }
     }
 
     /** Returns false when unsaved work could not be kept. */
@@ -268,31 +272,40 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return storeReader() && word
     }
 
-    private suspend fun storeWord(): Boolean {
+    /** The copies are written one after the other: two at once would write into the same file. */
+    private val storing = Mutex()
+
+    private suspend fun storeWord(): Boolean = storing.withLock {
         val w = word?.takeIf { it.isDirty } ?: return true
-        if (!w.snapshot(recovery.word.file)) return false
-        // Meanwhile the user may have come back and saved or discarded the changes.
-        if (w !== word || !w.isDirty) recovery.word.forget()
-        else recovery.word.describe(w.uri?.toString().orEmpty(), w.title, w.protected)
-        return true
+        store(recovery.word, { recovery.word.describe(w.uri?.toString().orEmpty(), w.title, w.protected) }, w::snapshot) { w === word && w.isDirty }
     }
 
-    private suspend fun storeReader(): Boolean {
+    private suspend fun storeReader(): Boolean = storing.withLock {
         val doc = reader?.takeIf { it.isDirty } ?: return true
         // Restored work that waits for its password still has its copy.
         if (doc.phase != ReaderModel.Phase.Ready) return true
-        if (!doc.snapshot(recovery.reader.file)) return false
-        if (doc !== reader || !doc.isDirty) recovery.reader.forget()
         // Marks on a Word document are kept in a PDF, which must never be written over it.
-        else if (doc.word != null) recovery.reader.describe("", doc.title.substringBeforeLast('.') + ".pdf")
-        else recovery.reader.describe(doc.uri.toString(), doc.title)
+        val asPdf = doc.word != null
+        store(
+            recovery.reader,
+            { if (asPdf) recovery.reader.describe("", doc.title.substringBeforeLast('.') + ".pdf") else recovery.reader.describe(doc.uri.toString(), doc.title) },
+            doc::snapshot,
+        ) { doc === reader && doc.isDirty }
+    }
+
+    private suspend fun store(slot: Recovery.Slot, describe: () -> Unit, copy: suspend (File) -> Boolean, wanted: () -> Boolean): Boolean {
+        // Before, so that the system can never end the app between a copy and its name; and after, because the
+        // document may have been saved in another place meanwhile.
+        if (runCatching(describe).isFailure || !copy(slot.file)) return false
+        // Meanwhile the user may have come back and saved or discarded the changes.
+        if (wanted()) runCatching(describe) else slot.forget()
         return true
     }
 
     fun restoreRecovered() {
         val r = recovered ?: return
         found -= r
-        viewModelScope.launch {
+        scope.launch {
             try {
                 val work = files.newWorkFile(r.title)
                 withContext(Dispatchers.IO) { r.file.copyTo(work, overwrite = true) }

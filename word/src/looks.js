@@ -15,7 +15,8 @@ function paragraph(doc, pos) {
   const start = at.start(depth);
   const letters = [];
   at.node(depth).descendants((node, offset) => {
-    if (node.isText) for (let i = 0; i < node.text.length; i++) letters.push({ c: node.text[i], pos: start + offset + i, looks: looksOf(node.marks) });
+    // By whole signs: half of an emoji must never get a look of its own.
+    if (node.isText) { let i = 0; for (const c of node.text) { letters.push({ c, pos: start + offset + i, looks: looksOf(node.marks) }); i += c.length; } }
     else if (node.isLeaf) letters.push({ c: '\ufffc', pos: start + offset, looks: null });
   });
   return { start, size: at.node(depth).content.size, rest: doc.content.size - at.node(depth).content.size, letters };
@@ -35,11 +36,13 @@ function createLooks() {
       if (!before) {
         const p = paragraph(oldState.doc, oldState.selection.from);
         const late = chosen?.since && Date.now() - chosen.since > 300;
-        before = p && { ...p, chosen: (late ? null : chosen?.marks) ?? oldState.storedMarks, opening };
+        before = p && { ...p, chosen: (late ? null : chosen?.marks) ?? oldState.storedMarks, opening: opening && Date.now() };
       } else if (composing) before.opening = false;
       chosen = null;
       return null;
     }
+    // The word that was to begin has not come.
+    if (!composing && before?.opening && Date.now() - before.opening > 1000) before = null;
     if (!composing && before && !before.opening) {
       const old = before;
       before = null;
@@ -79,8 +82,9 @@ function createLooks() {
     b.forEach((letter, i) => {
       const want = i < from ? a[i].looks : i >= b.length - end ? a[a.length - b.length + i].looks : added;
       if (!letter.looks || !want || same(letter.looks, want)) return;
-      for (const m of letter.looks) if (!want.some((n) => n.eq(m))) tr.removeMark(letter.pos, letter.pos + 1, m);
-      for (const m of want) tr.addMark(letter.pos, letter.pos + 1, m);
+      const to = letter.pos + letter.c.length;
+      for (const m of letter.looks) if (!want.some((n) => n.eq(m))) tr.removeMark(letter.pos, to, m);
+      for (const m of want) tr.addMark(letter.pos, to, m);
     });
     if (!tr.docChanged) return null;
     // Whoever goes on writing goes on in the same look.

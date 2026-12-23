@@ -216,7 +216,7 @@
     <string name="panel_signatures">Rəqəmsal imzalar</string>
     <string name="panel_thumbnails">Miniatürlər</string>
     <string name="password">Parol</string>
-    <string name="password_invalid">Bu parol yararsızdır (vergül olmaz, ən çoxu 127 simvol)</string>
+    <string name="password_invalid">Bu parol yararsızdır: çox uzundur, vergül var və ya dırnaqla başlayır</string>
     <string name="password_needed">Sənəd parolla qorunur</string>
     <string name="password_new">Yeni parol</string>
     <string name="password_remove">Qorunmanı götür</string>

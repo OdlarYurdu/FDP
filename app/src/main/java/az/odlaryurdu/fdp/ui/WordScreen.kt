@@ -88,7 +88,6 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.viewModelScope
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.Images
@@ -140,7 +139,7 @@ private fun Editor(app: AppModel, model: WordModel) {
         model.afterSave = {}
     }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
-        if (from != null) app.viewModelScope.launch {
+        if (from != null) app.scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }
             if (bytes == null) model.say(R.string.msg_bad_image) else model.addImage(bytes, if (bytes[0] == 0x89.toByte()) "image/png" else "image/jpeg")
         }

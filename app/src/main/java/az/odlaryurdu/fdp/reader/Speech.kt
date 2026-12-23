@@ -53,7 +53,7 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
     }
 
     private fun begin(rate: Float, onFailure: () -> Unit, then: suspend () -> Unit) {
-        run++
+        val mine = ++run
         tts?.stop()
         this.rate = rate
         this.onFailure = onFailure
@@ -65,6 +65,8 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
         tts?.shutdown()
         tts = TextToSpeech(context) { status ->
             scope.launch {
+                // Starting can take seconds, and meanwhile it may have been stopped or begun anew.
+                if (mine != run) return@launch
                 if (status != TextToSpeech.SUCCESS) return@launch fail()
                 ready = true
                 tts?.setOnUtteranceProgressListener(listener)

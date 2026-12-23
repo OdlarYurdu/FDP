@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.lifecycle.viewModelScope
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.PPoint
@@ -91,7 +90,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
     var leaving by remember { mutableStateOf(false) }
 
     // Not in the scope of this screen: turning the phone would leave out the pictures that are still to come.
-    fun add(sources: List<Uri>) = app.viewModelScope.launch {
+    fun add(sources: List<Uri>) = app.scope.launch {
         scan.working = true
         for (uri in sources) {
             val page = withContext(Dispatchers.IO) {
@@ -131,7 +130,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                     val name = stringResource(R.string.scan) + " " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm")) + ".pdf"
                     Button({
                         scan.working = true
-                        app.viewModelScope.launch {
+                        app.scope.launch {
                             val list = pages.toList()
                             val pictures = withContext(Dispatchers.Default) { runCatching { list.map { Images.encode(it.render(3000)) } }.getOrNull() }
                             scan.working = false

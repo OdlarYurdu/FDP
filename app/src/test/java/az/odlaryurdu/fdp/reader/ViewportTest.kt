@@ -145,4 +145,16 @@ class ViewportTest {
         assertTrue(c.x0 <= 60f && c.x1 >= 90f && c.y0 <= 70f && c.y1 >= 90f && c.x0 >= 0f && c.y0 >= 0f)
         assertEquals(listOf(a4), DocLayout.commonCrops(listOf(a4), mapOf(0 to null)))
     }
+
+    /** A floating window can be lower than the two bars together. */
+    @Test fun aTinyWindowStillShowsThePage() {
+        for (continuous in listOf(true, false)) for (h in listOf(1, 40, 300)) {
+            val v = viewport(continuous = continuous)
+            v.resize(400, h, 200f, 260f)
+            v.applyFit(FitMode.PAGE)
+            v.panBy(0f, -500f)
+            v.zoomBy(3f, 100f, 10f)
+            assertTrue(v.scale > 0f && v.visibleBoxes().isNotEmpty())
+        }
+    }
 }

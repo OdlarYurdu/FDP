@@ -39,6 +39,8 @@ let ready = false;
 /** What went wrong while the document was being saved. SuperDoc then returns the file as it was before. */
 let failure = null;
 let saving = false;
+/** Changes since the page was loaded, so that the app knows which of them a saved file has. */
+let changes = 0;
 
 const report = (error) => post('error', String(error?.message ?? error ?? 'unknown'));
 window.addEventListener('error', (e) => post('problem', String(e.message)));
@@ -145,7 +147,7 @@ async function open(password) {
         clearTimeout(settle);
         settle = setTimeout(preparePrint, 400);
       },
-      onEditorUpdate: () => ready && !printing && post('changed'),
+      onEditorUpdate: () => ready && !printing && post('changed', ++changes),
       onException: (e) => (e.code === 'password-required' || e.code === 'password-invalid' ? post('password', e.code) : saving ? (failure = e.error) : report(e.error)),
       onContentError: (e) => report(e.error),
     });
@@ -208,6 +210,7 @@ window.fdp = {
     try {
       failure = null;
       saving = true;
+      const has = changes;
       const blob = await doc.export({ triggerDownload: false, exportType: ['docx'] }).finally(() => { saving = false; });
       if (failure) throw failure;
       const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -217,7 +220,7 @@ window.fdp = {
         for (let i = 0; i < part.length; i += 8192) text += String.fromCharCode.apply(null, part.subarray(i, i + 8192));
         app.data(id, btoa(text));
       }
-      post('saved', { id, size: bytes.length });
+      post('saved', { id, size: bytes.length, changes: has });
     } catch (e) {
       post('saved', { id, error: String(e?.message ?? e) });
     }
@@ -253,8 +256,10 @@ window.fdp = {
     const src = `data:${type};base64,${data}`;
     const img = new Image();
     img.onload = () => {
+      if (!img.width || !img.height) return img.onerror();
       const margins = touch.view.getPages()[0]?.margins ?? { left: 96, right: 96 };
-      const page = document.querySelector('.superdoc-page').getBoundingClientRect().width / doc.getZoom() * 100;
+      // 816 px is a page of 8.5 inches, for the moment in which none is drawn.
+      const page = (document.querySelector('.superdoc-page')?.getBoundingClientRect().width / doc.getZoom() * 100) || 816;
       const k = Math.min(1, (page - margins.left - margins.right) / img.width, 600 / img.height);
       touch.editor.commands.setImage({ src, alt: '', size: { width: Math.round(img.width * k), height: Math.round(img.height * k) } });
     };

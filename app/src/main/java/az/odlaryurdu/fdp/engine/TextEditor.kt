@@ -239,7 +239,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         // Nothing has been touched yet, so the text can still be made shorter.
         if (measured == null || !onPage(rows(letters.measures, measured))) throw NoRoomException()
         rewrite(page, lines.flatMap { it.glyphs }, old, kept, chars, letters) { fonts ->
-            val scale = scaleFor(fonts) ?: SCALES.last()
+            val scale = scaleFor(fonts) ?: throw NoRoomException()
             rows(fonts, scale).flatMapIndexed { i, row ->
                 val left = leftOf(i)
                 val free = rightOf(i) - left - row.width
@@ -738,6 +738,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val left = annotationObjects(page).map { it.toString() }.toHashSet()
         val lost = before.filter { it.toString() !in left }
         if (lost.isEmpty()) return
+        if (!page.`object`.get("Annots").isArray) page.`object`.put("Annots", session.pdf!!.newArray())
         val annots = page.`object`.get("Annots")
         lost.forEach(annots::append)
     }

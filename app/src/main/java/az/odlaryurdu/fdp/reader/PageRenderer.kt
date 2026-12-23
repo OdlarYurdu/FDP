@@ -12,6 +12,7 @@ import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.PdfSession
 import com.artifex.mupdf.fitz.Cookie
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -83,7 +84,16 @@ class PageRenderer(
 
     init {
         scope.launch {
-            for (x in signal) while (step()) Unit
+            for (x in signal) try {
+                while (step()) Unit
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // One damaged page must not leave all others empty.
+            } catch (_: OutOfMemoryError) {
+                detail.clear()
+                thumbs.evictAll()
+            }
         }
     }
 
@@ -166,8 +176,11 @@ class PageRenderer(
         }
         // The latest request is the one the user is looking at.
         thumbRequests.removeLastOrNull()?.let { r ->
-            if (thumbs[thumbKey(r.page)] == null) previews(listOf(r.page), r.width)
-            r.result.complete(thumbs[thumbKey(r.page)])
+            try {
+                if (thumbs[thumbKey(r.page)] == null) previews(listOf(r.page), r.width)
+            } finally {
+                r.result.complete(thumbs[thumbKey(r.page)])
+            }
             return true
         }
         p.nearby.firstOrNull()?.let(::baseJob)?.let { return render(it) }
@@ -236,10 +249,13 @@ class PageRenderer(
         val c = Cookie()
         cookie = c
         running = job
-        val result = withContext(Engine.dispatcher) { session()?.let { s -> block(s, job, c) } }
-        cookie = null
-        running = null
-        c.destroy()
+        val result = try {
+            withContext(Engine.dispatcher) { session()?.let { s -> block(s, job, c) } }
+        } finally {
+            cookie = null
+            running = null
+            c.destroy()
+        }
         return result.takeIf { !job.aborted }
     }
 

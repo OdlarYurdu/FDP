@@ -70,7 +70,10 @@ class Viewport {
 
     // ---- Configuration ------------------------------------------------------------------------
 
-    fun resize(w: Int, h: Int, top: Float, bottom: Float) {
+    fun resize(w: Int, h: Int, topBar: Float, bottomBar: Float) {
+        // In a tiny floating window the bars could cover everything; some of the page always counts as free.
+        val top = topBar.coerceIn(0f, h * 0.4f)
+        val bottom = bottomBar.coerceIn(0f, h * 0.4f)
         if (w == width && h == height && top == topInset && bottom == bottomInset) return
         val at = position()
         // Only the bars came or went: a sheet that is being turned stays in hand.

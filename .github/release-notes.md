@@ -25,12 +25,23 @@ Both ways of editing got better.
 - Text notes close to the right edge get a sensible width.
 - A picture that was added and undone is no longer hidden in the file when a signed PDF is saved.
 
+**Reading**
+
+- Search starts at the page you are reading, and searching a thick book for a short word no longer makes the app slow.
+- What was found is looked up again after pages are deleted, moved or changed.
+- Bookmarks go along with their pages.
+- A PDF with a damaged page opens and shows the other pages.
+- Reading aloud that is stopped while it starts stays stopped.
+
 **Unsaved work**
 
 - Marks on a PDF and changes in its Word copy are both restored if the phone ends the app.
 - Opening another file no longer throws away work that waits to be restored.
 - Turning the phone while choosing where to save, or while pictures are added to a scan, loses nothing.
 - Editing a Word document with marks on it: “Discard” and “Save” now do what they say.
+- A change made while the file is being saved is still offered for saving.
+- Files with very long names can be created and shared.
+- Passwords that would have made saving fail are refused with a reason.
 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone

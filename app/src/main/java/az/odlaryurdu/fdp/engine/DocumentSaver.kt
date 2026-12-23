@@ -54,7 +54,10 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
         rewrite(destination, Encryption.Remove) { it.rearrangePages(pages.toIntArray()) }
     }
 
-    fun markSaved() = session.markSaved()
+    /** What the document is like now, for [markSaved] after the file has reached its place. */
+    val state get() = session.currentStepId()
+
+    fun markSaved(state: Long = this.state) = session.markSaved(state)
 
     private inline fun guarded(block: () -> Unit) {
         try {
@@ -171,7 +174,10 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
     companion object {
         private const val DEDUPLICATE_LIMIT = 20_000
 
-        /** Commas separate MuPDF's save options, so a password cannot contain one. */
-        fun isValidPassword(password: String) = password.isNotEmpty() && password.length <= 127 && ',' !in password
+        /**
+         * Commas separate MuPDF's save options, and a quotation mark at the start encloses one, so a password cannot
+         * have these. The limit is counted in UTF-8.
+         */
+        fun isValidPassword(password: String) = password.isNotEmpty() && password.toByteArray().size <= 127 && ',' !in password && password[0] != '"'
     }
 }

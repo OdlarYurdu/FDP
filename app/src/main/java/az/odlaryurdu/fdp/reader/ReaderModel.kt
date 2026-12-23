@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.reader
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -51,12 +52,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import java.io.File
+import java.io.IOException
 import kotlin.math.hypot
 
 class Message(@param:StringRes val text: Int, vararg val args: Any)
@@ -76,7 +79,15 @@ data class SearchState(
     val current: Int = -1,
     val running: Boolean = false,
     val badPattern: Boolean = false,
-)
+    /** There are more than anyone could look through. */
+    val more: Boolean = false,
+) {
+    /** The matches on [page] with their places in the list, which goes from page to page. */
+    fun on(page: Int): List<IndexedValue<SearchHit>> {
+        val first = hits.binarySearch { if (it.page < page) -1 else 1 }.inv()
+        return (first until hits.size).asSequence().takeWhile { hits[it].page == page }.map { IndexedValue(it, hits[it]) }.toList()
+    }
+}
 
 class TextEdit(val line: EditableText, val paragraph: EditableText)
 
@@ -104,7 +115,7 @@ class ReaderModel(
         data object Ready : Phase
     }
 
-    private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     /** Touched on the engine thread only. */
     private var session: PdfSession? = null
     private var password: String? = null
@@ -216,7 +227,8 @@ class ReaderModel(
 
     init {
         renderer.afterVisible = { page ->
-            engine { PageInfo(links(page), if (isPdf) forms.fields(page) else emptyList()) }?.let { pageInfo[page] = it }
+            engine { PageInfo(runCatching { links(page) }.getOrDefault(emptyList()), if (isPdf) runCatching { forms.fields(page) }.getOrDefault(emptyList()) else emptyList()) }
+                ?.let { pageInfo[page] = it }
             pending = pending.filter { it.page != page || it.revision > revision(page) }
         }
         open(null)
@@ -268,6 +280,7 @@ class ReaderModel(
             canCopy = it.copy
             isEncrypted = it.encrypted
         }
+        pageKeys = engine { pageKeys() }.orEmpty()
         everythingChanged()
         if (at.zoom > 0f) viewport.applyFit(FitMode.FREE) else viewport.applyFit(settings.fit)
         relayout(at)
@@ -298,6 +311,7 @@ class ReaderModel(
     /** Shows the document again as it was opened. */
     fun discardChanges() {
         remember()
+        bringBookmarksBack()
         unsavedBase = false
         isDirty = false
         onSaved()
@@ -315,6 +329,7 @@ class ReaderModel(
 
     fun close() {
         remember()
+        if (isDirty) bringBookmarksBack()
         renderer.clear()
         val s = scope
         s.launch(NonCancellable) {
@@ -444,13 +459,14 @@ class ReaderModel(
     }
 
     private suspend fun structureChanged() {
-        val sizes = engine { pageSizes() } ?: return
+        val (sizes, keys) = engine { pageSizes() to pageKeys() } ?: return
         everythingChanged()
+        moveBookmarks(keys)
         if (sizes != pageSizes) {
             pageSizes = sizes
             relayout(viewport.position().let { it.copy(page = it.page.coerceAtMost(sizes.lastIndex)) })
-            if (search.hits.isNotEmpty()) search = SearchState()
         }
+        searchAgain()
         loadingExtras?.cancel()
         loadingExtras = scope.launch { loadExtras() }
     }
@@ -636,7 +652,7 @@ class ReaderModel(
         edit(id.page) { annotations.delete(id) }
     }
 
-    suspend fun annotationsOf(page: Int): List<AnnotInfo> = engine { annotations.list(page) }.orEmpty()
+    suspend fun annotationsOf(page: Int): List<AnnotInfo> = engine { runCatching { annotations.list(page) }.getOrDefault(emptyList()) }.orEmpty()
 
     fun applyRedactions() = edit(after = { n: Int -> say(if (n > 0) R.string.msg_redacted else R.string.msg_no_redactions) }) {
         annotations.applyRedactions()
@@ -731,21 +747,40 @@ class ReaderModel(
     }
 
     fun replaceText(target: EditableText, newText: String, style: StyleOverride) {
-        edit(target.page, after = { _: Unit -> textEdit = null }) { text.replace(target, newText, style) }
+        edit(target.page, after = { _: Unit -> textEdit = null; searchAgain() }) { text.replace(target, newText, style) }
     }
 
     // ---- Search -------------------------------------------------------------------------------
 
     private var searching: Job? = null
 
-    fun find(query: String, options: SearchOptions = search.options) {
+    /** What was found stands somewhere else once pages or their text have changed. The page on the screen stays. */
+    private fun searchAgain() {
+        if (search.query.isNotBlank()) find(search.query, search.options, jump = false)
+    }
+
+    /** @param jump whether to go to the first match from the current page on */
+    fun find(query: String, options: SearchOptions = search.options, jump: Boolean = true) {
         searching?.cancel()
         search = SearchState(query, options, running = query.isNotBlank())
         if (query.isBlank()) return
         val start = currentPage
         searching = scope.launch {
-            val hits = ArrayList<SearchHit>()
-            for (page in 0 until pageCount) {
+            // From the page on the screen to the end and then from the beginning, so that the next match is there at once.
+            val before = ArrayList<SearchHit>()
+            val after = ArrayList<SearchHit>()
+            var shownBefore = 0
+            var shownAt = 0L
+            fun show(running: Boolean, more: Boolean = false) {
+                val now = search
+                search = now.copy(hits = before + after, current = if (now.current < 0) -1 else now.current + before.size - shownBefore, running = running, more = more)
+                shownBefore = before.size
+                shownAt = SystemClock.uptimeMillis()
+                if (search.current >= 0 || search.hits.isEmpty()) return
+                val first = if (after.isNotEmpty()) before.size else 0
+                if (jump) showHit(first, jump = true) else search = search.copy(current = first)
+            }
+            for (page in (start until pageCount) + (0 until start)) {
                 val found = try {
                     engine { search(page, query, options) }.orEmpty()
                 } catch (e: CancellationException) {
@@ -758,15 +793,13 @@ class ReaderModel(
                     }
                     emptyList()
                 }
-                if (found.isEmpty() && page % 25 != 0) continue
-                hits += found
-                val state = search.copy(hits = hits.toList())
-                search = state
-                // Show the first match from the current page on as soon as it is known.
-                if (state.current < 0) hits.indexOfFirst { it.page >= start }.takeIf { it >= 0 }?.let { showHit(it, jump = true) }
+                if (found.isEmpty()) continue
+                if (page >= start) after += found else before += found
+                if (before.size + after.size >= MAX_HITS) return@launch show(running = false, more = true)
+                // Not after every page: a long list takes time to be copied and shown.
+                if (search.hits.isEmpty() || SystemClock.uptimeMillis() - shownAt > 250) show(running = true)
             }
-            search = search.copy(hits = hits.toList(), running = false)
-            if (search.current < 0 && hits.isNotEmpty()) showHit(0, jump = true)
+            show(running = false)
         }
     }
 
@@ -798,6 +831,36 @@ class ReaderModel(
     fun removeBookmark(mark: Bookmark) = setBookmarks(bookmarks - mark)
 
     private fun setBookmarks(list: List<Bookmark>) = library.update(uri.toString(), title) { it.copy(bookmarks = list.sortedBy(Bookmark::page)) }
+
+    private var pageKeys: List<Int> = emptyList()
+    /** The bookmarks of the file as it is on disk, once pages have moved here. */
+    private var bookmarksOnDisk: List<Bookmark>? = null
+    /** Bookmarks of deleted pages, for when the user takes that back. */
+    private val bookmarksOfDeleted = HashMap<Int, Bookmark>()
+
+    /** Bookmarks stay with their pages when these move. */
+    private fun moveBookmarks(keys: List<Int>) {
+        val old = pageKeys
+        pageKeys = keys
+        if (keys == old || old.isEmpty()) return
+        val marks = bookmarks
+        val back = bookmarksOfDeleted.keys.filter { it in keys }
+        if (marks.isEmpty() && back.isEmpty()) return
+        val places = keys.withIndex().associate { (i, key) -> key to i }
+        val moved = marks.mapNotNull { mark ->
+            val key = old.getOrNull(mark.page) ?: return@mapNotNull null
+            places[key]?.let { mark.copy(page = it) } ?: null.also { bookmarksOfDeleted[key] = mark }
+        } + back.map { bookmarksOfDeleted.remove(it)!!.copy(page = places.getValue(it)) }
+        if (bookmarksOnDisk == null) bookmarksOnDisk = marks
+        setBookmarks(moved)
+    }
+
+    /** The changes are given up, and with them where the pages went. */
+    private fun bringBookmarksBack() {
+        bookmarksOnDisk?.let(::setBookmarks)
+        bookmarksOnDisk = null
+        bookmarksOfDeleted.clear()
+    }
 
     // ---- Pages --------------------------------------------------------------------------------
 
@@ -832,13 +895,20 @@ class ReaderModel(
 
     fun extractPages(which: List<Int>, to: Uri) = longTask(R.string.busy_saving) {
         val file = files.newWorkFile("extract.pdf")
+        val whole = files.newWorkFile("whole.pdf")
         try {
-            engine { saver.extract(which, file) }
-            afterWrite()
+            // Signed and protected documents cannot go on after being written, so a copy is taken apart instead.
+            if (engine { saver.keepsHistory } == true) {
+                engine { saver.extract(which, file) }
+            } else {
+                if (engine { isDirty } == true) writeTo(whole) else withContext(Engine.dispatcher) { workFile.copyTo(whole, overwrite = true) }
+                withContext(Engine.dispatcher) { PdfSession.open(whole, password, fonts).use { it.saver.extract(which, file) } }
+            }
             withContext(Dispatchers.IO) { files.write(file, to) }
             say(R.string.msg_saved)
         } finally {
             file.delete()
+            whole.delete()
         }
     }
 
@@ -884,9 +954,12 @@ class ReaderModel(
                 val size = pageSizes[page]
                 val scale = minOf(300f / 72f, 4000f / maxOf(size.width, size.height))
                 val image = engine { PageRenderer.draw(this, page, size, scale) } ?: return@forEachIndexed
-                layers[page] = ocr.read(image, scale)
+                layers[page] = try {
+                    ocr.read(image, scale)
+                } finally {
+                    image.recycle()
+                }
                 words += layers.getValue(page).size
-                image.recycle()
                 busy = busy?.let { Busy(it.label, (i + 1f) / todo.size, it.cancel) }
                 yield()
             }
@@ -909,37 +982,48 @@ class ReaderModel(
     /** A PDF is never written over the Word document it was made from. */
     fun canSaveInPlace() = isPdf && word == null && files.canWrite(uri)
 
-    /** Continues with the file just written when the engine cannot go on with the old one. */
-    private suspend fun afterWrite(written: File? = null) {
-        val reopened = withContext(Engine.dispatcher) {
-            val old = session ?: return@withContext false
-            if (!old.saver.needsReopen) return@withContext false
-            // Without a usable result the last state on disk is all there is left.
-            val from = written ?: files.newWorkFile(title).also { old.saver.save(it) }
-            val next = files.newWorkFile(title)
-            from.copyTo(next, overwrite = true)
-            old.close()
-            session = PdfSession.open(next, password, fonts).also { it.annotations.author = settings.author }
-            workFile.delete()
-            workFile = next
-            true
-        }
-        if (reopened) {
-            unsavedBase = isDirty
-            everythingChanged()
-            // The history of the old session is gone.
-            refreshState()
-        }
-    }
-
-    /** Writes the document as it is now, with unsaved changes, to a private file. */
-    private suspend fun writeTo(file: File) {
+    /**
+     * Writes the document as it is now, with unsaved changes, to a private file. When the engine cannot go on with
+     * the old document after that, it goes on with the file just written, before anything else can be changed.
+     * @return the state of the document that the file has
+     */
+    private suspend fun writeTo(file: File): Long {
         if (!isPdf) {
             withContext(Dispatchers.IO) { workFile.copyTo(file, overwrite = true) }
-            return
+            return 0
         }
-        engine { saver.save(file) }
-        afterWrite(file)
+        val state = withContext(Engine.dispatcher) {
+            val old = session ?: throw IOException("Closed")
+            old.saver.save(file)
+            if (!old.saver.needsReopen) return@withContext old.saver.state
+            goOnWith(file, password)
+            null
+        }
+        if (state != null) return state
+        unsavedBase = isDirty
+        pageKeys = engine { pageKeys() }.orEmpty()
+        bookmarksOfDeleted.clear()
+        everythingChanged()
+        // The history of the old session is gone.
+        refreshState()
+        return engine { saver.state } ?: 0
+    }
+
+    /** Opens a copy of [file] in place of the open document. Call on the engine thread. */
+    private fun goOnWith(file: File, password: String?) {
+        val next = files.newWorkFile(title)
+        val opened = try {
+            file.copyTo(next, overwrite = true)
+            PdfSession.open(next, password, fonts)
+        } catch (e: Throwable) {
+            next.delete()
+            throw e
+        }
+        opened.annotations.author = settings.author
+        session?.close()
+        session = opened
+        workFile.delete()
+        workFile = next
     }
 
     /** Like [writeTo], but with another protection. The open document keeps the one it has. */
@@ -957,24 +1041,18 @@ class ReaderModel(
         finishPolygon()
         val file = files.newWorkFile(title)
         try {
-            if (encryption == Encryption.Keep) writeTo(file) else writeProtected(file, encryption)
+            val state = if (encryption == Encryption.Keep) writeTo(file) else 0L.also { writeProtected(file, encryption) }
             withContext(Dispatchers.IO) { files.write(file, to) }
             if (encryption != Encryption.Keep) {
                 // The open document still has the old protection: go on with the new file.
-                val next = files.newWorkFile(title)
-                password = (encryption as? Encryption.Password)?.value
-                withContext(Engine.dispatcher) {
-                    file.copyTo(next, overwrite = true)
-                    session?.close()
-                    session = PdfSession.open(next, password, fonts)
-                    workFile.delete()
-                    workFile = next
-                }
+                val new = (encryption as? Encryption.Password)?.value
+                withContext(Engine.dispatcher) { goOnWith(file, new) }
+                password = new
                 unsavedBase = false
                 moveTo(to)
                 loaded(viewport.position())
             } else {
-                engine { saver.markSaved() }
+                engine { saver.markSaved(state) }
                 unsavedBase = false
                 moveTo(to)
                 refreshState()
@@ -989,14 +1067,17 @@ class ReaderModel(
     }
 
     private fun moveTo(to: Uri) {
+        val marks = bookmarks
         if (to != uri) {
-            val marks = bookmarks
+            // The old file stays as it was.
+            bringBookmarksBack()
             word?.delete()
             word = null
             uri = to
             title = files.displayName(to)
             setBookmarks(marks)
         }
+        bookmarksOnDisk = null
         remember()
     }
 
@@ -1019,7 +1100,7 @@ class ReaderModel(
 
     // ---- Reading out data ---------------------------------------------------------------------
 
-    suspend fun info(): DocumentInfo? = engine { info() }
+    suspend fun info(): DocumentInfo? = attempt { engine { info() } }
     fun setInfo(title: String, author: String, subject: String, keywords: String) = edit(currentPage) { setInfo(title, author, subject, keywords) }
     suspend fun plainText(page: Int): String = attempt { engine { plainText(page) } }.orEmpty()
     suspend fun contentOf(a: AttachmentInfo): ByteArray? = attempt { engine { attachmentBytes(a.key) } }
@@ -1060,6 +1141,7 @@ class ReaderModel(
             }
             say(R.string.msg_saved)
         } finally {
+            image.recycle()
             file.delete()
         }
     }
@@ -1077,6 +1159,8 @@ class ReaderModel(
 
     private companion object {
         const val THUMB_WIDTH = 360
+        /** One letter stands in a thick book hundreds of thousands of times. */
+        const val MAX_HITS = 10_000
         /** Letters of a new formula, in points. */
         const val FORMULA_SIZE = 16f
     }

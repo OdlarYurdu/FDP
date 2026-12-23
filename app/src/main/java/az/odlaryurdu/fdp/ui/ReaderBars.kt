@@ -130,7 +130,7 @@ fun SearchBar(model: ReaderModel, onList: () -> Unit, onClose: () -> Unit) {
                     when {
                         s.running -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         s.query.isNotEmpty() -> Text(
-                            if (s.hits.isEmpty()) "0" else "${s.current + 1}/${s.hits.size}", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium,
+                            if (s.hits.isEmpty()) "0" else "${s.current + 1}/${s.hits.size}" + if (s.more) "+" else "", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium,
                         )
                     }
                 },

@@ -79,13 +79,13 @@ class PdfSession private constructor(
     val canRedo get() = pdf?.canRedo() == true
     val isDirty get() = currentStepId() != savedStepId
 
-    private fun currentStepId(): Long {
+    internal fun currentStepId(): Long {
         val position = pdf?.undoRedoPosition() ?: 0
         return if (position in 1..history.size) history[position - 1].id else 0L
     }
 
-    internal fun markSaved() {
-        savedStepId = currentStepId()
+    internal fun markSaved(step: Long) {
+        savedStepId = step
     }
 
     /**
@@ -134,6 +134,9 @@ class PdfSession private constructor(
 
     // ---- Pages --------------------------------------------------------------------------------
 
+    /** Tells the pages apart wherever they go, as long as this document is open. */
+    fun pageKeys(): List<Int> = pdf?.let { pdf -> List(pageCount) { runCatching { pdf.findPage(it).run { if (isIndirect) asIndirect() else null } }.getOrNull() ?: (-1 - it) } } ?: List(pageCount) { it }
+
     val pageCount: Int get() = document.countPages()
 
     internal fun page(index: Int): Page = pageCache[index] ?: document.loadPage(index).also { pageCache[index] = it }
@@ -162,7 +165,9 @@ class PdfSession private constructor(
     /** Page sizes in points. For PDF this reads only the page dictionaries, so it is fast on huge files. */
     fun pageSizes(): List<PRect> = List(pageCount, ::pageSize)
 
-    fun pageSize(index: Int): PRect = pdf?.let { quickPageSize(it, index) } ?: loadedPageSize(index)
+    /** A page that cannot be read is an empty sheet: the others are still worth reading. */
+    fun pageSize(index: Int): PRect =
+        runCatching { pdf?.let { quickPageSize(it, index) } ?: loadedPageSize(index) }.getOrNull()?.takeUnless { it.isEmpty } ?: PRect(0f, 0f, 595f, 842f)
 
     private fun loadedPageSize(index: Int): PRect = page(index).bounds.toPRect()
 

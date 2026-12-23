@@ -52,6 +52,33 @@ class RecoveryTest {
         assertEquals("locked", now.find().single().file.readText())
     }
 
+    @Test fun workWithoutItsDescriptionIsNotLost() {
+        now.word.file.writeText("word")
+        now.reader.file.writeText("marks")
+        File(folder.root, "document.pdf.json").writeText("""{"uri":"content://b","ti""")
+        val found = now.find()
+        assertEquals(listOf("marks", "word"), found.map { it.file.readText() })
+        assertEquals(listOf("FDP.pdf", "FDP.docx"), found.map { it.title })
+        // Without a place of its own it can never be written over anything.
+        assertTrue(found.all { it.uri.isEmpty() })
+        found.forEach(now::discard)
+        assertFalse(folder.root.walk().any { it.isFile })
+    }
+
+    @Test fun workThatCannotBeTakenOverIsOfferedAgain() {
+        now.run { reader.file.writeText("marks"); reader.describe("content://b", "B.pdf") }
+        now.run {
+            val f = find().single()
+            // Something stands in the way, so that the copy cannot be moved.
+            reader.file.mkdirs()
+            File(reader.file, "x").writeText("x")
+            reader.adopt(f)
+            assertTrue(f.file.exists())
+            reader.file.deleteRecursively()
+        }
+        assertEquals("content://b", now.find().single().uri)
+    }
+
     @Test fun readsWhatOlderVersionsLeft() {
         File(folder.root, "document.docx").writeText("word")
         File(folder.root, "info.json").writeText("""{"uri":"","title":"Old.docx"}""")

@@ -716,6 +716,12 @@ class UiTest {
 
     @Test fun managesPages() {
         open(demoFile())
+        fun marks() = model.bookmarks.map { it.page }
+        onMain {
+            model.toggleBookmark(1)
+            model.toggleBookmark(3)
+            model.find("qüvvə", jump = false)
+        }
         tap(R.string.bar_tools)
         shot("30-tools")
         tap(R.string.tool_pages)
@@ -727,6 +733,11 @@ class UiTest {
         press(R.string.delete)
         click(By.text(s(R.string.delete)))
         until("deleted") { model.pageCount == 9 }
+        // Bookmarks and matches go with their pages.
+        until("bookmark") { marks() == listOf(1) }
+        until("search") { !model.search.running && model.search.hits.isNotEmpty() }
+        val found = onMain { model.search.hits.map { it.page }.distinct() }
+        assertTrue("$found", found.all { p -> runBlocking { model.plainText(p) }.contains("qüvvə", ignoreCase = true) })
 
         // Hold the first page and drop it on the third.
         val from = find(By.desc(s(R.string.page_n, 1))).visibleCenter
@@ -743,6 +754,11 @@ class UiTest {
         find(By.text(s(R.string.bar_tools)))
         press(R.string.undo)
         until("undo") { model.pageCount == 9 }
+        until("moved bookmark") { marks() == listOf(0) }
+        press(R.string.undo)
+        until("moved back") { marks() == listOf(1) }
+        press(R.string.undo)
+        until("all pages") { model.pageCount == 11 && marks() == listOf(1, 3) }
     }
 
     @Test fun signsAndRecognizesText() {
@@ -823,8 +839,12 @@ class UiTest {
         // Keeping the work safe ends the history of a protected document, and the button must not promise otherwise.
         note("Qeyd")
         until("can undo") { model.canUndo }
-        onMain { app.onBackground() }
+        // Twice at once, as when the app is left while the work is being kept anyway.
+        onMain { app.onBackground(); app.onBackground() }
         until("kept") { !model.canUndo }
+        val copy = File(target.filesDir, "recovery/document.pdf")
+        until("copy") { copy.exists() && !File(copy.path + ".part").exists() }
+        runBlocking(Engine.dispatcher) { PdfSession.open(copy, "gizli", BundledFonts(target)).use { assertEquals(11, it.pageCount) } }
         assertTrue(onMain { model.isDirty })
         assertEquals(1, annotations(0).size)
     }
@@ -1177,6 +1197,26 @@ class UiTest {
         assertTrue(onMain { model.word != null })
     }
 
+    /** A PDF of a new Word document is a copy: the document itself still has to be saved. */
+    @Test fun aNewWordDocumentIsNotSavedByItsPdf() {
+        start(Intent(Intent.ACTION_MAIN))
+        onMain { app.createWord("Yeni.docx") }
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        onMain { app.word!!.page.evaluateJavascript("(() => { const v = fdp.touch.editor.view; v.dispatch(v.state.tr.insertText('Salam')) })()", null) }
+        until("changed") { app.word!!.isDirty }
+        val pdf = store(demoFile(), "Yeni.pdf", "application/pdf")
+        onMain { app.word!!.savePdf(pdf) }
+        until("pdf", SLOW) { app.word!!.busy == null }
+        assertEquals(pdf, onMain { app.word!!.savedAs })
+        assertTrue(onMain { app.word!!.isDirty })
+        val word = store(demoFile("hesabat.docx"), "Yeni.docx", DOCX_TYPE)
+        onMain { app.word!!.save(word) }
+        until("saved", SLOW) { app.word!!.busy == null }
+        assertFalse(onMain { app.word!!.isDirty })
+        assertTrue("salam" in wordText().lowercase())
+        onMain { app.closeWord(reopen = false) }
+    }
+
     /** The PDF becomes a Word copy; the PDF itself is not touched. */
     @Test fun editsAPdfLikeWord() {
         open(demoFile())
@@ -1205,7 +1245,7 @@ class UiTest {
         press(R.string.tool_underline)
         until("changed") { model.isDirty }
         device.pressHome()
-        until("snapshot") { File(target.filesDir, "recovery/document.pdf.json").exists() }
+        until("snapshot") { File(target.filesDir, "recovery/document.pdf").exists() }
         leave()
         start(Intent(Intent.ACTION_MAIN))
         find(By.text(s(R.string.recover)))
