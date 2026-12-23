@@ -47,6 +47,7 @@ import az.odlaryurdu.fdp.isForeign
 import az.odlaryurdu.fdp.reader.ColorMode
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
+import az.odlaryurdu.fdp.reader.FitMode
 import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Tool
@@ -367,9 +368,10 @@ class UiTest {
         }
         try {
             val page = find(By.res("page")).visibleBounds
-            val start = SystemClock.uptimeMillis()
+            var start = SystemClock.uptimeMillis()
+            var y = 0.4f
             fun send(action: Int, part: Float, wait: Boolean) {
-                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (0.8f - 0.5f * part), page.top + page.height() * 0.4f, 0)
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (0.8f - 0.5f * part), page.top + page.height() * y, 0)
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 instrumentation.uiAutomation.injectInputEvent(event, wait)
                 event.recycle()
@@ -384,6 +386,31 @@ class UiTest {
             send(MotionEvent.ACTION_UP, 1f, wait = true)
             until("turned") { model.viewport.swipe == 0f && model.currentPage == 3 }
             assertNull(onMain { model.selection })
+
+            // The touch is heard of at once, but what the finger does next only after the time of a long press.
+            start = SystemClock.uptimeMillis()
+            send(MotionEvent.ACTION_DOWN, 0f, wait = true)
+            Handler(Looper.getMainLooper()).post { SystemClock.sleep(900) }
+            for (i in 1..20) {
+                SystemClock.sleep(10)
+                send(MotionEvent.ACTION_MOVE, i / 20f, wait = false)
+            }
+            send(MotionEvent.ACTION_UP, 1f, wait = true)
+            until("turned again") { model.viewport.swipe == 0f && model.currentPage == 4 }
+            assertNull(onMain { model.selection })
+
+            // Below the page there is nothing to select, however long the finger rests there before it moves.
+            onMain { model.viewport.applyFit(FitMode.PAGE) }
+            y = onMain { val vp = model.viewport; val box = vp.visibleBoxes().single(); (vp.toScreen(box, box.crop).y1 + 12) / vp.height }
+            start = SystemClock.uptimeMillis()
+            send(MotionEvent.ACTION_DOWN, 0f, wait = true)
+            SystemClock.sleep(900)
+            for (i in 1..20) {
+                SystemClock.sleep(10)
+                send(MotionEvent.ACTION_MOVE, i / 20f, wait = true)
+            }
+            send(MotionEvent.ACTION_UP, 1f, wait = true)
+            until("turned from below") { model.viewport.swipe == 0f && model.currentPage == 5 }
         } finally {
             onMain {
                 app.settings.continuous = true

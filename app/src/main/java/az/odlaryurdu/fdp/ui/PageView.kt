@@ -516,14 +516,24 @@ private class PageGestures(
         val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         var moved = Offset.Zero
         // Counted from when the touch is heard of: on a busy phone that can be late, and a swipe would be over before it began.
-        val deadline = currentTime() + viewConfiguration.longPressTimeoutMillis
+        var deadline = currentTime() + viewConfiguration.longPressTimeoutMillis
+        var waited = false
+        var held = false
         // Until the finger moves it may still become a tap or a long press.
         while (true) {
-            val e = try {
+            val e = if (held) awaitPointerEvent() else try {
                 withTimeout((deadline - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
             } catch (_: PointerEventTimeoutCancellationException) {
-                longPress(down)
-                return
+                if (!waited) {
+                    // If the phone was busy the finger may have moved long ago, and that is only about to arrive.
+                    waited = true
+                    deadline = currentTime() + BUSY
+                } else {
+                    if (longPress(down)) return
+                    // With nothing to select there, the finger can still move the page.
+                    held = true
+                }
+                continue
             }
             if (e.changes.count { it.pressed } > 1) return transform(e)
             val c = e.changes.firstOrNull { it.id == down.id } ?: return
@@ -531,7 +541,7 @@ private class PageGestures(
             moved = c.position - down.position
             if (!c.pressed) {
                 // A touch that stops the scrolling is not meant as a tap.
-                if (!wasMoving) tapped(down)
+                if (!wasMoving && !held) tapped(down)
                 return
             }
             if (moved.getDistance() > slop) break
@@ -592,9 +602,10 @@ private class PageGestures(
         }
     }
 
-    private suspend fun AwaitPointerEventScope.longPress(down: PointerInputChange) {
-        val (box, at) = vp.pageAt(down.position.x, down.position.y) ?: return waitForUp()
-        if (!model.canCopy && !model.canAnnotate) return waitForUp()
+    /** Returns false when there is nothing to select; the touch then goes on. */
+    private suspend fun AwaitPointerEventScope.longPress(down: PointerInputChange): Boolean {
+        val (box, at) = vp.pageAt(down.position.x, down.position.y) ?: return false
+        if (!model.canCopy && !model.canAnnotate) return false
         onLongPress()
         model.selectWord(box.page, at)
         // Moving on without lifting extends the selection.
@@ -607,6 +618,7 @@ private class PageGestures(
             val start = from ?: (if (forward) s.from else s.to).also { from = it }
             if (forward) model.setSelection(box.page, start, p) else model.setSelection(box.page, p, start)
         }
+        return true
     }
 
     private suspend fun AwaitPointerEventScope.waitForUp() {
@@ -657,6 +669,8 @@ private class PageGestures(
     private fun currentTime() = android.os.SystemClock.uptimeMillis()
 
     private companion object {
+        /** How much longer to wait for movements that a busy phone still holds (ms). */
+        const val BUSY = 64L
         val HANDLE_REACH = 26.dp
         val LIFT = 14.dp
         val TAP_REACH = 10.dp

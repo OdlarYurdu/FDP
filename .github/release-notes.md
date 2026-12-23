@@ -32,6 +32,7 @@ Both ways of editing got better.
 - Bookmarks go along with their pages.
 - A PDF with a damaged page opens and shows the other pages.
 - Reading aloud that is stopped while it starts stays stopped.
+- A swipe is no longer lost when the phone is busy for a moment, or when the finger rested below the page first.
 
 **Unsaved work**
 
