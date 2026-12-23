@@ -113,15 +113,19 @@ class WordTest {
             runBlocking { WordToPdf.convert(context, spy, pdf) }
             inPdf(pdf) { assertTrue("Giroskop" in plainText(0)) }
             // Neither can the page itself, even if a document managed to run a script in it.
-            val page = CompletableDeferred<WordPage>()
+            val laidOut = CompletableDeferred<Unit>()
+            // Kept here: a web view that nobody holds is cleared away, and then it never answers.
+            lateinit var view: WordPage
             instrumentation.runOnMainSync {
-                lateinit var it: WordPage
-                it = WordPage(context, spy, printing = true, author = "") { event, _ -> if (event == "print") page.complete(it) }
-                it.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
-                it.layout(0, 0, 1200, 1600)
+                view = WordPage(context, spy, printing = true, author = "") { event, value ->
+                    if (event == "print") laidOut.complete(Unit)
+                    if (event == "error" || event == "gone") laidOut.completeExceptionally(AssertionError("$event: $value"))
+                }
+                view.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
+                view.layout(0, 0, 1200, 1600)
             }
             runBlocking {
-                val view = withTimeout(120_000) { page.await() }
+                withTimeout(120_000) { laidOut.await() }
                 withContext(Dispatchers.Main) {
                     val tried = CompletableDeferred<String>()
                     view.evaluateJavascript(
