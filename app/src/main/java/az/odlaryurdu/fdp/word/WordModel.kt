@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -114,6 +115,9 @@ class WordModel(
         private set
     /** Counts changes, so that a change made while saving is not taken for saved. */
     private var changes = 0
+    /** The changes that [source] already has. */
+    private var kept = 0
+    val hasNews get() = changes != kept
 
     /** Lives as long as the document: turning the phone must not load it again. */
     var page by mutableStateOf(newPage())
@@ -145,13 +149,32 @@ class WordModel(
             "gone" -> {
                 saved?.completeExceptionally(IOException("The Word page stopped"))
                 // A web view that ends before the page has even appeared is too old for it.
-                phase = Phase.Failed(context.getString(if (phase == Phase.Loading) R.string.word_webview_old else R.string.word_stopped))
+                if (phase == Phase.Loading) phase = Phase.Failed(context.getString(R.string.word_webview_old)) else resume()
             }
         }
     }
 
+    /** The system may end the web view when memory is short. The document goes on from its last copy. */
+    private fun resume() {
+        val now = SystemClock.elapsedRealtime()
+        if (phase != Phase.Ready || now - resumedAt < 60_000) {
+            phase = Phase.Failed(context.getString(R.string.word_stopped))
+            return
+        }
+        resumedAt = now
+        state = WordState()
+        reload()
+        if (isDirty) say(R.string.word_resumed)
+    }
+
+    private var resumedAt = -60_000L
+
     fun open(withPassword: String) {
         password = withPassword
+        reload()
+    }
+
+    private fun reload() {
         phase = Phase.Loading
         page.close()
         page = newPage()
@@ -196,11 +219,20 @@ class WordModel(
     private suspend fun writeTo(file: File) = saving.withLock {
         if (phase != Phase.Ready) throw IOException("Not open")
         val answer = CompletableDeferred<String?>()
+        val before = changes
         saved = answer
         try {
             page.save(file)
             withTimeout(60_000) { answer.await() }?.let { throw IOException(it) }
-            if (!withContext(Dispatchers.IO) { WordFile.isWord(file) }) throw IOException("The document could not be written")
+            withContext(Dispatchers.IO) {
+                if (!WordFile.isWord(file)) throw IOException("The document could not be written")
+                val part = File(source.path + ".part")
+                file.copyTo(part, overwrite = true)
+                part.renameTo(source)
+            }
+            // The editor writes without a password.
+            password = null
+            kept = before
         } finally {
             saved = null
         }

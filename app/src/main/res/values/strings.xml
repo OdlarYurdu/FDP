@@ -3,7 +3,7 @@
     <string name="app_name" translatable="false">FDP</string>
     <string name="about">About</string>
     <string name="about_app">About FDP</string>
-    <string name="about_text">A free and open PDF reader and editor. Everything happens on your device: no account, no ads, no tracking.</string>
+    <string name="about_text">A free and open reader and editor for PDF and Word. Everything happens on your device: no account, no ads, no tracking.</string>
     <string name="add_pages">Add pages</string>
     <string name="add_pages_at">New pages will start at number %1$d.</string>
     <string name="align_center">Center</string>
@@ -66,7 +66,7 @@
     <string name="done">Done</string>
     <string name="duplicate">Duplicate</string>
     <string name="dynamic_color">Colors from the wallpaper</string>
-    <string name="dynamic_color_hint">Material You colors instead of the FDP blue</string>
+    <string name="dynamic_color_hint">Material You colors instead of the FDP colors</string>
     <string name="edit">Edit</string>
     <string name="edit_in_place">Directly on the page</string>
     <string name="edit_in_place_hint">Changes a line or a paragraph; everything else keeps its place</string>
@@ -337,6 +337,7 @@
     <string name="word_share_pdf">Share as PDF</string>
     <string name="word_size">Font size</string>
     <string name="word_stopped">The editor stopped because the phone ran out of memory. Open the document again.</string>
+    <string name="word_resumed">The editor was restarted. Please check your last changes.</string>
     <string name="word_style">Style</string>
     <string name="word_table">Table</string>
     <string name="word_webview_old">The Android System WebView on this phone is too old for Word documents. Update it in the Play Store.</string>

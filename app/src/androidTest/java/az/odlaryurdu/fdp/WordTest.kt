@@ -145,5 +145,14 @@ class WordTest {
         for (address in listOf("https://example.com/", "https://www.google.com/", "https://gist.github.com/")) {
             assertThrows(address, IOException::class.java) { (URL(address).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 10_000 }.responseCode }
         }
+        // The updates themselves must get through. A device without internet cannot tell.
+        for (address in listOf("https://api.github.com/", "https://github.com/", "https://release-assets.githubusercontent.com/", "https://objects.githubusercontent.com/")) {
+            try {
+                (URL(address).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 10_000 }.responseCode
+            } catch (e: javax.net.ssl.SSLException) {
+                throw AssertionError("$address is not trusted", e)
+            } catch (_: IOException) {
+            }
+        }
     }
 }

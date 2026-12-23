@@ -2,7 +2,7 @@
 <resources>
     <string name="about">Haqqında</string>
     <string name="about_app">FDP haqqında</string>
-    <string name="about_text">Pulsuz və açıq mənbəli PDF oxuyucu və redaktor. Hər şey cihazınızda baş verir: hesab, reklam və izləmə yoxdur.</string>
+    <string name="about_text">Pulsuz və açıq mənbəli PDF və Word oxuyucusu və redaktoru. Hər şey cihazınızda baş verir: hesab, reklam və izləmə yoxdur.</string>
     <string name="add_pages">Səhifə əlavə et</string>
     <string name="add_pages_at">Yeni səhifələr %1$d nömrəsindən başlayacaq.</string>
     <string name="align_center">Mərkəzə</string>
@@ -65,7 +65,7 @@
     <string name="done">Hazırdır</string>
     <string name="duplicate">Surətini çıxar</string>
     <string name="dynamic_color">Divar kağızının rəngləri</string>
-    <string name="dynamic_color_hint">FDP mavisi əvəzinə Material You rəngləri</string>
+    <string name="dynamic_color_hint">FDP rəngləri əvəzinə Material You rəngləri</string>
     <string name="edit">Düzəlt</string>
     <string name="edit_in_place">Birbaşa səhifədə</string>
     <string name="edit_in_place_hint">Sətri və ya abzası dəyişir, qalan hər şey yerində qalır</string>
@@ -336,6 +336,7 @@
     <string name="word_share_pdf">PDF kimi paylaş</string>
     <string name="word_size">Şriftin ölçüsü</string>
     <string name="word_stopped">Telefonun yaddaşı çatmadığı üçün redaktor dayandı. Sənədi yenidən açın.</string>
+    <string name="word_resumed">Redaktor yenidən başladı. Son dəyişikliklərinizi yoxlayın.</string>
     <string name="word_style">Stil</string>
     <string name="word_table">Cədvəl</string>
     <string name="word_webview_old">Bu telefondakı Android System WebView Word sənədləri üçün köhnədir. Onu Play Store-da yeniləyin.</string>

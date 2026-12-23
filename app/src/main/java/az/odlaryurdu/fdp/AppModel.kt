@@ -28,6 +28,7 @@ import az.odlaryurdu.fdp.word.WordToPdf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -168,6 +169,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         word?.close()
         word = WordModel(getApplication(), uri, title, work, unsaved, protected, viewModelScope, files, settings.author, messages, ::forgetRecovery)
         screen = Screen.WORD
+        val w = word
+        viewModelScope.launch {
+            while (true) {
+                delay(KEEP_EVERY)
+                if (w == null || w !== word) break
+                if (w.hasNews && w.busy == null) withContext(NonCancellable) { storeUnsaved() }
+            }
+        }
     }
 
     /** Back to reading: the saved Word document if there is one, else what was open before. */
@@ -297,6 +306,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reader?.close()
         speech.shutdown()
         updates.close()
+    }
+
+    private companion object {
+        /** Unsaved work in the Word editor is kept safe this often. */
+        const val KEEP_EVERY = 45_000L
     }
 }
 

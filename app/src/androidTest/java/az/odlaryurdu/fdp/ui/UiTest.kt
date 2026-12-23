@@ -38,6 +38,7 @@ import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Samples
 import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.reader.ColorMode
+import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.ReaderModel
@@ -234,6 +235,50 @@ class UiTest {
         shot("07-search")
         device.pressBack()
         device.pressBack()
+    }
+
+    /** Every switch of the view sheet has to do what it says when it is tapped. */
+    @Test fun changesTheView() {
+        try {
+            open(demoFile())
+            goTo(2)
+            fun box(page: Int) = model.viewport.visibleBoxes().first { it.page == page }
+            val size = onMain { box(2).factor }
+            tap(R.string.bar_view)
+            tap(R.string.trim)
+            until("trimmed") { app.settings.trimMargins && box(2).crop.x0 > 20f }
+            device.pressBack()
+            shot("23-trimmed")
+            assertEquals(2, onMain { model.currentPage })
+            assertTrue("larger text", onMain { box(2).factor } > size * 1.15f)
+
+            tap(R.string.bar_view)
+            // In one column of pages there is no left and right.
+            tap(R.string.rtl)
+            assertFalse(onMain { app.settings.rtl })
+            tap(R.string.flow_facing)
+            tap(R.string.rtl)
+            until("right to left") { app.settings.rtl && model.viewport.layout.rtl }
+            device.pressBack()
+            assertTrue(onMain { box(2).x > box(3).x })
+            shot("24-right-to-left")
+        } finally {
+            onMain {
+                app.settings.trimMargins = false
+                app.settings.rtl = false
+                app.settings.flow = PageFlow.SINGLE
+                model.relayout()
+            }
+        }
+        press(R.string.back)
+
+        // Tapped is the far end of the row, not its circle.
+        press(R.string.settings)
+        tap(R.string.theme)
+        val row = find(By.text(s(R.string.theme_oled))).visibleBounds
+        device.click(device.displayWidth * 3 / 4, row.centerY())
+        until("theme") { app.settings.theme == ThemeMode.OLED }
+        onMain { app.settings.theme = ThemeMode.SYSTEM }
     }
 
     /**
@@ -649,7 +694,7 @@ class UiTest {
         // Somewhere in the first paragraph: the caret goes there and the keyboard opens.
         val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
-        until("caret") { onMain { app.word!!.page.hasFocus() } }
+        until("caret") { app.word!!.page.hasFocus() }
         press(R.string.word_bold)
         until("bold") { "bold" in app.word!!.state.on }
         shot("62-word-bold")
@@ -660,6 +705,14 @@ class UiTest {
         assertTrue("SALAMFDP" in xml)
         assertTrue(Regex("<w:b/>(?:(?!</w:r>).)*SALAMFDP").containsMatchIn(xml))
         press(R.string.undo)
+        until("undone") { app.word!!.state.canRedo }
+        press(R.string.redo)
+        until("redone") { !app.word!!.state.canRedo }
+        // The system ends the web view when memory is short; what was written stays.
+        val page = onMain { app.word!!.page.also { it.loadUrl("chrome://crash") } }
+        until("restarted", SLOW) { app.word!!.page !== page && app.word!!.phase == WordModel.Phase.Ready }
+        assertTrue(onMain { app.word!!.isDirty })
+        assertTrue("SALAMFDP" in wordText())
         onMain { app.closeWord(reopen = false) }
         until("reader") { app.word == null && app.reader != null }
     }
