@@ -12,7 +12,7 @@ Hesab, reklam və izləmə yoxdur. Tətbiqin internet icazəsi belə yoxdur: sə
 - Fasiləsiz və ya səhifə-səhifə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
 - Mündəricat, miniatürlər, qeydlər, əlfəcinlər, qatlar, əlavə fayllar
 - Bütün sənəddə axtarış: böyük/kiçik hərf, diakritiksiz, müntəzəm ifadə
-- 8 rəng rejimi (gecə, sepiya, yüksək kontrast və s.), kənarların kəsilməsi
+- 9 rəng rejimi (gecə, OLED qarası, sepiya, yüksək kontrast və s.), OLED tema, kənarların kəsilməsi
 - Səsli oxu, təqdimat rejimi (ekranda çəkməklə), çap
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
 

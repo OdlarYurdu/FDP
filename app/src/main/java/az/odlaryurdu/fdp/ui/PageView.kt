@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -147,14 +148,14 @@ fun PageView(
         )
     }
 
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val words = pageWords(model)
     Canvas(
         modifier
             .fillMaxSize()
             .clipToBounds()
             .testTag("page")
-            .semantics { contentDescription = context.getString(R.string.page_of, model.currentPage + 1, model.pageCount) + words.value }
+            .semantics { contentDescription = resources.getString(R.string.page_of, model.currentPage + 1, model.pageCount) + words.value }
             .onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }
             .pointerInput(model) { awaitEachGesture { with(gestures) { run() } } }
             .pointerInput(model) { scrollWheel(vp) },
@@ -543,6 +544,7 @@ private class PageGestures(
         }
         val v = tracker.calculateVelocity()
         if (vp.swipe != 0f) return motion.finishSwipe(v.x)
+        if (hypot(v.x, v.y) < MIN_FLICK.toPx() / 6) return
         // Repeated flicks in one direction get faster and faster, as everywhere on Android.
         val more = if (speed * v.y > 0 && abs(v.y) > MIN_FLICK.toPx()) speed else 0f
         motion.fling(v.x, (v.y + more).coerceIn(-MAX_SPEED.toPx(), MAX_SPEED.toPx()))

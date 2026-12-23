@@ -9,9 +9,12 @@ import android.graphics.Color
 import android.graphics.Point
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.view.Choreographer
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -200,6 +203,27 @@ class UiTest {
         device.pressBack()
     }
 
+    /**
+     * A quick flick of the finger. The times are those of a real screen that reports every 8 ms: with
+     * UiDevice.swipe the speed would depend on how fast the emulator happens to be.
+     */
+    private fun flick(x: Float, from: Float, to: Float) {
+        val start = SystemClock.uptimeMillis()
+        val steps = 12
+        fun send(action: Int, step: Int) {
+            val time = start + step * 8L
+            SystemClock.sleep((time - SystemClock.uptimeMillis()).coerceAtLeast(0))
+            val event = MotionEvent.obtain(start, time, action, x, from + (to - from) * step / steps, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.uiAutomation.injectInputEvent(event, action != MotionEvent.ACTION_MOVE)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0)
+        for (i in 1..steps) send(MotionEvent.ACTION_MOVE, i)
+        send(MotionEvent.ACTION_UP, steps)
+        SystemClock.sleep(250)
+    }
+
     /** Scrolling must never show empty paper, however fast it goes. */
     @Test fun scrollsWithoutGaps() {
         val long = File(target.cacheDir, "long.pdf")
@@ -238,18 +262,18 @@ class UiTest {
             }
         }
         onMain { Choreographer.getInstance().postFrameCallback(watch) }
-        val x = device.displayWidth / 2
+        val x = device.displayWidth / 2f
         val h = device.displayHeight
-        repeat(6) { device.swipe(x, h * 3 / 4, x, h / 4, 12) }
+        repeat(4) { flick(x, h * 0.7f, h * 0.35f) }
         Thread.sleep(2500)
         val reached = onMain { model.currentPage }
-        repeat(3) { device.swipe(x, h / 4, x, h * 3 / 4, 12) }
+        repeat(2) { flick(x, h * 0.35f, h * 0.7f) }
         Thread.sleep(2500)
         onMain { Choreographer.getInstance().removeFrameCallback(watch) }
         val report = "reached page $reached, $frames frames, $steps steps, $empty with empty paper, $blurred with a preview, longest ${longest / 1_000_000} ms"
         Log.i("FDP-scroll", report)
         File(shots, "$language-scroll.txt").writeText(report)
-        assertTrue(report, reached >= 8)
+        assertTrue(report, reached >= 10)
         assertTrue(report, onMain { model.currentPage } < reached)
         // A fling is a movement in many small steps, also when the phone's animations are off.
         assertTrue(report, steps > 60)

@@ -346,7 +346,12 @@ class ReaderModel(
     /** Runs a change of the document, then updates what depends on it. */
     private fun <T> edit(page: Int? = null, after: (T) -> Unit = {}, block: PdfSession.() -> T) {
         scope.launch {
-            val result = attempt { engine(block) } ?: return@launch
+            val result = attempt { engine(block) }
+            if (result == null) {
+                // What was not added must not stay on the screen either.
+                pending = pending.filter { it.page != page }
+                return@launch
+            }
             if (page == null) structureChanged() else pageRevisions[page] = (pageRevisions[page] ?: 0) + 1
             refreshState()
             renderer.refresh()

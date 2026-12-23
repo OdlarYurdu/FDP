@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 
 enum class Screen { HOME, READER, SETTINGS, SCAN, ABOUT }
 
@@ -89,7 +90,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 messages.trySend(Message(R.string.msg_cannot_open, e.message.orEmpty()))
                 // The file is gone or access was withdrawn: such an entry is only in the way.
-                if (library[source.toString()] != null) library.remove(source.toString())
+                val gone = e is FileNotFoundException || e.cause is SecurityException
+                if (gone && library[source.toString()] != null) library.remove(source.toString())
             } finally {
                 opening = false
             }
