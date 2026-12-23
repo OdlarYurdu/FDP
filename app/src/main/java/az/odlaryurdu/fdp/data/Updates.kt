@@ -178,15 +178,24 @@ class Updates(
                 session.openWrite("FDP.apk", 0, release.size).use { to ->
                     val buffer = ByteArray(128 * 1024)
                     var done = 0L
+                    var shown = 0L
                     while (true) {
                         ensureActive()
-                        val n = from.read(buffer)
-                        if (n < 0) break
+                        // The network hands out small pieces; the installer is faster with large ones.
+                        var n = 0
+                        while (n < buffer.size) {
+                            val k = from.read(buffer, n, buffer.size - n)
+                            if (k < 0) break
+                            n += k
+                        }
+                        if (n == 0) break
                         to.write(buffer, 0, n)
                         done += n
-                        val progress = done / release.size.toFloat()
-                        // The dialog may have been closed meanwhile; then this is not to bring it back.
-                        withContext(Dispatchers.Main) { state = State.Loading(release, progress.coerceAtMost(1f)) }
+                        val percent = done * 100 / release.size
+                        if (percent == shown) continue
+                        shown = percent
+                        // Waiting for the screen after every piece would take longer than the download.
+                        withContext(Dispatchers.Main) { state = State.Loading(release, (percent / 100f).coerceAtMost(1f)) }
                     }
                     if (done != release.size) throw IOException("$done of ${release.size} bytes")
                     session.fsync(to)
