@@ -518,11 +518,12 @@ private class PageGestures(
         val slop = viewConfiguration.touchSlop
         val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         var moved = Offset.Zero
-        val deadline = viewConfiguration.longPressTimeoutMillis
+        // Counted from when the touch is heard of: on a busy phone that can be late, and a swipe would be over before it began.
+        val deadline = currentTime() + viewConfiguration.longPressTimeoutMillis
         // Until the finger moves it may still become a tap or a long press.
         while (true) {
             val e = try {
-                withTimeout((deadline - (currentTime() - down.uptimeMillis)).coerceAtLeast(1)) { awaitPointerEvent() }
+                withTimeout((deadline - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
             } catch (_: PointerEventTimeoutCancellationException) {
                 android.util.Log.i("FDP-turn", "LONG at ${currentTime() - down.uptimeMillis}")
                 longPress(down)

@@ -338,7 +338,7 @@ class UiTest {
         send(MotionEvent.ACTION_UP, 1f)
     }
 
-    /** While the app is busy, the movements of a finger wait. All of them together are still a swipe, not a long press. */
+    /** A touch that arrives late because the app was busy can still become a swipe. */
     @Test fun swipesCountWhenThePhoneIsSlow() {
         open(demoFile())
         goTo(2)
@@ -355,13 +355,14 @@ class UiTest {
                 instrumentation.uiAutomation.injectInputEvent(event, wait)
                 event.recycle()
             }
-            send(MotionEvent.ACTION_DOWN, 0f, wait = true)
+            // The touch itself is heard of too late, and the finger goes on after that.
             Handler(Looper.getMainLooper()).post { SystemClock.sleep(900) }
+            send(MotionEvent.ACTION_DOWN, 0f, wait = true)
             for (i in 1..20) {
-                SystemClock.sleep(10)
-                send(MotionEvent.ACTION_MOVE, i / 20f, wait = false)
+                SystemClock.sleep(20)
+                send(MotionEvent.ACTION_MOVE, i / 20f, wait = true)
             }
-            send(MotionEvent.ACTION_UP, 1f, wait = false)
+            send(MotionEvent.ACTION_UP, 1f, wait = true)
             until("turned") { model.viewport.swipe == 0f && model.currentPage == 3 }
             assertNull(onMain { model.selection })
         } finally {
