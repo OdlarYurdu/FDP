@@ -16,3 +16,11 @@ html, body { margin: 0; background: transparent; -webkit-tap-highlight-color: tr
 
 /* The invisible field that takes the letters. SuperDoc keeps it far left of the page, and Android scrolls there when the keyboard opens. */
 .presentation-editor__hidden-host-wrapper, .presentation-editor__story-hidden-host-wrapper { left: 50% !important; top: 25% !important; pointer-events: none !important; }
+
+/* In the text that takes the letters, SuperDoc keeps equations, tabs and the like as empty elements. The web view cannot
+   tell the places before and after such an element apart: it loses the word that a phone keyboard composes there and
+   writes its first letter twice, or puts the word in place of the equation. It can when the element is a picture. */
+.ProseMirror [contenteditable="false"]:empty {
+  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/%3E");
+  display: inline-block !important;
+}

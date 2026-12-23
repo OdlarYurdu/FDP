@@ -1,5 +1,6 @@
 // The page inside the app's locked web view. The app calls window.fdp, the page answers through window.app.
 import './polyfills.js';
+import './memo.js';
 import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';
@@ -34,6 +35,9 @@ let toolbar = null;
 let touch = null;
 let pages = 0;
 let ready = false;
+/** What went wrong while the document was being saved. SuperDoc then returns the file as it was before. */
+let failure = null;
+let saving = false;
 
 const report = (error) => post('error', String(error?.message ?? error ?? 'unknown'));
 window.addEventListener('error', (e) => post('problem', String(e.message)));
@@ -133,7 +137,7 @@ async function open(password) {
         settle = setTimeout(preparePrint, 400);
       },
       onEditorUpdate: () => ready && !printing && post('changed'),
-      onException: (e) => (e.code === 'password-required' || e.code === 'password-invalid' ? post('password', e.code) : report(e.error)),
+      onException: (e) => (e.code === 'password-required' || e.code === 'password-invalid' ? post('password', e.code) : saving ? (failure = e.error) : report(e.error)),
       onContentError: (e) => report(e.error),
     });
   } catch (e) {
@@ -168,6 +172,14 @@ async function editFormula(at) {
   post('formula', { at, latex: window.fdpMath.toLatex(node.attrs.originalXml) });
 }
 
+/** Takes the word that the keyboard is still composing as it is. A command would otherwise get lost in it. */
+function finishWord() {
+  const view = ready && !printing && touch?.editor?.view;
+  if (!view?.composing) return;
+  view.dom.blur();
+  view.focus();
+}
+
 const CHUNK = 1 << 20;
 
 window.fdp = {
@@ -180,7 +192,10 @@ window.fdp = {
   /** Hands the document to the app in pieces, because one long text could take too much memory. */
   async save(id) {
     try {
-      const blob = await doc.export({ triggerDownload: false, exportType: ['docx'] });
+      failure = null;
+      saving = true;
+      const blob = await doc.export({ triggerDownload: false, exportType: ['docx'] }).finally(() => { saving = false; });
+      if (failure) throw failure;
       const bytes = new Uint8Array(await blob.arrayBuffer());
       for (let at = 0; at < bytes.length; at += CHUNK) {
         const part = bytes.subarray(at, at + CHUNK);
@@ -283,4 +298,8 @@ window.fdp = {
   get doc() { return doc; },
   get toolbar() { return toolbar; },
 };
+for (const name of ['prepareMath', 'run', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
+  const act = window.fdp[name];
+  window.fdp[name] = function (...args) { finishWord(); return act.apply(this, args); };
+}
 post('loaded');

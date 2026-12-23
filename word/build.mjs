@@ -24,6 +24,124 @@ const patches = [
     'const { width, height, mathSize } = estimateMathDimensions(textContent, node.attrs?.originalXml ?? null, context.defaultSize);\n\tconst pos = positions.get(node);\n\tconst mathRun = {\n\t\tmathSize,'],
   ['const mathEl = convertOmmlToMathml(run.ommlJson, context.doc);\n\tif (mathEl) wrapper',
     'const mathEl = window.fdpMath ? null : convertOmmlToMathml(run.ommlJson, context.doc);\n\tif (window.fdpMath) window.fdpMath.draw(wrapper, run);\n\telse if (mathEl) wrapper'],
+  // A Word file need not list its links and pictures when it has none. SuperDoc could open such a file but not save it.
+  ['fieldsHighlightColor, preserveSdtWrappers = false) {\n\t\tthis.exportWarnings = [];', `fieldsHighlightColor, preserveSdtWrappers = false) {
+		this.exportWarnings = [];
+		const links = this.convertedXml["word/_rels/document.xml.rels"] ??= { elements: [{ type: "element", name: "Relationships", attributes: { xmlns: "http://schemas.openxmlformats.org/package/2006/relationships" }, elements: [] }] };
+		for (const e of links.elements) e.elements ??= [];`],
+  ['const styles = this.converter.schemaToXml(this.converter.convertedXml["word/styles.xml"].elements[0]);', 'const stylesPart = this.converter.convertedXml["word/styles.xml"]?.elements?.[0];\n\t\t\tconst styles = stylesPart ? this.converter.schemaToXml(stylesPart) : null;'],
+  ['"word/styles.xml": String(styles),\n\t\t\t\t...updatedHeadersFooters,', '...styles ? { "word/styles.xml": String(styles) } : {},\n\t\t\t\t...updatedHeadersFooters,'],
+  // Phone keyboards compose every word. The page has to show the letters as they come, not when the word is finished.
+  ['if (!this.#pendingDocChange) return;\n\t\tif (this.#isComposing) return;', 'if (!this.#pendingDocChange) return;'],
+  // Letters in a new style get a run of their own. While the keyboard still composes the word this would take the text
+  // away from under it, and the first letter would come twice. So this waits for the end of the word, as SuperDoc
+  // itself does when it wraps new text in runs.
+  ['const calculateInlineRunPropertiesPlugin = (editor) => new Plugin({ appendTransaction(transactions, _oldState, newState) {\n\tconst tr = newState.tr;\n\tif (!transactions.some((t) => t.docChanged)) return null;',
+    `const calculateInlineRunPropertiesPlugin = (editor, waiting = { ranges: [], view: null }) => new Plugin({
+	view(view) {
+		waiting.view = view;
+		const end = () => queueMicrotask(() => {
+			if (waiting.view && waiting.ranges.length) view.dispatch(view.state.tr.setMeta('runsWaited', true));
+		});
+		view.dom.addEventListener('compositionend', end);
+		return { destroy() { view.dom.removeEventListener('compositionend', end); waiting.view = null; } };
+	},
+	appendTransaction(transactions, _oldState, newState) {
+	const tr = newState.tr;
+	const composed = (t) => !t.docChanged || t.getMeta('composition') !== undefined || t.getMeta('appendedTransaction')?.getMeta('composition') !== undefined;
+	if (waiting.view?.composing && transactions.every(composed)) {
+		waiting.ranges = collectChangedRangesThroughTransactions(transactions, newState.doc.content.size, { extraRanges: waiting.ranges });
+		return null;
+	}
+	if (!waiting.ranges.length && !transactions.some((t) => t.docChanged)) return null;`],
+  ['const changedRanges = collectChangedRangesThroughTransactions(transactions, newState.doc.content.size);\n\tconst runPositions',
+    'const changedRanges = collectChangedRangesThroughTransactions(transactions, newState.doc.content.size, { extraRanges: waiting.ranges });\n\twaiting.ranges = [];\n\tconst runPositions'],
+  // Speed, for phones. Only pages on the screen and near it are kept, not always seven, because each letter typed renews them all.
+  ['let start$1 = anchor - Math.floor(baseWindow / 2) - overscan;\n\t\tstart$1 = Math.max(0, Math.min(start$1, Math.max(0, N - baseWindow)));\n\t\tconst end$1 = Math.min(N - 1, start$1 + baseWindow - 1 + overscan * 2);\n\t\tstart$1 = Math.max(0, Math.min(start$1, end$1 - baseWindow + 1));',
+    `const screen = window.innerHeight / zoom;
+		let start$1 = anchor;
+		while (start$1 > 0 && this.topOfIndex(start$1) > scrollY - screen * 0.75) start$1 -= 1;
+		let end$1 = anchor;
+		while (end$1 < N - 1 && this.topOfIndex(end$1 + 1) < scrollY + screen * 2.25) end$1 += 1;`],
+  ['const baseWindow = this.virtualWindow;\n\t\tconst overscan = this.virtualOverscan;\n', ''],
+  // Every use of editor.commands made a function for each of some hundred commands. Now only for the one that is asked for.
+  ['const entries = Object.entries(this.rawCommands).map(([name, command]) => {\n\t\t\tconst method = (...args) => {', `const raw = this.rawCommands;
+		const made = {};
+		const known = (name) => Object.prototype.hasOwnProperty.call(raw, name);
+		const make = (name) => {
+			const command = raw[name];
+			return (...args) => {`],
+  ['return fn;\n\t\t\t};\n\t\t\treturn [name, method];\n\t\t});\n\t\treturn Object.fromEntries(entries);\n\t}\n\tget chain() {', `return fn;
+			};
+		};
+		const get = (_, name) => (known(name) ? (made[name] ??= make(name)) : undefined);
+		return new Proxy({}, {
+			get,
+			has: (_, name) => known(name),
+			ownKeys: () => Reflect.ownKeys(raw),
+			getOwnPropertyDescriptor: (_, name) => (known(name) ? { value: get(_, name), enumerable: true, configurable: true, writable: true } : undefined),
+		});
+	}
+	get chain() {`],
+  // The state of the buttons follows when the fingers rest for a moment, not between a letter and its picture.
+  ['let refreshQueued = false;\n\tconst handleChange = () => {\n\t\tif (destroyed || refreshQueued) return;\n\t\trefreshQueued = true;\n\t\tqueueMicrotask(() => {\n\t\t\trefreshQueued = false;\n\t\t\tif (destroyed) return;\n\t\t\trefreshControllerState();\n\t\t});\n\t};',
+    `let timer = 0;
+	let since = 0;
+	const catchUp = () => {
+		if (!timer) return;
+		clearTimeout(timer);
+		timer = 0;
+		if (!destroyed) refreshControllerState();
+	};
+	const handleChange = () => {
+		if (destroyed) return;
+		if (timer) clearTimeout(timer);
+		else since = performance.now();
+		timer = setTimeout(catchUp, Math.max(0, Math.min(100, since + 500 - performance.now())));
+	};`],
+  ['getSnapshot() {\n\t\t\treturn snapshot;\n\t\t},\n\t\tsubscribe(listener) {', 'getSnapshot() {\n\t\t\tcatchUp();\n\t\t\treturn snapshot;\n\t\t},\n\t\tsubscribe(listener) {'],
+  ['execute(id, payload) {\n\t\t\tif (isToolbarCommandExecutionDisabled(id, options.superdoc, snapshot', 'execute(id, payload) {\n\t\t\tcatchUp();\n\t\t\tif (isToolbarCommandExecutionDisabled(id, options.superdoc, snapshot'],
+  // Measured the page for marks that this way of showing it does not have.
+  ['const bounds = editorElem.value.getBoundingClientRect();\n\tconst breakNodes = editorElem.value.querySelectorAll(".pagination-break-wrapper");',
+    'const breakNodes = editorElem.value.querySelectorAll(".pagination-break-wrapper");\n\tif (!breakNodes.length) return;\n\tconst bounds = editorElem.value.getBoundingClientRect();'],
+  // A list of all lines on the screen, for tests of SuperDoc only.
+  ['const lineElements = Array.from(pageEl.querySelectorAll(".superdoc-line"));\n\t\t\tconst lines = [];', 'const lineElements = [];\n\t\t\tconst lines = [];'],
+  // Walks through the whole document for things that most documents do not have, see memo.js.
+  ['if (!state?.doc) return trackedChanges;\n\tconst allInlineNodes', 'if (!state?.doc || !window.fdpMemo.tracked(state.doc)) return trackedChanges;\n\tconst allInlineNodes'],
+  ['const doc$2 = state?.doc;\n\tif (!doc$2) return [];\n\tconst out = [];\n\ttry {\n\t\tdoc$2.descendants((node, pos) => {\n\t\t\tif (node.type?.name !== "table")',
+    'const doc$2 = state?.doc;\n\tif (!doc$2 || !window.fdpMemo.tracked(doc$2)) return [];\n\tconst out = [];\n\ttry {\n\t\tdoc$2.descendants((node, pos) => {\n\t\t\tif (node.type?.name !== "table")'],
+  ['const decorations = [];\n\tdoc$1.descendants((node, pos) => {\n\t\tconst { marks = [] } = node;\n\t\tif (marks.find((mark) => mark.type.name === "aiMark")) {',
+    'const decorations = [];\n\tif (window.fdpMemo.marked(doc$1)) doc$1.descendants((node, pos) => {\n\t\tconst { marks = [] } = node;\n\t\tif (marks.find((mark) => mark.type.name === "aiMark")) {'],
+  ['const blockEndType = doc$1.type.schema?.nodes?.["permEndBlock"];\n\tdoc$1.descendants(', 'const blockEndType = doc$1.type.schema?.nodes?.["permEndBlock"];\n\tif (window.fdpMemo.permits(doc$1)) doc$1.descendants('],
+  ['const sdtNodes = [];\n\tdoc$1.descendants((node, pos) => {\n\t\tif (node.type.name === "structuredContent" || node.type.name === "structuredContentBlock") sdtNodes.push({\n\t\t\ttype: node.type.name,',
+    'const sdtNodes = [];\n\tif (window.fdpMemo.controls(doc$1)) doc$1.descendants((node, pos) => {\n\t\tif (node.type.name === "structuredContent" || node.type.name === "structuredContentBlock") sdtNodes.push({\n\t\t\ttype: node.type.name,'],
+  ['const permEndTypeSet = new Set(permEndTypes);\n\tdoc$1.descendants(', 'const permEndTypeSet = new Set(permEndTypes);\n\tif (window.fdpMemo.permits(doc$1)) doc$1.descendants('],
+  ['const positions = {};\n\tdoc$1.descendants((node, pos) => {\n\t\tconst marks = node.marks || [];\n\t\tfor (const mark of marks) {\n\t\t\tconst descriptor = describeThreadMark(mark, options);',
+    'const positions = {};\n\tif (window.fdpMemo.threads(doc$1)) doc$1.descendants((node, pos) => {\n\t\tconst marks = node.marks || [];\n\t\tfor (const mark of marks) {\n\t\t\tconst descriptor = describeThreadMark(mark, options);'],
+  ['const doc$2 = state?.doc;\n\tif (!doc$2) return [];\n\tconst out = [];\n\ttry {\n\t\tdoc$2.descendants((node, pos) => {\n\t\t\tif (node.isText) return false;\n\t\t\tconst change = ',
+    'const doc$2 = state?.doc;\n\tif (!doc$2 || !window.fdpMemo.reformatted(doc$2)) return [];\n\tconst out = [];\n\ttry {\n\t\tdoc$2.descendants((node, pos) => {\n\t\t\tif (node.isText) return false;\n\t\t\tconst change = '],
+  ['let counter = numStartFor(0);\n\ttry {\n\t\teditorState.doc?.descendants?.(', 'let counter = numStartFor(0);\n\ttry {\n\t\tif (editorState.doc && window.fdpMemo.notes(editorState.doc)) editorState.doc.descendants('],
+  ['const decorations = [];\n\t\tstate.doc.descendants((node, pos) => {\n\t\t\tif (!shouldAddLeadingCaret(node)) return true;', 'const decorations = [];\n\t\tif (window.fdpMemo.fields(state.doc)) state.doc.descendants((node, pos) => {\n\t\t\tif (!shouldAddLeadingCaret(node)) return true;'],
+  // How a piece of the page looks, in words, is needed only on the pages that are drawn.
+  ['const version$1 = fragmentSignature(fragment, computeBlockVersion(fragment.blockId, blockMap, blockVersionCache, fontSignature));',
+    'const version$1 = () => fragmentSignature(fragment, computeBlockVersion(fragment.blockId, blockMap, blockVersionCache, fontSignature));'],
+  ['item.version = visualVersion;\n\tif (evidenceVersion) {\n\t\titem.evidenceVersion = evidenceVersion;\n\t\titem.paintCacheVersion = `${visualVersion}|source:${evidenceVersion}`;\n\t} else item.paintCacheVersion = visualVersion;',
+    `let text;
+	const version = () => (text ??= typeof visualVersion === 'function' ? visualVersion() : visualVersion);
+	if (evidenceVersion) item.evidenceVersion = evidenceVersion;
+	Object.defineProperties(item, {
+		version: { get: version, enumerable: true, configurable: true },
+		paintCacheVersion: { get: () => (evidenceVersion ? version() + '|source:' + evidenceVersion : version()), enumerable: true, configurable: true },
+	});`],
+  // Written, but read by nobody.
+  ['if (blocks.length > 0) resolved.blockVersions = Object.fromEntries(blocks.map((block) => [block.id, computeBlockVersion(block.id, blockMap, blockVersionCache, fontSignature)]));', ''],
+  ['getJSON() {\n\t\tconst json = this.state.doc.toJSON();', 'getJSON() {\n\t\tconst json = window.fdpMemo.json(this.state.doc);'],
+  ['const maybeJsonDoc = editor.state.doc.toJSON?.();', 'const maybeJsonDoc = window.fdpMemo.json(editor.state.doc);'],
+  ['let counter = 0;\n\treturn (kind) => `${prefix}${counter++}-${kind}`;',
+    'let counter = 0;\n\tconst next = (kind) => `${prefix}${counter++}-${kind}`;\n\tnext.count = () => counter;\n\tnext.skip = (n) => { counter += n; };\n\treturn next;'],
+  ['const tableBlock = tableNodeToBlock(node, {\n\t\tnextBlockId,\n\t\tpositions,\n\t\tstoryKey: context.storyKey,\n\t\ttrackedChangesConfig,\n\t\tbookmarks,\n\t\thyperlinkConfig,\n\t\tthemeColors: void 0,\n\t\tconverterContext,\n\t\tconverters: converters$1,\n\t\tenableComments\n\t});',
+    'const convert = () => tableNodeToBlock(node, {\n\t\tnextBlockId,\n\t\tpositions,\n\t\tstoryKey: context.storyKey,\n\t\ttrackedChangesConfig,\n\t\tbookmarks,\n\t\thyperlinkConfig,\n\t\tthemeColors: void 0,\n\t\tconverterContext,\n\t\tconverters: converters$1,\n\t\tenableComments\n\t});\n\tconst tableBlock = context.flowBlockCache && !context.blockIdPrefix ? window.fdpMemo.table(node, context, convert) : convert();'],
+  ['clear() {\n\t\tthis.#previous.clear();\n\t\tthis.#next.clear();', 'clear() {\n\t\twindow.fdpMemo.forgetTables();\n\t\tthis.#previous.clear();\n\t\tthis.#next.clear();'],
   // Links are printed as they look on the page, without their address behind them.
   ['.superdoc-link::after {\n    content: " (" attr(href) ")";', '.superdoc-link::after {\n    content: none;'],
 ];
