@@ -65,8 +65,16 @@ function createLooks() {
     let from = 0;
     while (from < shorter && a[from].c === b[from].c) from++;
     let end = 0;
-    while (end < shorter - from && a[a.length - 1 - end].c === b[b.length - 1 - end].c) end++;
-    const added = old.chosen ? looksOf(old.chosen) : a[from - 1]?.looks;
+    while (end < shorter && a[a.length - 1 - end].c === b[b.length - 1 - end].c) end++;
+    // One of two equal letters is new or gone: the letters alone do not tell which, but it is the one at the caret.
+    const behind = b.filter((l) => l.pos >= state.selection.from).length;
+    const atCaret = Math.min(end, behind);
+    const beforeCaret = Math.min(from, shorter - atCaret);
+    end = Math.min(end, shorter - from);
+    if (state.selection.empty && beforeCaret + atCaret === from + end) { from = beforeCaret; end = atCaret; }
+    // New letters look like the ones they replace, or else like the letter before them.
+    const replaced = a.length - end > from ? a[from].looks : null;
+    const added = old.chosen ? looksOf(old.chosen) : replaced ?? a[from - 1]?.looks;
     const tr = state.tr;
     b.forEach((letter, i) => {
       const want = i < from ? a[i].looks : i >= b.length - end ? a[a.length - b.length + i].looks : added;

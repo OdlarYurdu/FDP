@@ -128,7 +128,18 @@ export function installTouch({ doc, post, onFormula, finishWord }) {
     holdColumn();
     if (t.held) { post('keyboard'); return; }
     const formula = t.target.closest?.('.sd-math')?.dataset.pmStart;
-    if (formula) { onFormula(Number(formula)); return; }
+    if (formula) {
+      // Finishing the word that is being written can move the equation.
+      let at = Number(formula);
+      const node = editor().state.doc.nodeAt(at);
+      if (finishWord()) {
+        const places = [];
+        editor().state.doc.descendants((n, pos) => { if (n === node) places.push(pos); });
+        if (places.length) at = places.reduce((a, b) => (Math.abs(b - at) < Math.abs(a - at) ? b : a));
+      }
+      onFormula(at);
+      return;
+    }
     const again = performance.now() - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 24;
     lastTap = { at: again ? 0 : performance.now(), x: t.x, y: t.y };
     finished(() => {

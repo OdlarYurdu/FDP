@@ -49,7 +49,8 @@ export function toLatex(omml, toMathml) {
   const all = (e) => kids(e).map(node).join('');
   const arg = (e, name) => (child(e, name) ? all(child(e, name)) : '').trim();
   const base = (s) => (/^(\\[a-zA-Z]+|[A-Za-z0-9])$/.test(s) ? s : `{${s}}`);
-  const fence = (c) => FENCES[c] ?? c;
+  // A document can hold anything here; what means something to LaTeX must not get into the formula.
+  const fence = (c) => FENCES[c] ?? (/^[^\\{}#$%&_^~\s]$/u.test(c) ? c : '.');
 
   function letters(s, style) {
     let out = '';
