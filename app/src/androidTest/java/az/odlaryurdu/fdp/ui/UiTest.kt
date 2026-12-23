@@ -76,6 +76,7 @@ class UiTest {
     @Before fun prepare() {
         device.wakeUp()
         device.executeShellCommand("wm dismiss-keyguard")
+        closeForeignDialog()
         if (Build.VERSION.SDK_INT >= 33) device.executeShellCommand("cmd locale set-app-locales ${target.packageName} --locales $language")
         File(target.filesDir, "recovery").listFiles()?.forEach { it.delete() }
     }
@@ -98,10 +99,20 @@ class UiTest {
     private fun s(id: Int, vararg args: Any) = strings.getString(id, *args)
 
     private fun find(what: BySelector): UiObject2 =
-        device.wait(Until.findObject(what), TIMEOUT) ?: run {
-            shot("missing")
-            throw AssertionError("Not on screen: $what")
-        }
+        device.wait(Until.findObject(what), TIMEOUT)
+            ?: (if (closeForeignDialog()) device.wait(Until.findObject(what), TIMEOUT) else null)
+            ?: run {
+                shot("missing")
+                throw AssertionError("Not on screen: $what")
+            }
+
+    /** A slow emulator's launcher "isn't responding" now and then and covers FDP. FDP's own such dialog stays, and fails the test. */
+    private fun closeForeignDialog(): Boolean {
+        val wait = device.findObject(By.res("android", "aerr_wait")) ?: return false
+        if (device.hasObject(By.res("android", "alertTitle").textContains("FDP"))) return false
+        wait.click()
+        return device.wait(Until.gone(By.res("android", "aerr_wait")), TIMEOUT)
+    }
 
     /** A list or bar that is just being laid out can replace what was found: then it is looked for again. */
     private fun click(what: BySelector) {
