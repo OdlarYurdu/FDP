@@ -61,7 +61,7 @@ class PdfSession private constructor(
     }
 
     /** A step of the history: [id] keeps "has unsaved changes" right after undo followed by new edits. */
-    private class Step(val id: Long, val createdObjects: IntRange)
+    private class Step(val id: Long, val createdObjects: IntRange?)
 
     private val history = ArrayList<Step>()
     private var nextStepId = 1L
@@ -88,8 +88,11 @@ class PdfSession private constructor(
         savedStepId = currentStepId()
     }
 
-    /** Runs [block] as a single undo step. If it throws, the document is left as it was. */
-    internal fun <T> edit(label: String, block: (PDFDocument) -> T): T {
+    /**
+     * Runs [block] as a single undo step. If it throws, the document is left as it was.
+     * @param reuses whether MuPDF may use the fonts and pictures added here again, see [Resources]
+     */
+    internal fun <T> edit(label: String, reuses: Boolean = true, block: (PDFDocument) -> T): T {
         val pdf = checkNotNull(pdf) { "Read-only document" }
         val before = pdf.undoRedoPosition()
         val objects = pdf.countObjects()
@@ -98,7 +101,7 @@ class PdfSession private constructor(
             resources?.restore()
             block(pdf).also { pdf.endOperation() }
         } catch (e: Throwable) {
-            runCatching { resources?.keep(objects until pdf.countObjects()) }
+            if (reuses) runCatching { resources?.keep(objects until pdf.countObjects()) }
             pdf.abandonOperation()
             dropCaches()
             throw e
@@ -106,15 +109,20 @@ class PdfSession private constructor(
         val after = pdf.undoRedoPosition()
         if (after != before) {
             while (history.size >= after) history.removeAt(history.lastIndex)
-            history.add(Step(nextStepId++, objects until pdf.countObjects()))
+            history.add(Step(nextStepId++, (objects until pdf.countObjects()).takeIf { reuses }))
         }
         return result
+    }
+
+    /** Takes out what an undo has left behind. Only for a document that is about to be written and closed. */
+    internal fun dropUnused() {
+        resources?.takeIf { it.mayBeUnused }?.let { edit("Drop unused") { _ -> it.drop() } }
     }
 
     fun undo() {
         if (!canUndo) return
         dropCaches()
-        history.getOrNull(pdf!!.undoRedoPosition() - 1)?.let { resources?.keep(it.createdObjects) }
+        history.getOrNull(pdf!!.undoRedoPosition() - 1)?.createdObjects?.let { resources?.keep(it) }
         pdf.undo()
     }
 

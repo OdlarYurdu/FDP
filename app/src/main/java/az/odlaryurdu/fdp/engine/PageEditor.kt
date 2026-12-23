@@ -79,7 +79,8 @@ class PageEditor internal constructor(private val session: PdfSession) {
             source.bake(true, true)
             val count = other.pageCount
             val links = (0 until count).map(other::links)
-            session.edit("Insert document") { pdf ->
+            // Copied pages bring their own fonts and pictures, which MuPDF never uses again.
+            session.edit("Insert document", reuses = false) { pdf ->
                 val map = pdf.newPDFGraftMap()
                 repeat(count) { map.graftPage(at + it, source, it) }
                 links.forEachIndexed { i, pageLinks ->

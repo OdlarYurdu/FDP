@@ -100,7 +100,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val block = paragraphs(line.page)[line.block]
         return line.copy(
             line = -1,
-            text = join(block).glyphs.joinToString("") { String(Character.toChars(it.c)) },
+            text = join(line.page, block).glyphs.joinToString("") { String(Character.toChars(it.c)) },
             rect = block.map { it.rect }.reduce(PRect::union),
         )
     }
@@ -108,6 +108,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
     /**
      * Replaces the text of [target] with [newText]; empty text just removes it.
      * @throws UnsupportedGlyphException when no available font has a needed letter
+     * @throws NoRoomException when the text would end up outside the page or on top of something else
      */
     fun replace(target: EditableText, newText: String, override: StyleOverride = StyleOverride()) {
         val block = paragraphs(target.page)[target.block]
@@ -155,16 +156,23 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
         if (block.size > 1 && override.isEmpty && share(letters.measures) < 1f) {
             // What no longer fits goes on in the lines below.
-            val joined = join(block)
-            val next = joined.starts.getOrNull(index + 1)
-            val hyphenated = next != null && joined.glyphs[next - 1].c != 32
+            val joined = join(page, block)
             val text = StringBuilder()
             joined.glyphs.take(joined.starts[index]).forEach { text.appendCodePoint(it.c) }
-            text.append(if (hyphenated) newText.trim().removeSuffix("-") else newText.trim())
-            if (next != null) {
-                if (!hyphenated || !newText.endsWith('-')) text.append(' ')
-                joined.glyphs.drop(next).forEach { text.appendCodePoint(it.c) }
+            var words = newText.trim()
+            // Half a word in the line above only goes on in this one when its other half is still there.
+            if (joined.splits(index)) {
+                val half = line.text.trim().takeWhile { it.isLetter() }
+                if (!words.startsWith(half) || words.getOrNull(half.length)?.isLetter() == true) text.append("- ")
             }
+            val next = joined.starts.getOrNull(index + 1)
+            if (next != null) when {
+                !joined.splits(index + 1) -> words += String(Character.toChars(joined.glyphs[next - 1].c))
+                words.endsWith('-') -> words = words.dropLast(1)
+                else -> words += " "
+            }
+            text.append(words)
+            if (next != null) joined.glyphs.drop(next).forEach { text.appendCodePoint(it.c) }
             return replaceParagraph(page, block, text.toString(), override)
         }
         rewrite(page, line.glyphs.drop(prefix), old, old.getOrNull(prefix - 1), chars, letters) { fonts ->
@@ -186,7 +194,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     /** @param entire lay out all lines again, also those above the change */
     private fun replaceParagraph(page: Int, block: List<Line>, newText: String, override: StyleOverride, entire: Boolean = false) {
-        val joined = join(block)
+        val joined = join(page, block)
         val old = joined.glyphs
         val new = newText.codePoints().toArray()
         val prefix = commonPrefix(old, new)
@@ -194,7 +202,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         // Lines above the change stay as they are. A change in the first word of a line can move that
         // word up, so then the line above is laid out again too.
         val from = if (entire || !override.isEmpty) 0 else joined.starts.indexOfLast { start ->
-            start == 0 || start <= prefix && (start until minOf(prefix, old.size)).any { old[it].c == 32 }
+            start == 0 || start <= prefix && (start until minOf(prefix, old.size)).any { old[it].c <= 32 }
         }
         val lines = block.drop(from)
         val chars = restyle(old, new, override).drop(joined.starts[from])
@@ -214,18 +222,24 @@ class TextEditor internal constructor(private val session: PdfSession) {
         fun rightOf(row: Int) = rights.getOrElse(row) { right }
         fun baselineOf(row: Int) = if (override.size == null && row < lines.size) lines[row].baseline else lines.last().baseline + (row - lines.lastIndex) * leading
         fun rows(fonts: Shapes, scale: Float) = wrap(chars, fonts, scale) { rightOf(it) - leftOf(it) }
-        /** Whether the rows that were not there before stay clear of everything else. */
-        fun fits(rows: List<Row>) = (lines.size until rows.size).all { i ->
+        fun onPage(rows: List<Row>) = rows.size <= lines.size || baselineOf(rows.lastIndex) < bottom
+        /** Whether no word is too long for its row, and the rows that were not there before stay clear of everything else. */
+        fun fits(rows: List<Row>) = onPage(rows) && rows.withIndex().all { (i, row) ->
+            row.chars.any { it.c == 32 } || row.width <= (rightOf(i) - leftOf(i)) * 1.05f + 0.5f
+        } && (lines.size until rows.size).all { i ->
             val y = baselineOf(i)
-            y < bottom && others.none { it.x1 > leftOf(i) && it.x0 < leftOf(i) + rows[i].width && it.y1 > y - oldSize * 0.6f && it.y0 < y }
+            others.none { it.x1 > leftOf(i) && it.x0 < leftOf(i) + rows[i].width && it.y1 > y - oldSize * 0.6f && it.y0 < y }
         }
         // Text that grows into what stands below gets a little smaller instead, like in a full text box.
-        fun scaleFor(fonts: Shapes) = if (override.size != null) 1f else SCALES.firstOrNull { fits(rows(fonts, it)) } ?: SCALES.last()
+        fun scaleFor(fonts: Shapes) = if (override.size != null) 1f else SCALES.firstOrNull { fits(rows(fonts, it)) }
         val letters = lettersFor(page, chars, old)
+        val measured = scaleFor(letters.measures)
         // Then all of its lines do, or it would look patched.
-        if (from > 0 && scaleFor(letters.measures) < 1f) return replaceParagraph(page, block, newText, override, entire = true)
+        if (from > 0 && measured != 1f) return replaceParagraph(page, block, newText, override, entire = true)
+        // Nothing has been touched yet, so the text can still be made shorter.
+        if (measured == null || !onPage(rows(letters.measures, measured))) throw NoRoomException()
         rewrite(page, lines.flatMap { it.glyphs }, old, kept, chars, letters) { fonts ->
-            val scale = scaleFor(fonts)
+            val scale = scaleFor(fonts) ?: SCALES.last()
             rows(fonts, scale).flatMapIndexed { i, row ->
                 val left = leftOf(i)
                 val free = rightOf(i) - left - row.width
@@ -354,23 +368,45 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     /** @property starts where each line begins in [glyphs] */
-    private class Joined(val glyphs: List<Glyph>, val starts: List<Int>)
+    private class Joined(val glyphs: List<Glyph>, val starts: List<Int>) {
+        /** Whether line [line] begins in the middle of a word that was divided there. */
+        fun splits(line: Int) = line in 1..starts.lastIndex && glyphs[starts[line] - 1].let { it.c > 32 && it.c != '-'.code }
+    }
 
-    /** Lines of a paragraph as one text: words are joined by spaces, end-of-line hyphens removed. */
-    private fun join(block: List<Line>): Joined {
+    /**
+     * Lines of a paragraph as one text: words are joined by spaces and end-of-line hyphens removed, except in
+     * words like "well-known". Lines that do not read like one text, as in an address, stay lines.
+     */
+    private fun join(page: Int, block: List<Line>): Joined {
         val result = ArrayList<Glyph>()
+        val flows = flows(block)
+        val words by lazy { blocks(page).flatten().flatMap { it.text.lowercase().split(NOT_IN_WORD) }.toSet() }
         val starts = block.mapIndexed { i, line ->
             val glyphs = line.glyphs.dropLastWhile { it.c <= 32 }.dropWhile { it.c <= 32 }
             if (i > 0) {
                 val last = result.last()
-                val hyphenated = last.c == '-'.code && result.size > 1 && Character.isLetter(result[result.size - 2].c) &&
-                    Character.isLowerCase(glyphs.first().c)
-                if (hyphenated) result.removeAt(result.lastIndex)
-                else result += Glyph(32, last.origin, last.quad, last.font, last.size, last.color, last.flags)
+                if (hyphenated(result, glyphs)) {
+                    val first = result.takeLastWhile { it.c > 32 }.dropLast(1).letters()
+                    val second = glyphs.takeWhile { it.c > 32 }.letters()
+                    val whole = '-' in first || "$first-$second" in words || first in COMPOUNDS && first + second !in words
+                    if (!whole) result.removeAt(result.lastIndex)
+                } else result += Glyph(if (flows) 32 else '\n'.code, last.origin, last.quad, last.font, last.size, last.color, last.flags)
             }
             result.size.also { result += glyphs }
         }
         return Joined(result, starts)
+    }
+
+    private fun hyphenated(before: List<Glyph>, after: List<Glyph>) = before.size > 1 && before.last().c == '-'.code &&
+        Character.isLetter(before[before.size - 2].c) && Character.isLowerCase(after.first().c)
+
+    private fun List<Glyph>.letters() =
+        joinToString("") { String(Character.toChars(it.c)) }.lowercase().trim { !it.isLetterOrDigit() }
+
+    /** Whether the lines are one running text: then some line begins in the middle of a sentence or of a word. */
+    private fun flows(block: List<Line>) = alignment(block) == Align.JUSTIFY || block.drop(1).any { line ->
+        val first = line.text.trimStart().codePointAt(0)
+        Character.isLetter(first) && !Character.isUpperCase(first) && !Character.isTitleCase(first)
     }
 
     private fun endOf(g: Glyph, dir: PPoint): PPoint {
@@ -716,6 +752,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
         )
         val SERIF_NAMES = listOf("times", "serif", "roman", "georgia", "garamond", "cambria", "cmr", "minion", "palatino", "book", "caladea", "math", "stix")
         /** How much smaller text may get to stay in its place. */
+        val NOT_IN_WORD = Regex("[^\\p{L}\\p{N}-]+")
+        /** With one of these in front, a hyphen at the end of a line most likely belongs to the word. */
+        val COMPOUNDS = setOf("well", "self", "half", "high", "long", "short", "full", "hard", "open", "real", "low", "non", "cross", "two", "three", "four", "five")
         val SCALES = listOf(1f, 0.97f, 0.94f, 0.91f, 0.88f, 0.85f, 0.82f, 0.79f, 0.76f, 0.7f, 0.64f, 0.58f, 0.52f)
         /** FZ_STEXT_SYNTHETIC: not in the file, added by MuPDF. */
         const val SYNTHETIC = 4

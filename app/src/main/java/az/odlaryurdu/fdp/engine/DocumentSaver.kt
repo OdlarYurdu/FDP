@@ -35,10 +35,13 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
         get() = pdf.countSignatures() == 0 && !isEncrypted
 
     fun save(destination: File, encryption: Encryption = Encryption.Keep) = guarded {
-        // Rewriting a signed file would break its signatures, so changes are appended to it instead.
+        // Rewriting a signed file would break its signatures, so changes are appended to it instead, unless its
+        // protection is to change.
         if (encryption == Encryption.Keep && pdf.countSignatures() > 0 && pdf.canBeSavedIncrementally()) {
             session.file.copyTo(destination, overwrite = true)
             needsReopen = true
+            // Appending leaves nothing out, not even a picture that was added and undone.
+            session.dropUnused()
             pdf.save(destination.path, "incremental")
         } else {
             rewrite(destination, encryption) { }

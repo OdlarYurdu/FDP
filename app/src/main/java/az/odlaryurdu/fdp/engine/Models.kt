@@ -4,6 +4,8 @@ import com.artifex.mupdf.fitz.PDFAnnotation
 
 class PasswordRequiredException : Exception("Password required")
 class UnsupportedGlyphException(val characters: String) : Exception("No glyph for: $characters")
+/** The page has no place left for that much text, not even in small letters. */
+class NoRoomException : Exception("No room on the page")
 class SaveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 data class OutlineNode(val title: String, val page: Int, val y: Float?, val depth: Int, val hasChildren: Boolean)

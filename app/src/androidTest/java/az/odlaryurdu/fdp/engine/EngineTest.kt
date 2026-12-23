@@ -361,6 +361,49 @@ class EngineTest {
         assertTrue(s.text.lines(0).all { it.rect.x1 <= 595f })
     }
 
+    @Test fun dividedWordsComeTogetherAgain() {
+        val lines = listOf("The pilot reads all of the notes and all of the flight infor-", "mation before the start of the day and asks about a well-", "known runway that is closed for today and for tomorrow.")
+        fun after(find: String, change: (String) -> String) =
+            session(textPdf(lines)).run { editLine(find, change); text.lines(0).joinToString(" ") { it.text.trim() } }
+        val grown = after("The pilot", { it.replace("pilot", "very old and very experienced pilot of the airline") })
+        assertTrue(grown, grown.contains("flight information before") && !grown.contains("wellknown") && Regex("well- ?known runway").containsMatchIn(grown))
+        // The second half of the word was written over with the whole word.
+        val whole = after("mation", { it.replace("mation before", "information sheets and all of the maps well before") })
+        assertTrue(whole, whole.contains("flight infor- information sheets and all of the maps well before"))
+    }
+
+    @Test fun aLineThatGrowsLeavesTheNextOneAlone() {
+        val s = session(textPdf(listOf("Payment must be made to the account below before the last day of it", "IBAN AZ00 1234")))
+        s.editLine("Payment", { it.replace("of it", "of this month or before the last day of the next one") })
+        val lines = s.text.lines(0).map { it.text.trim() }
+        assertEquals(lines.toString(), "IBAN AZ00 1234", lines.last())
+        assertEquals(lines.toString(), 3, lines.size)
+    }
+
+    @Test fun refusesTextThePageHasNoRoomFor() {
+        val s = session(textPdf(List(41) { "Line $it of a page that is full from its top to its bottom goes on" }))
+        val before = s.plainText(0)
+        assertThrows(NoRoomException::class.java) { s.editLine("Line 40", { "$it and on".repeat(40) }) }
+        assertEquals(before, s.plainText(0))
+        assertFalse(s.canUndo)
+        s.editLine("Line 40", { "$it and on" })
+        assertTrue(s.text.lines(0).all { it.rect.y1 < 842f })
+    }
+
+    @Test fun aLongNumberStaysInItsCell() {
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
+        val body = listOf("100" to 72, "200" to 150, "300" to 230).joinToString("\n") { (t, x) -> "BT /F1 14 Tf $x 700 Td ($t) Tj ET" }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, body))
+        val file = File(dir, "cells.pdf").also { pdf.save(it.path, "") }
+        pdf.destroy()
+        val s = session(file)
+        val next = s.search(0, "200", SearchOptions()).single().quads.minOf { it.ul.x }
+        s.editLine("100", { it.replace("100", "1000000000000") })
+        val end = s.search(0, "1000000000000", SearchOptions()).single().quads.maxOf { it.ur.x }
+        assertTrue("$end > $next", end <= next + 0.5f)
+    }
+
     @Test fun deletesLineAndAppliesStyle() {
         val s = session(textPdf(listOf("Keep me", "Delete me", "Style me")))
         s.editLine("Delete", { "" })
@@ -696,6 +739,40 @@ class EngineTest {
             assertEquals(name, s.plainText(0), saved.plainText(0))
             assertTrue(name, saved.pixels(0).zip(after.asIterable()).count { (a, b) -> (0..16 step 8).any { abs((a shr it and 255) - (b shr it and 255)) > 24 } } < 20)
         }
+    }
+
+    /** A signed file is only appended to, and what was undone must not be left in it for others to find. */
+    @Test fun anUndonePictureIsNotInTheSignedFile() {
+        val s = session(signedPdf())
+        s.annotations.addImage(0, jpeg(), PPoint(300f, 300f), 0.3f)
+        s.undo()
+        s.annotations.addNote(0, PPoint(100f, 100f), "note", style)
+        val out = File(dir, "signed-out.pdf")
+        s.saver.save(out)
+        val before = s.file.readBytes()
+        val after = out.readBytes()
+        assertTrue(after.size > before.size && after.copyOf(before.size).contentEquals(before))
+        assertFalse(after.toString(Charsets.ISO_8859_1).contains("DCTDecode"))
+        // One that is still there does get written.
+        val kept = session(signedPdf()).apply { annotations.addImage(0, jpeg(), PPoint(300f, 300f), 0.3f); undo(); annotations.addImage(0, jpeg(), PPoint(300f, 300f), 0.3f); saver.save(out) }
+        assertTrue(kept.saver.needsReopen && out.readBytes().toString(Charsets.ISO_8859_1).contains("DCTDecode"))
+        assertEquals(1, session(out).annotations.list(0).count { it.kind == AnnotKind.STAMP })
+    }
+
+    private fun signedPdf(): File {
+        val objects = listOf(
+            "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]/SigFlags 3>>>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Annots[4 0 R]>>",
+            "<</Type/Annot/Subtype/Widget/FT/Sig/T(S1)/Rect[72 600 200 640]/P 3 0 R/V 5 0 R>>",
+            "<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/adbe.pkcs7.detached/ByteRange[0 10 20 10]/Contents<00>>>",
+        )
+        val text = StringBuilder("%PDF-1.4\n")
+        val offsets = objects.mapIndexed { i, o -> text.length.also { text.append("${i + 1} 0 obj\n$o\nendobj\n") } }
+        val start = text.length
+        text.append("xref\n0 6\n0000000000 65535 f \n")
+        offsets.forEach { text.append("%010d 00000 n \n".format(java.util.Locale.ROOT, it)) }
+        text.append("trailer<</Size 6/Root 1 0 R>>\nstartxref\n$start\n%%EOF")
+        return File(dir, "signed${System.nanoTime()}.pdf").apply { writeText(text.toString(), Charsets.ISO_8859_1) }
     }
 
     @Test fun savesLongOutlines() {

@@ -410,7 +410,9 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         // Much text close to the right edge becomes a wider box further to the left, not a thin strip.
         val room = max(bounds.x1 - at.x - 6f, size * 6)
         val widths = listOf(room) + listOf(0.33f, 0.5f, 0.9f).map { it * bounds.width }.filter { it > room }
-        val boxes = widths.asSequence().map(::box)
+        // A long word is not divided, so the box has to hold it.
+        val longest = contents.split(Regex("\\s+")).maxOf { font.measure(it, size) }
+        val boxes = widths.filter { it >= longest }.ifEmpty { listOf(widths.max()) }.asSequence().map(::box)
         return (boxes.firstOrNull { it.height < max(it.width * 2, size * 8) } ?: boxes.minBy { it.height }).coerceInside(bounds)
     }
 

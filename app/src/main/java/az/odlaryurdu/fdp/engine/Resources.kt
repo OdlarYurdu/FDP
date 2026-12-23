@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.engine
 import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFObject
+import java.util.BitSet
 
 /**
  * Keeps fonts and pictures that an undo takes out of the document.
@@ -10,7 +11,7 @@ import com.artifex.mupdf.fitz.PDFObject
  * MuPDF remembers every font, picture and colour space it has added, and when the same one is needed again it uses
  * the one from before. It does not notice when that one is gone after an undo: the text or picture added next would
  * then stay invisible. So what is taken out is put back in its place before the next change. What nobody uses is left
- * out when the document is saved.
+ * out when the document is saved; [drop] does that where the file is only appended to.
  */
 internal class Resources(private val pdf: PDFDocument) {
 
@@ -44,6 +45,28 @@ internal class Resources(private val pdf: PDFDocument) {
             o.writeObject(was.content)
             was.stream?.let(o::writeRawStream)
         }
+    }
+
+    val mayBeUnused get() = lost.isNotEmpty()
+
+    /** Deletes what was put back and is used by nothing. */
+    fun drop() {
+        val unused = lost.keys.toHashSet()
+        val seen = BitSet()
+        val open = ArrayDeque(listOf(pdf.trailer))
+        while (unused.isNotEmpty() && open.isNotEmpty()) {
+            val o = open.removeLast()
+            if (o.isIndirect) {
+                val number = o.asIndirect()
+                if (seen[number]) continue
+                seen.set(number)
+                unused -= number
+            }
+            for (i in 0 until if (o.isArray) o.size() else 0) o.get(i).let { if (it.isIndirect || it.exists) open.addLast(it) }
+            if (o.isDictionary) o.forEach { key -> o.get(key).let { if (it.isIndirect || it.exists) open.addLast(it) } }
+        }
+        unused.forEach(pdf::deleteObject)
+        lost.clear()
     }
 
     /** [PDFObject.isNull] does not know about references to nothing. */
