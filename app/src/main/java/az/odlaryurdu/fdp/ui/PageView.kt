@@ -168,8 +168,8 @@ fun PageView(
         } else {
             val other = motion.neighbour(vp.swipe)
             if (other == null) translateBy(vp.swipe) { for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect) }
-            else drawPageTurn(vp, other, colors) { box, r, current ->
-                if (current) drawPage(model, colors, box, r, live, dragRect) else drawPaper(model, colors, box, r)
+            else drawPageTurn(vp, other, colors) { box, r, current, cut ->
+                if (current) drawPage(model, colors, box, r, live, dragRect, cut) else drawPaper(model, colors, box, r, cut)
             }
         }
     }
@@ -685,7 +685,12 @@ private inline fun DrawScope.translateBy(dx: Float, block: DrawScope.() -> Unit)
     drawContext.transform.translate(-dx, 0f)
 }
 
-private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect) {
+/** Draws only inside the given area, unless the caller has taken care of that. */
+private inline fun DrawScope.within(cut: Boolean, x0: Float, y0: Float, x1: Float, y1: Float, block: DrawScope.() -> Unit) {
+    if (cut) clipRect(x0, y0, x1, y1) { block() } else block()
+}
+
+private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect, cut: Boolean = true) {
     val edge = 1.dp.toPx()
     // Whole pixels: edges stay equally sharp at every step, and cutting along them costs nothing.
     val x0 = r.x0.roundToInt().toFloat()
@@ -705,7 +710,7 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
             filterQuality = if (size.width == b.image.width) FilterQuality.None else FilterQuality.Medium,
         )
     }
-    clipRect(x0, y0, x1, y1) {
+    within(cut, x0, y0, x1, y1) {
         val base = model.renderer.base[box.page]
         if (base != null) image(base)
         else {
@@ -724,9 +729,9 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
     }
 }
 
-private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect, live: LiveMark?, dragRect: PRect?) {
+private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect, live: LiveMark?, dragRect: PRect?, cut: Boolean = true) {
     val vp = model.viewport
-    drawPaper(model, colors, box, r)
+    drawPaper(model, colors, box, r, cut)
     val page = box.page
     fun at(p: PPoint) = vp.toScreen(box, p).let { Offset(it.x, it.y) }
     fun fill(q: PQuad, color: Color, blend: BlendMode = BlendMode.SrcOver) {
@@ -741,7 +746,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
     }
     val px = vp.scale * box.factor
 
-    clipRect(r.x0, r.y0, r.x1, r.y1) {
+    within(cut, r.x0, r.y0, r.x1, r.y1) {
         if (model.canFill && model.tool == Tool.VIEW) {
             model.pageInfo[page]?.fields?.filter { !it.readOnly }?.forEach { f ->
                 val b = vp.toScreen(box, f.rect)

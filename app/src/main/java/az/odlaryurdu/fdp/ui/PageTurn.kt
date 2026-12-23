@@ -1,16 +1,17 @@
 package az.odlaryurdu.fdp.ui
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.reader.PageBox
 import az.odlaryurdu.fdp.reader.PageFlow
@@ -25,9 +26,13 @@ import kotlin.math.min
  * page below. With two pages side by side the back is the next page and lands on the other half.
  *
  * @param other the row that is being turned to
- * @param paint draws a page at a place; the last value tells whether it belongs to the row on screen
+ * All of it is made of few and simple shapes, never one clip inside another turned one: that is quick
+ * on every phone, and drivers have been seen to fail at more.
+ *
+ * @param paint draws a page at a place. The first flag tells whether it belongs to the row on screen,
+ * the second whether it still has to be cut to its edges
  */
-fun DrawScope.drawPageTurn(vp: Viewport, other: Int, colors: PageColors, paint: DrawScope.(PageBox, PRect, Boolean) -> Unit) {
+fun DrawScope.drawPageTurn(vp: Viewport, other: Int, colors: PageColors, paint: DrawScope.(PageBox, PRect, Boolean, Boolean) -> Unit) {
     val rtl = vp.layout.rtl
     val forward = other > vp.row
     // Going back is the same movement of the sheet before, played the other way.
@@ -46,11 +51,12 @@ fun DrawScope.drawPageTurn(vp: Viewport, other: Int, colors: PageColors, paint: 
         }
     }
 
-    fun DrawScope.paint(p: Placed) = paint(p.box, p.rect, p.current)
+    fun DrawScope.paint(p: Placed, cut: Boolean = true) = paint(p.box, p.rect, p.current, cut)
 
     val from = row(if (forward) vp.row else other)
     val to = row(if (forward) other else vp.row)
     val middle = size.width / 2
+    val screen = PRect(0f, 0f, size.width, size.height)
     val isBook = vp.layout.flow != PageFlow.SINGLE && (from + to).all { it.rect.x0 >= -1f && it.rect.x1 <= size.width + 1f }
 
     if (!isBook) {
@@ -62,18 +68,15 @@ fun DrawScope.drawPageTurn(vp: Viewport, other: Int, colors: PageColors, paint: 
             to.forEach { paint(it) }
             shadeBelow(fold, below)
         }
-        clipPath(half(fold, turnedSide = false)) {
-            from.forEach { paint(it) }
-            val over = Matrix().apply { mirror(fold.at.x, fold.at.y, fold.nx, fold.ny) }
-            withTransform({ transform(over) }) {
-                edgeShadow(sheet, toRight = !rtl, fold)
-                from.forEach { paint(it) }
-                // The print shines through the paper a little.
-                for (p in from) {
-                    drawRect(back(colors).copy(alpha = 0.9f), Offset(p.rect.x0, p.rect.y0), Size(p.rect.width, p.rect.height))
-                    shadeBack(p.rect, Offset(fold.at.x, fold.at.y), Offset(fold.nx, fold.ny), sheet.width, fold.bend, colors)
-                }
-            }
+        clipPath(outline(fold.cut(corners(screen), turnedSide = false))) { from.forEach { paint(it) } }
+        val over = Matrix().apply { mirror(fold.at.x, fold.at.y, fold.nx, fold.ny) }
+        for (p in from) {
+            val area = fold.cut(corners(p.rect).map(fold::over), turnedSide = false)
+            edgeShadow(p.rect, toRight = !rtl, fold, fold::over)
+            clipPath(outline(area)) { withTransform({ transform(over) }) { paint(p, cut = false) } }
+            // The print shines through the paper a little.
+            drawPath(outline(area), back(colors).copy(alpha = 0.9f))
+            shadeBack(area, fold, sheet.width, colors)
         }
         return
     }
@@ -102,20 +105,26 @@ fun DrawScope.drawPageTurn(vp: Viewport, other: Int, colors: PageColors, paint: 
         }
     }
     rest.forEach { paint(it) }
-    clipPath(half(fold, turnedSide = false)) {
-        translate(slide) { paint(front) }
-        // The back is drawn where it will lie in the end, mirrored at the spine and then at the fold.
-        val over = Matrix().apply {
-            mirror(spine, 0f, 1f, 0f)
-            mirror(fold.at.x, fold.at.y, fold.nx, fold.ny)
-        }
-        val paper = behind?.rect ?: PRect(2 * spine - sheet.x1, sheet.y0, 2 * spine - sheet.x0, sheet.y1)
-        withTransform({ transform(over) }) {
-            edgeShadow(paper, toRight = rtl, fold)
-            if (behind != null) paint(behind) else drawRect(back(colors), Offset(paper.x0, paper.y0), Size(paper.width, paper.height))
-            shadeBack(paper, Offset(2 * spine - fold.at.x, fold.at.y), Offset(-fold.nx, fold.ny), sheet.width, fold.bend, colors)
-        }
+    clipPath(outline(fold.cut(corners(screen), turnedSide = false))) { translate(slide) { paint(front) } }
+    // The back is drawn where it will lie in the end, mirrored at the spine and then at the fold.
+    val over = Matrix().apply {
+        mirror(spine, 0f, 1f, 0f)
+        mirror(fold.at.x, fold.at.y, fold.nx, fold.ny)
     }
+    val turnOver = { p: PPoint -> fold.over(PPoint(2 * spine - p.x, p.y)) }
+    val paper = behind?.rect ?: PRect(2 * spine - sheet.x1, sheet.y0, 2 * spine - sheet.x0, sheet.y1)
+    val area = fold.cut(corners(paper).map(turnOver), turnedSide = false)
+    edgeShadow(paper, toRight = rtl, fold, turnOver)
+    if (behind != null) clipPath(outline(area)) { withTransform({ transform(over) }) { paint(behind, cut = false) } }
+    else drawPath(outline(area), back(colors))
+    shadeBack(area, fold, sheet.width, colors)
+}
+
+private fun corners(r: PRect) = listOf(PPoint(r.x0, r.y0), PPoint(r.x1, r.y0), PPoint(r.x1, r.y1), PPoint(r.x0, r.y1))
+
+private fun outline(points: List<PPoint>) = Path().apply {
+    points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+    close()
 }
 
 private fun around(a: PRect, b: PRect) = PRect(min(a.x0, b.x0), min(a.y0, b.y0), max(a.x1, b.x1), max(a.y1, b.y1))
@@ -138,21 +147,6 @@ private inline fun DrawScope.uncovered(sheet: PRect, page: PRect, turned: Float,
     ) { block() }
 }
 
-/** Everything on one side of the fold. */
-private fun DrawScope.half(fold: PageFold, turnedSide: Boolean): Path {
-    val far = 3 * (size.width + size.height)
-    val s = if (turnedSide) far else -far
-    val tx = -fold.ny * far
-    val ty = fold.nx * far
-    return Path().apply {
-        moveTo(fold.at.x + tx, fold.at.y + ty)
-        lineTo(fold.at.x - tx, fold.at.y - ty)
-        lineTo(fold.at.x - tx + fold.nx * s, fold.at.y - ty + fold.ny * s)
-        lineTo(fold.at.x + tx + fold.nx * s, fold.at.y + ty + fold.ny * s)
-        close()
-    }
-}
-
 /** Adds a reflection at the line through ([x], [y]) with the normal ([nx], [ny]); it is applied after what is there already. */
 internal fun Matrix.mirror(x: Float, y: Float, nx: Float, ny: Float) {
     val d = 2 * (x * nx + y * ny)
@@ -170,36 +164,42 @@ internal fun Matrix.mirror(x: Float, y: Float, nx: Float, ny: Float) {
 private fun DrawScope.shadeBelow(fold: PageFold, page: PRect) {
     val from = Offset(fold.at.x, fold.at.y)
     val length = page.width * 0.16f * min(1f, 0.25f + 3 * fold.turned * (1 - fold.turned))
-    clipPath(half(fold, turnedSide = true)) {
-        drawRect(
-            Brush.linearGradient(0f to Color.Black.copy(alpha = 0.34f * fold.bend), 0.35f to Color.Black.copy(alpha = 0.12f * fold.bend), 1f to Color.Transparent,
-                start = from, end = from + Offset(fold.nx, fold.ny) * length),
-            Offset(page.x0, page.y0), Size(page.width, page.height),
-        )
-    }
+    drawPath(
+        outline(fold.cut(corners(page), turnedSide = true)),
+        Brush.linearGradient(
+            0f to Color.Black.copy(alpha = 0.34f * fold.bend), 0.35f to Color.Black.copy(alpha = 0.12f * fold.bend), 1f to Color.Transparent,
+            start = from, end = from + Offset(fold.nx, fold.ny) * length,
+        ),
+    )
 }
 
-/** Shadow of the free edge on what it moves over. */
-private fun DrawScope.edgeShadow(paper: PRect, toRight: Boolean, fold: PageFold) {
+/** Shadow of the free edge on what it moves over. [place] tells where a point of the paper is now. */
+private fun DrawScope.edgeShadow(paper: PRect, toRight: Boolean, fold: PageFold, place: (PPoint) -> PPoint) {
     val length = paper.width * 0.05f
     val x = if (toRight) paper.x1 else paper.x0
     val end = if (toRight) x + length else x - length
-    drawRect(
-        Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.22f * fold.bend), Color.Transparent), startX = x, endX = end),
-        Offset(min(x, end), paper.y0), Size(length, paper.height),
+    val strip = listOf(PPoint(x, paper.y0), PPoint(end, paper.y0), PPoint(end, paper.y1), PPoint(x, paper.y1)).map(place)
+    drawPath(
+        outline(fold.cut(strip, turnedSide = false)),
+        Brush.linearGradient(
+            listOf(Color.Black.copy(alpha = 0.22f * fold.bend), Color.Transparent),
+            start = Offset(strip[0].x, strip[0].y), end = Offset(strip[1].x, strip[1].y),
+        ),
     )
 }
 
 /** Light on the bent sheet: dark where it turns over, a gleam beside that, then flat paper. */
-private fun DrawScope.shadeBack(paper: PRect, fold: Offset, into: Offset, width: Float, bend: Float, colors: PageColors) {
-    val dark = colors.mode.isDark
-    val shade = { a: Float -> Color.Black.copy(alpha = a * bend) }
-    val gleam = Color.White.copy(alpha = (if (dark) 0.16f else 0.5f) * bend)
-    drawRect(
+private fun DrawScope.shadeBack(area: List<PPoint>, fold: PageFold, width: Float, colors: PageColors) {
+    val shade = { a: Float -> Color.Black.copy(alpha = a * fold.bend) }
+    val gleam = Color.White.copy(alpha = (if (colors.mode.isDark) 0.16f else 0.5f) * fold.bend)
+    val from = Offset(fold.at.x, fold.at.y)
+    val path = outline(area)
+    drawPath(
+        path,
         Brush.linearGradient(
             0f to shade(0.30f), 0.10f to shade(0.10f), 0.24f to gleam, 0.45f to shade(0.03f), 1f to shade(0.08f),
-            start = fold, end = fold + into * (width * 0.42f),
+            start = from, end = from - Offset(fold.nx, fold.ny) * (width * 0.42f),
         ),
-        Offset(paper.x0, paper.y0), Size(paper.width, paper.height),
     )
+    drawPath(path, colors.shadow, style = Stroke(density))
 }

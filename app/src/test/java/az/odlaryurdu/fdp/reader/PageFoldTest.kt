@@ -59,6 +59,18 @@ class PageFoldTest {
         for (y in listOf(50f, 650f)) assertEquals(a.over(PPoint(500f, y)).x, b.over(PPoint(500f, y)).x, 1f)
     }
 
+    /** The two parts make up the whole, and neither reaches over the fold. */
+    @Test
+    fun cutsAlongTheFold() = forAll { fold, _, _ ->
+        fun area(p: List<PPoint>) = p.indices.sumOf { i -> p[(i + 1) % p.size].let { q -> (p[i].x * q.y - q.x * p[i].y).toDouble() } } / 2
+        val whole = listOf(PPoint(100f, 50f), PPoint(500f, 50f), PPoint(500f, 650f), PPoint(100f, 650f))
+        val flat = fold.cut(whole, turnedSide = false)
+        val over = fold.cut(whole, turnedSide = true)
+        assertTrue(flat.all { fold.side(it) < 0.05f } && over.all { fold.side(it) > -0.05f })
+        assertEquals(area(whole), area(flat) + area(over), 5.0)
+        assertTrue(flat.size <= 6 && over.size <= 6)
+    }
+
     @Test
     fun drawsWhereThePaperIs() = forAll { fold, _, _ ->
         val m = Matrix().apply { mirror(fold.at.x, fold.at.y, fold.nx, fold.ny) }

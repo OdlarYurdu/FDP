@@ -296,7 +296,7 @@ class UiTest {
     }
 
     /** A finger that goes sideways to [to], given as parts of the screen, and may rest there. */
-    private fun sweep(from: Float, to: Float, y: Float, atRest: () -> Unit = {}) {
+    private fun sweep(from: Float, to: Float, y: Float, rest: Long = 200, atRest: () -> Unit = {}) {
         val start = SystemClock.uptimeMillis()
         val steps = 24
         val page = find(By.res("page")).visibleBounds
@@ -312,8 +312,10 @@ class UiTest {
             send(MotionEvent.ACTION_MOVE, i / steps.toFloat())
         }
         // Long enough for the speed of the finger to be forgotten.
-        SystemClock.sleep(200)
-        send(MotionEvent.ACTION_MOVE, 1f)
+        if (rest > 0) {
+            SystemClock.sleep(rest)
+            send(MotionEvent.ACTION_MOVE, 1f)
+        }
         atRest()
         send(MotionEvent.ACTION_UP, 1f)
     }
@@ -346,7 +348,11 @@ class UiTest {
             sweep(0.1f, 0.9f, 0.5f)
             until("stays") { vp.swipe == 0f }
             assertEquals(0, onMain { model.currentPage })
+            // Swipes in quick succession turn a page each, even while the last one is still falling.
+            repeat(5) { sweep(0.8f, 0.3f, 0.7f, rest = 0) }
+            until("five pages on") { vp.swipe == 0f && model.currentPage == 5 }
 
+            goTo(0)
             set(PageFlow.FACING_COVER)
             sweep(0.9f, 0.35f, 0.8f) { shot("27-turning-cover") }
             until("opened") { vp.swipe == 0f && model.currentPage == 1 }

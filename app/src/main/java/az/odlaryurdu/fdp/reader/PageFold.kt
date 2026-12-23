@@ -40,6 +40,20 @@ class PageFold(sheet: PRect, freeRight: Boolean, val turned: Float, pull: Float)
     /** Where a point of the flat sheet is now that the sheet is folded over it. */
     fun over(p: PPoint): PPoint = side(p).let { PPoint(p.x - 2 * it * nx, p.y - 2 * it * ny) }
 
+    /** The part of a convex area on one side of the fold. */
+    fun cut(area: List<PPoint>, turnedSide: Boolean): List<PPoint> {
+        val result = ArrayList<PPoint>(area.size + 1)
+        for (i in area.indices) {
+            val a = area[i]
+            val b = area[(i + 1) % area.size]
+            val da = if (turnedSide) side(a) else -side(a)
+            val db = if (turnedSide) side(b) else -side(b)
+            if (da >= 0) result += a
+            if (da > 0 && db < 0 || da < 0 && db > 0) result += (da / (da - db)).let { PPoint(a.x + (b.x - a.x) * it, a.y + (b.y - a.y) * it) }
+        }
+        return result
+    }
+
     /** How much of the bend is to be seen: none when the sheet lies flat on the other side. */
     val bend get() = minOf(1f, abs(1 - turned) * 4)
 
