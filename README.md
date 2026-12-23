@@ -57,9 +57,10 @@ APK-lar `app/build/outputs/apk/release/` qovluğundadır: hər prosessor növü 
 
 Tətbiq açılanda GitHub-dakı son relizə baxır və yenisi varsa, istifadəçidən soruşub quraşdırır. Bunun üçün:
 
-1. `app/build.gradle.kts` faylında `versionCode` və `versionName` artırılır.
-2. APK-lar **həmişə eyni açarla** imzalanır, əks halda Android yeniləməni qəbul etmir.
-3. `v1.2.3` teqi ilə reliz yaradılır və APK-lar bu adlarla əlavə olunur: `FDP-1.2.3-arm64-v8a.apk`, `-armeabi-v7a.apk`, `-x86_64.apk`, `-universal.apk`. Relizin mətni tətbiqdəki pəncərədə göstərilir.
+1. `app/build.gradle.kts` faylında `versionCode` və `versionName` artırılır, yeniliklər `.github/release-notes.md` faylına yazılır (tətbiqdəki pəncərədə göstərilir).
+2. Dəyişiklik `main`-də olanda GitHub-da **Actions → Release → Run workflow** basılır. APK-lar yığılır, imzalanır və relizlə birlikdə dərc olunur.
+
+İmza açarı `FDP_SIGNING_KEY` adlı Actions sirrindədir (keystore faylının base64 mətni). Açar heç vaxt dəyişməməlidir, əks halda Android yeniləməni qəbul etmir.
 
 Testlər:
 
