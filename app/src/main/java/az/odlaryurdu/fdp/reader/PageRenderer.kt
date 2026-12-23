@@ -101,8 +101,11 @@ class PageRenderer(
         }
         detail.keys.filter { k -> plan.visible.none { it.page == k } }.forEach(detail::remove)
         val job = running
-        if (job != null && !job.isPreview && plan.visible.none { it.page == job.page }) {
-            if (job.page !in wanted || plan.visible.any { isEmpty(it.page) }) abort()
+        if (job != null && !job.isPreview) {
+            val isVisible = plan.visible.any { it.page == job.page }
+            // A sharp page takes many times longer than a preview: at speed it would hold up all that follow.
+            val late = plan.visible.any { isEmpty(it.page) } || !plan.settled && plan.previews.take(SOON).any(::isEmpty)
+            if (!isVisible && job.page !in wanted || late && !(isVisible && plan.settled)) abort()
         }
         signal.trySend(Unit)
     }
@@ -150,7 +153,8 @@ class PageRenderer(
         if (session() == null) return false
         val p = plan
         // Nothing on screen may be empty, now or a moment later.
-        (p.visible.map { it.page } + p.previews.take(2)).firstOrNull(::isEmpty)?.let { return preview(it) }
+        p.visible.firstOrNull { isEmpty(it.page) }?.let { return preview(it.page) }
+        p.previews.take(if (p.settled) 2 else FAR).firstOrNull(::isEmpty)?.let { return preview(it) }
         p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         if (p.settled) p.visible.firstNotNullOfOrNull(::detailJob)?.let { return render(it) }
         // Links and fields of a new page can wait until the page stands still; changes on a page cannot.
@@ -247,6 +251,9 @@ class PageRenderer(
         /** Pages passed are kept up to this distance. */
         private const val KEEP = 4
         private const val PREVIEW_WIDTH = 320
+        /** So many pages ahead must have a preview before anything else is drawn during a movement. */
+        private const val FAR = 10
+        private const val SOON = 4
         private const val MAX_PREVIEW_PIXELS = 1_000_000f
 
         /** Draws [area] of a page on white paper. Call on the engine thread. */

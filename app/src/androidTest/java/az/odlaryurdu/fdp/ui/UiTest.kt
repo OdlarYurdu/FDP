@@ -22,6 +22,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -97,8 +98,20 @@ class UiTest {
             throw AssertionError("Not on screen: $what")
         }
 
-    private fun tap(id: Int) = find(By.text(s(id))).click()
-    private fun press(id: Int) = find(By.desc(s(id))).click()
+    /** A list or bar that is just being laid out can replace what was found: then it is looked for again. */
+    private fun click(what: BySelector) {
+        repeat(3) {
+            try {
+                return find(what).click()
+            } catch (_: StaleObjectException) {
+                device.waitForIdle(1000)
+            }
+        }
+        find(what).click()
+    }
+
+    private fun tap(id: Int) = click(By.text(s(id)))
+    private fun press(id: Int) = click(By.desc(s(id)))
     private fun shot(name: String) {
         // Panels and sheets slide in, and thumbnails are drawn a moment later.
         Thread.sleep(900)
@@ -183,7 +196,7 @@ class UiTest {
         find(By.desc(s(R.string.page_n, 2)))
         shot("03-thumbnails")
         press(R.string.panel_contents)
-        find(By.textStartsWith("3. Qald")).click()
+        click(By.textStartsWith("3. Qald"))
         until("chapter 3") { model.currentPage == 3 }
         shot("04-chapter")
 
@@ -350,7 +363,7 @@ class UiTest {
         until("redo") { runBlocking { model.annotationsOf(1) }.any { it.kind == AnnotKind.FREE_TEXT } }
 
         device.click(word.x, word.y)
-        find(By.desc(s(R.string.style))).click()
+        click(By.desc(s(R.string.style)))
         shot("14-style")
         device.pressBack()
 
@@ -375,7 +388,7 @@ class UiTest {
         shot("21-edit-keyboard")
         field.text = field.text.replace("bir neçə müstəqil", "yeddi müstəqil və etibarlı")
         device.pressBack()
-        find(By.text(s(R.string.apply))).click()
+        click(By.text(s(R.string.apply)))
         until("new text") { model.textEdit == null && model.isDirty }
         val text = runBlocking { model.plainText(1) }.replace(Regex("\\s+"), " ")
         assertTrue(text, "yeddi müstəqil və etibarlı mənbədən" in text)
@@ -390,13 +403,13 @@ class UiTest {
         tap(R.string.bar_tools)
         shot("30-tools")
         tap(R.string.tool_pages)
-        find(By.desc(s(R.string.page_n, 2))).click()
-        find(By.desc(s(R.string.page_n, 3))).click()
+        click(By.desc(s(R.string.page_n, 2)))
+        click(By.desc(s(R.string.page_n, 3)))
         shot("31-pages-selected")
         press(R.string.rotate_right)
         until("rotated") { model.pageSizes[1].width > model.pageSizes[1].height && model.pageSizes[2].width > model.pageSizes[2].height }
         press(R.string.delete)
-        find(By.text(s(R.string.delete))).click()
+        click(By.text(s(R.string.delete)))
         until("deleted") { model.pageCount == 9 }
 
         // Hold the first page and drop it on the third.
@@ -465,7 +478,7 @@ class UiTest {
         until("check box") { model.pageInfo[0]?.fields?.get(1)?.value == "Yes" }
         field(2).let { device.click(it.x, it.y) }
         shot("50-form-list")
-        find(By.text("Gəncə")).click()
+        click(By.text("Gəncə"))
         until("city") { model.pageInfo[0]?.fields?.get(2)?.value == "Gəncə" }
         shot("51-form")
     }
@@ -497,8 +510,8 @@ class UiTest {
         open(demoFile())
         tap(R.string.bar_tools)
         tap(R.string.presentation)
-        find(By.desc(s(R.string.next))).click()
-        find(By.desc(s(R.string.next))).click()
+        click(By.desc(s(R.string.next)))
+        click(By.desc(s(R.string.next)))
         find(By.desc(s(R.string.page_of, 3, 11)))
         shot("70-presentation")
         press(R.string.close)
@@ -509,15 +522,15 @@ class UiTest {
         shot("71-home")
         onMain { app.settings.theme = ThemeMode.DARK }
         shot("75-home-dark")
-        find(By.textStartsWith("Avionika")).click()
-        find(By.text(s(R.string.bar_tools))).click()
+        click(By.textStartsWith("Avionika"))
+        click(By.text(s(R.string.bar_tools)))
         shot("76-reader-dark")
         device.pressBack()
         press(R.string.back)
         onMain { app.settings.theme = ThemeMode.OLED }
         shot("77-home-oled")
-        find(By.textStartsWith("Avionika")).click()
-        find(By.text(s(R.string.bar_view))).click()
+        click(By.textStartsWith("Avionika"))
+        click(By.text(s(R.string.bar_view)))
         tap(R.string.mode_black)
         shot("78-view-oled")
         device.pressBack()
@@ -528,7 +541,7 @@ class UiTest {
         onMain { app.settings.theme = ThemeMode.SYSTEM }
         press(R.string.settings)
         shot("72-settings")
-        find(By.text(s(R.string.about_app))).click()
+        click(By.text(s(R.string.about_app)))
         shot("73-about")
         device.pressBack()
         device.pressBack()

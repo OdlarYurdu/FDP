@@ -214,7 +214,7 @@ private fun planFor(model: ReaderModel, motion: Motion): PageRenderer.Plan {
     return PageRenderer.Plan(
         visible = boxes.sortedBy { abs(it.page - current) }.map { want(it, true) },
         nearby = (ahead(1) + ahead(2) + behind(1) + ahead(3)).map { want(it, false) },
-        previews = ((1..14).flatMap(ahead) + (1..5).flatMap(behind)).map { it.page },
+        previews = ((1..30).flatMap(ahead) + (1..12).flatMap(behind)).map { it.page },
         settled = !moving,
     )
 }
@@ -652,7 +652,7 @@ private class PageGestures(
         val ERASER_RADIUS = 10.dp
         /** Per second. */
         val MIN_FLICK = 300.dp
-        val MAX_SPEED = 16000.dp
+        val MAX_SPEED = 9000.dp
     }
 }
 
