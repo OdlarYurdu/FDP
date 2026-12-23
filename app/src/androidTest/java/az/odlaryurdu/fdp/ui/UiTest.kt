@@ -1030,9 +1030,12 @@ class UiTest {
         assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>[Ww]ide<").containsMatchIn(wordText()))
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
         untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('wide')")
+        until("the look at the new place") { "bold" !in app.word!!.state.on }
         write("again")
         shot("67-word-keys-elsewhere")
         untilPage("all words once", "['hello', 'worldwide', 'again'].every(w => $WORDS.split(w).length === 2)")
+        val again = Regex("<w:r[ >](?:(?!</w:r>).)*[Aa]gain(?:(?!</w:r>).)*</w:r>").find(wordText())
+        assertFalse("Bold went along to the new place", Regex("<w:b ?/>").containsMatchIn(again!!.value))
     }
 
     /** A Word document is read like a PDF and edited like in Word. */

@@ -11,6 +11,7 @@ Both ways of editing got better.
 - Bold and other looks chosen in the middle of a word stay, also with keyboards that write the whole word anew.
 - A pause in the middle of a word no longer makes the word appear twice.
 - A tap somewhere else right after a word moves the caret there. Before, the next word replaced the last one.
+- Bold chosen in one place no longer goes along to where you tap next.
 - The first letter is no longer doubled after switching to bold or italic, next to formulas and tabs, and when writing over selected text.
 - Some Word files that could not be saved can now be saved. If saving fails, the app says so.
 

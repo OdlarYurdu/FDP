@@ -189,9 +189,8 @@ function finishWord() {
   const view = ready && !printing && touch?.editor?.view;
   if (!view?.composing) return false;
   const before = view.state.doc;
-  view.dom.blur();
+  // Leaving the field would end the word too, but then some keyboards begin the next one with a capital letter.
   view.dom.dispatchEvent(new Event('fdpfinish'));
-  view.focus();
   return view.state.doc !== before;
 }
 

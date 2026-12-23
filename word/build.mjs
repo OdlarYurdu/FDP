@@ -188,6 +188,8 @@ handlers$1.beforeinput = (view, _event) => {
 			fdpEnter(view);
 		});
 	}`],
+  // A look chosen for the next letters stayed chosen after a tap somewhere else in the document.
+  ['nextSelection.empty && editor.state.storedMarks) tr.setStoredMarks(', 'nextSelection.empty && editor.state.storedMarks && nextSelection.eq(editor.state.selection)) tr.setStoredMarks('],
   // Links are printed as they look on the page, without their address behind them.
   ['.superdoc-link::after {\n    content: " (" attr(href) ")";', '.superdoc-link::after {\n    content: none;'],
 ];
