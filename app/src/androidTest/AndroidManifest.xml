@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- A keyboard without keys. Tests that write in its place use it, so that no other keyboard writes along. -->
+        <service
+            android:name="az.odlaryurdu.fdp.ui.SilentKeyboard"
+            android:exported="true"
+            android:label="Silent keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/silent_keyboard" />
+        </service>
+    </application>
+</manifest>

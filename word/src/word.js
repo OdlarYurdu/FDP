@@ -1,6 +1,7 @@
 // The page inside the app's locked web view. The app calls window.fdp, the page answers through window.app.
 import './polyfills.js';
 import './memo.js';
+import './looks.js';
 import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';

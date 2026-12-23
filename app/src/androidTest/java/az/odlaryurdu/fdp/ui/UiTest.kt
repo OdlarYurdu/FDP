@@ -959,17 +959,20 @@ class UiTest {
         }
     }
 
-    /** With two keyboards at one text each finishes the words of the other, so that of the system is off for a while. */
+    /** With two keyboards at one text each finishes the words of the other, so for a while there is one that does nothing. */
     private fun withoutKeyboard(block: () -> Unit) {
-        val current = device.executeShellCommand("settings get secure default_input_method").trim()
-        val enabled = device.executeShellCommand("ime list -s").lines().map { it.trim() }.filter { "/" in it }
-        enabled.forEach { device.executeShellCommand("ime disable $it") }
+        val ime = "settings get secure default_input_method"
+        val current = device.executeShellCommand(ime).trim()
+        val silent = "${instrumentation.context.packageName}/${SilentKeyboard::class.java.name}"
+        device.executeShellCommand("ime enable $silent")
+        device.executeShellCommand("ime set $silent")
         try {
-            Thread.sleep(1_500)
+            assertEquals(silent, device.executeShellCommand(ime).trim())
+            Thread.sleep(2_000)
             block()
         } finally {
-            enabled.forEach { device.executeShellCommand("ime enable $it") }
             device.executeShellCommand("ime set $current")
+            device.executeShellCommand("ime disable $silent")
         }
     }
 

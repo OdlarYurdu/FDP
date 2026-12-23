@@ -37,7 +37,7 @@ const patches = [
   // away from under it, and the first letter would come twice. So this waits for the end of the word, as SuperDoc
   // itself does when it wraps new text in runs.
   ['const calculateInlineRunPropertiesPlugin = (editor) => new Plugin({ appendTransaction(transactions, _oldState, newState) {\n\tconst tr = newState.tr;\n\tif (!transactions.some((t) => t.docChanged)) return null;',
-    `const calculateInlineRunPropertiesPlugin = (editor, waiting = { ranges: [], view: null }) => new Plugin({
+    `const calculateInlineRunPropertiesPlugin = (editor, waiting = { ranges: [], view: null, looks: window.fdpLooks() }) => new Plugin({
 	view(view) {
 		waiting.view = view;
 		const now = () => { if (waiting.view && waiting.ranges.length) view.dispatch(view.state.tr.setMeta('runsWaited', true)); };
@@ -48,6 +48,8 @@ const patches = [
 	},
 	appendTransaction(transactions, _oldState, newState) {
 	const tr = newState.tr;
+	const looks = waiting.looks(transactions, _oldState, newState, !!waiting.view?.composing);
+	if (looks) return looks;
 	const composed = (t) => !t.docChanged || t.getMeta('composition') !== undefined || t.getMeta('appendedTransaction')?.getMeta('composition') !== undefined;
 	if (waiting.view?.composing && transactions.every(composed)) {
 		waiting.ranges = collectChangedRangesThroughTransactions(transactions, newState.doc.content.size, { extraRanges: waiting.ranges });
@@ -147,7 +149,7 @@ const patches = [
   ['var timeoutComposition = android ? 5e3 : -1;', 'var timeoutComposition = -1;'],
   // A word written over selected text of more than one look: the text goes first, or the first letter comes twice.
   ['editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();',
-    'editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();\n\t\tif (view.state.selection instanceof TextSelection && !view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.deleteSelection());'],
+    'editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();\n\t\tif (view.state.selection instanceof TextSelection && !view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.deleteSelection().setMeta("fdpCompose", true));'],
   // The Enter key of Android was left to the browser, which put a space or a line break instead of a new paragraph.
   // Keyboards send it as a key, as the letter "\n", or together with the word that it finishes.
   // The event fdpfinish ends a word at once. Otherwise that comes a moment later and puts the caret back.

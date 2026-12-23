@@ -1,0 +1,80 @@
+// A keyboard may write a whole word anew with each letter, also a word that is partly bold. The browser then gives
+// all of it the look of its beginning, and a look just chosen for the next letters is forgotten. So the document from
+// before the word is kept, and when the word is finished every letter gets back the look it had or was meant to have.
+
+const LOOKS = new Set(['bold', 'italic', 'underline', 'strike', 'textStyle', 'highlight']);
+const looksOf = (marks) => marks.filter((m) => LOOKS.has(m.type.name));
+const same = (a, b) => a.length === b.length && a.every((m) => b.some((n) => n.eq(m)));
+
+/** The paragraph at the caret: where it starts, how long it is, and its letters. */
+function paragraph(doc, pos) {
+  const at = doc.resolve(Math.min(pos, doc.content.size));
+  let depth = at.depth;
+  while (depth > 0 && at.node(depth).type.name !== 'paragraph') depth--;
+  if (!depth) return null;
+  const start = at.start(depth);
+  const letters = [];
+  at.node(depth).descendants((node, offset) => {
+    if (node.isText) for (let i = 0; i < node.text.length; i++) letters.push({ c: node.text[i], pos: start + offset + i, looks: looksOf(node.marks) });
+    else if (node.isLeaf) letters.push({ c: '\ufffc', pos: start + offset, looks: null });
+  });
+  return { start, size: at.node(depth).content.size, rest: doc.content.size - at.node(depth).content.size, letters };
+}
+
+function createLooks() {
+  let chosen = null; // the look for the next letters: { marks, pos }
+  let before = null; // the paragraph before the word that is being written
+
+  /** For every change; returns a transaction when something has to be put right. */
+  return function check(transactions, oldState, newState, composing) {
+    const changed = transactions.some((t) => t.docChanged);
+    const { selection, storedMarks } = newState;
+    // Selected text goes a moment before the word that is written over it begins.
+    const opening = changed && !composing && transactions.some((t) => t.getMeta('fdpCompose'));
+    if ((composing || opening) && changed) {
+      if (!before) {
+        const p = paragraph(oldState.doc, oldState.selection.from);
+        before = p && { ...p, chosen: chosen?.marks ?? oldState.storedMarks, opening };
+      } else if (composing) before.opening = false;
+      chosen = null;
+      return null;
+    }
+    if (!composing && before && !before.opening) {
+      const old = before;
+      before = null;
+      const tr = restore(old, newState);
+      if (tr) return tr;
+    }
+    if (storedMarks) chosen = selection.empty ? { marks: storedMarks, pos: selection.from } : null;
+    else if (changed || !selection.empty || selection.from !== chosen?.pos) chosen = null;
+    else return newState.tr.setStoredMarks(chosen.marks);
+    return null;
+  };
+
+  function restore(old, state) {
+    const now = paragraph(state.doc, state.selection.from);
+    if (!now || now.start !== old.start || now.rest !== old.rest) return null;
+    const a = old.letters;
+    const b = now.letters;
+    const shorter = Math.min(a.length, b.length);
+    let from = 0;
+    while (from < shorter && a[from].c === b[from].c) from++;
+    let end = 0;
+    while (end < shorter - from && a[a.length - 1 - end].c === b[b.length - 1 - end].c) end++;
+    const added = old.chosen ? looksOf(old.chosen) : a[from - 1]?.looks;
+    const tr = state.tr;
+    b.forEach((letter, i) => {
+      const want = i < from ? a[i].looks : i >= b.length - end ? a[a.length - b.length + i].looks : added;
+      if (!letter.looks || !want || same(letter.looks, want)) return;
+      for (const m of letter.looks) if (!want.some((n) => n.eq(m))) tr.removeMark(letter.pos, letter.pos + 1, m);
+      for (const m of want) tr.addMark(letter.pos, letter.pos + 1, m);
+    });
+    if (!tr.docChanged) return null;
+    // Whoever goes on writing goes on in the same look.
+    const last = [...b].reverse().find((l) => l.pos < state.selection.from);
+    if (state.selection.empty && last && last === b[b.length - end - 1] && added) tr.setStoredMarks([...(state.storedMarks ?? []).filter((m) => !LOOKS.has(m.type.name)), ...added]);
+    return tr;
+  }
+}
+
+window.fdpLooks = createLooks;
