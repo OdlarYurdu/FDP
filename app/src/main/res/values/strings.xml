@@ -52,7 +52,7 @@
     <string name="color_yellow">Yellow</string>
     <string name="comment">Comment</string>
     <string name="continuous">Continuous scrolling</string>
-    <string name="continuous_hint">Off: turn pages one by one with a swipe</string>
+    <string name="continuous_hint">Off: turn pages with a swipe, like in a book</string>
     <string name="copy">Copy</string>
     <string name="create_pdf">Create PDF</string>
     <string name="crop">Corners</string>
@@ -149,10 +149,11 @@
     <string name="msg_cannot_open">Cannot open the file: %1$s</string>
     <string name="msg_failed">It did not work: %1$s</string>
     <string name="msg_flattened">Annotations are now part of the pages</string>
+    <string name="msg_link_blocked">This link does not lead to the web, so it was not opened</string>
     <string name="msg_no_app">No app can do this</string>
     <string name="msg_no_glyph">No available font has these characters: %1$s</string>
     <string name="msg_no_redactions">Nothing is marked for redaction</string>
-    <string name="msg_no_speech">No speech engine is available</string>
+    <string name="msg_no_speech">No voice that works without internet is available</string>
     <string name="msg_no_text_here">There is no text here</string>
     <string name="msg_ocr_done">Recognized words: %1$d. The text can now be selected and searched.</string>
     <string name="msg_pages_added">Pages added: %1$d</string>

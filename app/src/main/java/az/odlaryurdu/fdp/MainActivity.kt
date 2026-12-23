@@ -98,8 +98,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        // Another app must not make this one open its own private files.
-        if (uri != null && (uri.scheme == "content" && uri.authority != "$packageName.files")) app.open(uri)
+        if (uri != null && isForeign(uri, packageName)) app.open(uri)
     }
 
     override fun onStop() {
@@ -107,6 +106,13 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) app.onBackground()
     }
 }
+
+/**
+ * Another app must not make this one open its own private files. Android takes "0@name" for "name",
+ * so what comes before the @ does not count.
+ */
+internal fun isForeign(uri: Uri, packageName: String) =
+    uri.scheme == "content" && uri.authority?.substringAfterLast('@').let { it != null && !it.startsWith(packageName) }
 
 /** Offered on any screen: the app may have been started to open another document. */
 @Composable

@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.ui
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.splineBasedDecay
@@ -165,18 +166,10 @@ fun PageView(
         if (vp.continuous || vp.swipe == 0f) {
             for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect)
         } else {
-            // While turning, the next page slides in beside this one.
-            val shift = vp.swipe
-            translateBy(shift) { for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect) }
-            val other = motion.neighbour(shift)
-            if (other != null) {
-                val t = vp.transformFor(other)
-                translateBy(if (shift < 0) shift + size.width else shift - size.width) {
-                    for (box in vp.layout.rows[other].boxes) {
-                        val r = PRect(box.x * t.scale + t.ox, box.y * t.scale + t.oy, (box.x + box.w) * t.scale + t.ox, (box.y + box.h) * t.scale + t.oy)
-                        drawPaper(model, colors, box, r)
-                    }
-                }
+            val other = motion.neighbour(vp.swipe)
+            if (other == null) translateBy(vp.swipe) { for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect) }
+            else drawPageTurn(vp, other, colors) { box, r, current ->
+                if (current) drawPage(model, colors, box, r, live, dragRect) else drawPaper(model, colors, box, r)
             }
         }
     }
@@ -221,6 +214,9 @@ private fun planFor(model: ReaderModel, motion: Motion): PageRenderer.Plan {
 
 // ---- Movement ---------------------------------------------------------------------------------
 
+/** Sideways speed in px per second from which on a swipe turns the page, however short it was. */
+private const val MIN_TURN = 900f
+
 private object RealTime : MotionDurationScale {
     override val scaleFactor get() = 1f
 }
@@ -248,10 +244,16 @@ private class Motion(
         if (abs(dy) > 0.5f) forward = dy < 0
     }
 
+    /** Row that a sheet is falling onto by itself. */
+    private var landing: Int? = null
+
     fun stop() {
         job?.cancel()
         job = null
         speed = 0f
+        // A sheet never stays in the air. Quick swipes in a row turn a page each.
+        landing?.let(::land)
+        landing = null
     }
 
     private fun animate(block: suspend CoroutineScope.() -> Unit) {
@@ -293,18 +295,23 @@ private class Motion(
         return (vp.row + if (forward) 1 else -1).takeIf { it in vp.layout.rows.indices }
     }
 
+    private fun land(row: Int) = if (row == vp.row) vp.swipe = 0f else vp.showRow(row)
+
     fun finishSwipe(vx: Float) {
         val shift = vp.swipe
         val other = neighbour(shift)
-        val enough = abs(shift) > vp.width * 0.25f || abs(vx) > 900f && vx * shift > 0
+        val onward = if (shift < 0) -vx else vx
+        // Pushed back with some speed, the page falls back, however far it had come.
+        val turns = other != null && (onward > MIN_TURN || abs(shift) > vp.width * 0.3f && onward > -MIN_TURN)
+        val end = if (!turns) 0f else if (shift < 0) -vp.width.toFloat() else vp.width.toFloat()
+        val goal = if (turns) other!! else vp.row
         animate {
-            if (other != null && enough) {
-                Animatable(shift).animateTo(if (shift < 0) -vp.width.toFloat() else vp.width.toFloat(), tween(180)) { vp.swipe = value }
-                vp.showRow(other)
-            } else {
-                Animatable(shift).animateTo(0f, tween(160)) { vp.swipe = value }
-            }
+            val way = abs(end - shift) / vp.width
+            Animatable(shift).animateTo(end, tween((140 + 340 * way).toInt(), easing = LinearOutSlowInEasing)) { vp.swipe = value }
+            landing = null
+            land(goal)
         }
+        landing = goal
     }
 
     fun toggleZoom(x: Float, y: Float) {
@@ -529,7 +536,7 @@ private class PageGestures(
             if (moved.getDistance() > slop) break
         }
         // The way the finger went unnoticed is left out, or the page would start with a jump.
-        pan(moved * (1 - slop / moved.getDistance()))
+        pan(moved * (1 - slop / moved.getDistance()), down.position.y)
         while (true) {
             val e = awaitPointerEvent()
             if (e.changes.count { it.pressed } > 1) {
@@ -539,7 +546,7 @@ private class PageGestures(
             val c = e.changes.firstOrNull { it.id == down.id } ?: break
             tracker.addPointerInputChange(c)
             if (!c.pressed) break
-            pan(c.positionChange())
+            pan(c.positionChange(), c.position.y)
             c.consume()
         }
         val v = tracker.calculateVelocity()
@@ -550,14 +557,17 @@ private class PageGestures(
         motion.fling(v.x, (v.y + more).coerceIn(-MAX_SPEED.toPx(), MAX_SPEED.toPx()))
     }
 
-    private fun pan(d: Offset) {
+    /** @param y height of the finger on the screen */
+    private fun pan(d: Offset, y: Float) {
         motion.heading(d.y)
         if (vp.continuous) {
             vp.panBy(d.x, d.y)
             return
         }
+        vp.pull = ((y / vp.height - 0.5f) * 2.6f).coerceIn(-1f, 1f)
         if (vp.swipe != 0f) {
-            val next = vp.swipe + d.x
+            // Before the first and after the last page there is only a little give.
+            val next = vp.swipe + if (motion.neighbour(vp.swipe) != null) d.x else d.x * 0.3f
             vp.swipe = if (next * vp.swipe <= 0f) 0f else next
             return
         }

@@ -238,7 +238,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             Box(Modifier.weight(1f)) {
                 PageView(
                     model, top, bottom, pageColors(model.settings.colorMode),
-                    onLink = { openLink = it },
+                    onLink = { if (isWebLink(it)) openLink = it else model.say(R.string.msg_link_blocked) },
                     onTapEmpty = { if (!annotating && !searching) chrome = !chrome },
                 )
                 PageMarker(model, showChrome) { overlay = Overlay.GO_TO }
@@ -560,6 +560,9 @@ fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "docx" -> DOCX_TYPE
     else -> "*/*"
 }
+
+/** Links to other places, such as files or commands of other apps, are not followed: a document may come from anyone. */
+fun isWebLink(uri: String) = uri.substringBefore(':', "").lowercase() in setOf("http", "https", "mailto", "tel")
 
 fun share(context: Context, uri: Uri, type: String) {
     val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

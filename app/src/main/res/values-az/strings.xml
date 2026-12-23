@@ -51,7 +51,7 @@
     <string name="color_yellow">Sarı</string>
     <string name="comment">Şərh</string>
     <string name="continuous">Fasiləsiz sürüşdürmə</string>
-    <string name="continuous_hint">Söndürüldükdə səhifələr bir-bir çevrilir</string>
+    <string name="continuous_hint">Söndürüldükdə səhifələr kitab kimi vərəqlənir</string>
     <string name="copy">Kopyala</string>
     <string name="create_pdf">PDF yarat</string>
     <string name="crop">Künclər</string>
@@ -148,10 +148,11 @@
     <string name="msg_cannot_open">Fayl açılmadı: %1$s</string>
     <string name="msg_failed">Alınmadı: %1$s</string>
     <string name="msg_flattened">Qeydlər artıq səhifənin hissəsidir</string>
+    <string name="msg_link_blocked">Bu keçid internet ünvanı deyil, ona görə açılmadı</string>
     <string name="msg_no_app">Bunu edə bilən tətbiq yoxdur</string>
     <string name="msg_no_glyph">Heç bir şriftdə bu simvollar yoxdur: %1$s</string>
     <string name="msg_no_redactions">Gizlətmək üçün heç nə işarələnməyib</string>
-    <string name="msg_no_speech">Səsləndirmə mühərriki yoxdur</string>
+    <string name="msg_no_speech">İnternetsiz işləyən səs yoxdur</string>
     <string name="msg_no_text_here">Burada mətn yoxdur</string>
     <string name="msg_ocr_done">Tanınan sözlər: %1$d. İndi mətni seçmək və axtarmaq olar.</string>
     <string name="msg_pages_added">Əlavə olunan səhifələr: %1$d</string>

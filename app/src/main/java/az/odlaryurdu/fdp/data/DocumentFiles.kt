@@ -98,7 +98,13 @@ class DocumentFiles(private val context: Context) {
         } catch (e: SecurityException) {
             throw IOException(e)
         } ?: throw IOException("Cannot read $from")
-        input.use { i -> to.outputStream().use { i.copyTo(it) } }
+        try {
+            input.use { i -> to.outputStream().use { i.copyTo(it) } }
+        } catch (e: IOException) {
+            // Half a copy is of no use and may have filled the storage.
+            to.delete()
+            throw e
+        }
     }
 
     /** Replaces the contents of [to] with [from]. */

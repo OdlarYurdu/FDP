@@ -137,7 +137,9 @@ class WordPage(
             }
         }
 
-        private fun answer(type: String, body: InputStream) = WebResourceResponse(type, if (type.startsWith("text/")) "utf-8" else null, body)
+        /** With "nosniff" the document can never pass for a script, whatever it contains. */
+        private fun answer(type: String, body: InputStream) =
+            WebResourceResponse(type, if (type.startsWith("text/")) "utf-8" else null, 200, "OK", mapOf("X-Content-Type-Options" to "nosniff"), body)
 
         private fun refused() = WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 

@@ -9,7 +9,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 ## İmkanlar
 
 **Oxumaq**
-- Fasiləsiz və ya səhifə-səhifə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
+- Fasiləsiz sürüşdürmə və ya kitab kimi vərəqləmə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
 - Mündəricat, miniatürlər, qeydlər, əlfəcinlər, qatlar, əlavə fayllar
 - Bütün sənəddə axtarış: böyük/kiçik hərf, diakritiksiz, müntəzəm ifadə
 - 9 rəng rejimi (gecə, OLED qarası, sepiya, yüksək kontrast və s.), OLED tema, kənarların kəsilməsi
@@ -40,6 +40,16 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; OCR onları axtarılan edir.
 - Sağdan sola yazılan (ərəb, ibrani) çap mətninin redaktəsi dəstəklənmir.
+
+## Təhlükəsizlik
+
+- Şəbəkə: yalnız GitHub-un dörd ünvanı, yalnız HTTPS. Yeniləməni Android ancaq eyni açarla imzalanıbsa qəbul edir.
+- Başqa proqram FDP-yə öz sənədini verə bilər, amma FDP-nin şəxsi fayllarını açdıra bilməz.
+- Sənəddəki keçid yalnız veb, e-poçt və telefon ünvanına aparır, həmişə əvvəlcə soruşulur. PDF-dəki skriptlər işə salınmır.
+- Word sənədi şəbəkəsiz, faylsız, ayrıca prosesdə göstərilir; yaddaşı doldurmaq üçün düzəldilmiş fayllar rədd edilir.
+- Səsli oxu yalnız telefonun özündə işləyən səslərdən istifadə edir.
+- Parollu sənədin şəkli son fayllar siyahısında göstərilmir; sənədlər və imza bulud ehtiyat nüsxəsinə düşmür.
+- Yığma: GitHub Actions addımları, Gradle və native kitabxanalar yoxlama cəmi ilə bərkidilib.
 
 ## Yığmaq
 

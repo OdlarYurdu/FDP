@@ -50,6 +50,8 @@ class Viewport {
         private set
     /** Sideways displacement in px while a page is being turned. */
     var swipe by mutableFloatStateOf(0f)
+    /** Which corner of the page the finger pulls while turning: -1 the upper one, 1 the lower one. */
+    var pull by mutableFloatStateOf(1f)
 
     val isReady get() = width > 0 && height > 0 && layout.rows.isNotEmpty()
     val fitWidthScale get() = width / (DocLayout.WIDTH + 2 * DocLayout.MARGIN)

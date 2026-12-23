@@ -4,6 +4,9 @@ import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';
 
+// The only ways out that the rules in index.html and the app's network lock do not cover. Nothing here needs them.
+for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
+
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const app = window.app ?? { on: (name, value) => console.log(name, value) };
 const post = (name, value = null) => app.on(name, JSON.stringify(value));

@@ -16,6 +16,7 @@ import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.lifecycle.ViewModelProvider
+import androidx.core.net.toUri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -42,6 +43,7 @@ import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.isForeign
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.WordModel
 import kotlinx.coroutines.Dispatchers
@@ -291,6 +293,83 @@ class UiTest {
         device.click(device.displayWidth * 3 / 4, row.centerY())
         until("theme") { app.settings.theme == ThemeMode.OLED }
         onMain { app.settings.theme = ThemeMode.SYSTEM }
+    }
+
+    /** A finger that goes sideways to [to], given as parts of the screen, and may rest there. */
+    private fun sweep(from: Float, to: Float, y: Float, atRest: () -> Unit = {}) {
+        val start = SystemClock.uptimeMillis()
+        val steps = 24
+        val page = find(By.res("page")).visibleBounds
+        fun send(action: Int, part: Float) {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (from + (to - from) * part), page.top + page.height() * y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.uiAutomation.injectInputEvent(event, true)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0f)
+        for (i in 1..steps) {
+            SystemClock.sleep(8)
+            send(MotionEvent.ACTION_MOVE, i / steps.toFloat())
+        }
+        // Long enough for the speed of the finger to be forgotten.
+        SystemClock.sleep(200)
+        send(MotionEvent.ACTION_MOVE, 1f)
+        atRest()
+        send(MotionEvent.ACTION_UP, 1f)
+    }
+
+    @Test fun turnsPagesLikeABook() {
+        fun set(flow: PageFlow) = onMain {
+            app.settings.continuous = false
+            app.settings.flow = flow
+            model.relayout()
+        }
+        try {
+            open(demoFile())
+            goTo(2)
+            set(PageFlow.SINGLE)
+            val vp = model.viewport
+            sweep(0.9f, 0.4f, 0.8f) {
+                assertTrue("the page follows the finger", onMain { vp.swipe } < -vp.width * 0.4f)
+                assertEquals("the page is still in hand", 2, onMain { model.currentPage })
+                shot("25-turning")
+            }
+            until("turned") { vp.swipe == 0f && model.currentPage == 3 }
+            // Let go too early, the page falls back.
+            sweep(0.9f, 0.75f, 0.8f)
+            until("fallen back") { vp.swipe == 0f }
+            assertEquals(3, onMain { model.currentPage })
+            sweep(0.1f, 0.6f, 0.2f) { shot("26-turning-back") }
+            until("turned back") { vp.swipe == 0f && model.currentPage == 2 }
+            // Before the first page there is nothing to turn.
+            goTo(0)
+            sweep(0.1f, 0.9f, 0.5f)
+            until("stays") { vp.swipe == 0f }
+            assertEquals(0, onMain { model.currentPage })
+
+            set(PageFlow.FACING_COVER)
+            sweep(0.9f, 0.35f, 0.8f) { shot("27-turning-cover") }
+            until("opened") { vp.swipe == 0f && model.currentPage == 1 }
+            sweep(0.9f, 0.4f, 0.8f) { shot("28-turning-two") }
+            until("turned two") { vp.swipe == 0f && model.currentPage == 3 }
+        } finally {
+            onMain {
+                app.settings.continuous = true
+                app.settings.flow = PageFlow.SINGLE
+                model.relayout()
+            }
+        }
+    }
+
+    /** Another app may hand over documents of its own, but not name FDP's private files. */
+    @Test fun keepsItsFilesToItself() {
+        val own = "content://${target.packageName}.files/documents/x.pdf".toUri()
+        assertFalse(isForeign(own, target.packageName))
+        assertFalse(isForeign(own.toString().replace("://", "://0@").toUri(), target.packageName))
+        assertFalse(isForeign("file:///data/user/0/${target.packageName}/files/x.pdf".toUri(), target.packageName))
+        assertTrue(isForeign("content://com.android.externalstorage.documents/document/x".toUri(), target.packageName))
+        for (good in listOf("https://github.com", "HTTP://example.org", "mailto:a@example.org", "tel:123")) assertTrue(good, isWebLink(good))
+        for (bad in listOf("file:///sdcard/a.pdf", "content://x/y", "intent://x#Intent;end", "javascript:alert(1)", "market://details", "x")) assertFalse(bad, isWebLink(bad))
     }
 
     /**
