@@ -358,8 +358,25 @@ class UiTest {
             until("opened") { vp.swipe == 0f && model.currentPage == 1 }
             sweep(0.9f, 0.4f, 0.8f) { shot("28-turning-two") }
             until("turned two") { vp.swipe == 0f && model.currentPage == 3 }
+
+            // Through the whole document and back, at every height of the finger, on dark paper too.
+            for (flow in listOf(PageFlow.SINGLE, PageFlow.FACING)) {
+                goTo(0)
+                set(flow)
+                onMain { app.settings.colorMode = if (flow == PageFlow.SINGLE) ColorMode.NORMAL else ColorMode.BLACK }
+                val rows = onMain { vp.layout.rows.size }
+                for (i in 1 until rows) {
+                    sweep(0.9f, 0.3f, 0.1f + 0.8f * i / rows, rest = 0)
+                    until("row $i") { vp.swipe == 0f && vp.row == i }
+                }
+                for (i in rows - 2 downTo 0) {
+                    sweep(0.1f, 0.7f, 0.1f + 0.8f * i / rows, rest = 0)
+                    until("back at row $i") { vp.swipe == 0f && vp.row == i }
+                }
+            }
         } finally {
             onMain {
+                app.settings.colorMode = ColorMode.NORMAL
                 app.settings.continuous = true
                 app.settings.flow = PageFlow.SINGLE
                 model.relayout()
