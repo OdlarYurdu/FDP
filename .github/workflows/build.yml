@@ -76,7 +76,7 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
-          # With the old software graphics the emulator of Android 15 quits after a few dozen turned pages, whatever the app does.
+          # With the old software graphics the emulator of Android 15 itself quit in 5 of 5 trials of the page turning test, with this one in none of 4.
           emulator-options: -no-window -gpu ${{ matrix.api >= 35 && 'swangle_indirect' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           # A slow emulator's own programs show "isn't responding" over the app; a crash of FDP still fails its test.
