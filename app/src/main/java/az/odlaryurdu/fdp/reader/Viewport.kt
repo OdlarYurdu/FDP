@@ -75,7 +75,6 @@ class Viewport {
         val at = position()
         // Only the bars came or went: a sheet that is being turned stays in hand.
         val held = if (w == width && !continuous) swipe else 0f
-        if (held != 0f) android.util.Log.i("FDP-turn", "resize $width x $height $topInset $bottomInset to $w x $h $top $bottom")
         width = w
         height = h
         topInset = top
@@ -132,7 +131,6 @@ class Viewport {
         if (!isReady) return
         val box = layout.boxOf(at.page)
         row = layout.rowOf(at.page).index
-        if (swipe != 0f) android.util.Log.i("FDP-turn", "RESET by ${Throwable().stackTrace.drop(1).take(4).joinToString { it.methodName + ":" + it.lineNumber }}")
         swipe = 0f
         if (at.zoom > 0f && fit == FitMode.FREE) scale = (at.zoom * fitWidthScale).coerceIn(minScale, maxScale) else {
             if (fit == FitMode.FREE) fit = FitMode.WIDTH

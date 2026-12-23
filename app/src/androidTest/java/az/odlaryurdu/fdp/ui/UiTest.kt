@@ -373,23 +373,6 @@ class UiTest {
         }
     }
 
-    @Test fun trialQuickSwipes() {
-        open(demoFile())
-        onMain { app.settings.continuous = false; model.relayout() }
-        val vp = model.viewport
-        var lost = 0
-        repeat(30) { n ->
-            goTo(0)
-            android.util.Log.i("FDP-turn", "=== round $n")
-            repeat(5) { sweep(0.8f, 0.3f, 0.7f, rest = 0) }
-            Thread.sleep(2500)
-            val at = onMain { model.currentPage }
-            android.util.Log.i("FDP-turn", "=== round $n reached $at")
-            if (at != 5) lost++
-        }
-        assertEquals(0, lost)
-    }
-
     @Test fun turnsPagesLikeABook() {
         fun set(flow: PageFlow) = onMain {
             app.settings.continuous = false

@@ -73,6 +73,18 @@ class ViewportTest {
         assertEquals(1f, v.zoom, 0.001f)
     }
 
+    @Test fun aSheetStaysInHandWhenTheBarsComeAndGo() {
+        val v = viewport(continuous = false)
+        v.showRow(3)
+        v.swipe = -400f
+        v.resize(1080, 2000, 0f, 0f)
+        assertEquals(-400f, v.swipe, 0f)
+        assertEquals(3, v.row)
+        // On a turned phone it lies flat again.
+        v.resize(2000, 1080, 0f, 0f)
+        assertEquals(0f, v.swipe, 0f)
+    }
+
     @Test fun theGapAboveAPageBelongsToThatPage() {
         val v = viewport()
         assertEquals(0, v.position().page)
