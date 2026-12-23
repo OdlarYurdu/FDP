@@ -703,7 +703,7 @@ class UiTest {
         shot("63-word-typed")
         val xml = wordText()
         assertTrue("SALAMFDP" in xml)
-        assertTrue(Regex("<w:b/>(?:(?!</w:r>).)*SALAMFDP").containsMatchIn(xml))
+        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*SALAMFDP").containsMatchIn(xml))
         press(R.string.undo)
         until("undone") { app.word!!.state.canRedo }
         press(R.string.redo)

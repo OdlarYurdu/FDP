@@ -106,6 +106,7 @@ export function installTouch({ doc, post }) {
     touch = null;
     if (!t || t.moved) return;
     e.preventDefault();
+    holdColumn();
     if (t.held) { post('keyboard'); return; }
     const again = performance.now() - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 24;
     lastTap = { at: again ? 0 : performance.now(), x: t.x, y: t.y };
@@ -211,6 +212,16 @@ export function installTouch({ doc, post }) {
     put(handles[1], last.right, last.bottom);
   }
 
+  /**
+   * When the keyboard opens, the web view scrolls to the field that takes the letters. SuperDoc has an
+   * invisible one at the left edge, so the text would move out of sight.
+   */
+  let column = null;
+  function holdColumn() { column = { x: window.scrollX, until: performance.now() + 1200 }; }
+  window.addEventListener('scroll', () => {
+    if (column && !touch && !pinch && performance.now() < column.until && Math.abs(window.scrollX - column.x) > 1) window.scrollTo(column.x, window.scrollY);
+  });
+
   /** Keeps the caret in sight when the keyboard has taken its part of the screen. */
   function showCaret() {
     const s = editor()?.state.selection;
@@ -219,12 +230,18 @@ export function installTouch({ doc, post }) {
     const edge = 24;
     if (at.bottom > window.innerHeight - edge) window.scrollBy(0, at.bottom - window.innerHeight + edge + 40);
     else if (at.top < edge) window.scrollBy(0, at.top - edge - 40);
-    if (at.left > window.innerWidth - edge) window.scrollBy(at.left - window.innerWidth + edge * 3, 0);
-    else if (at.left < edge) window.scrollBy(at.left - edge * 3, 0);
+    const x = at.left > window.innerWidth - edge ? at.left - window.innerWidth + edge * 3 : at.left < edge ? at.left - edge * 3 : 0;
+    if (x) {
+      if (column) column.x += x;
+      window.scrollBy(x, 0);
+    }
   }
   let height = window.innerHeight;
   window.addEventListener('resize', () => {
-    if (window.innerHeight < height) setTimeout(showCaret, 60);
+    if (window.innerHeight < height) {
+      if (column) column.until = performance.now() + 800;
+      setTimeout(showCaret, 60);
+    }
     height = window.innerHeight;
   });
 
