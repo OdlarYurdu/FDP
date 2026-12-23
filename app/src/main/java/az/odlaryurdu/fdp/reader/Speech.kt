@@ -100,18 +100,20 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
         sentence = text
         val locale = languageOf(text)
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
-        if (!keepLocal(engine)) return fail()
+        if (!keepLocal(engine, locale)) return fail()
         engine.setSpeechRate(rate)
         state = State.PLAYING
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "$run:$index") == TextToSpeech.ERROR) fail()
     }
 
     /** Some voices send the text to their maker. Only those that work on the phone itself may read a document. */
-    private fun keepLocal(engine: TextToSpeech): Boolean {
-        val now = engine.voice ?: return true
-        if (!now.isNetworkConnectionRequired) return true
+    private fun keepLocal(engine: TextToSpeech, locale: Locale): Boolean {
+        // An engine that names no voice may use any, so it is given one.
+        val now = engine.voice
+        if (now != null && !now.isNetworkConnectionRequired) return true
+        val language = (now?.locale ?: locale).language
         val local = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }
-        val voice = local.filter { it.locale.language == now.locale.language }.maxByOrNull { it.quality } ?: engine.defaultVoice?.takeIf { it in local } ?: return false
+        val voice = local.filter { it.locale.language == language }.maxByOrNull { it.quality } ?: engine.defaultVoice?.takeIf { it in local } ?: return false
         return engine.setVoice(voice) == TextToSpeech.SUCCESS
     }
 

@@ -73,7 +73,7 @@ class WordModel(
     private val source: File,
     unsaved: Boolean,
     /** Had a password. The editor writes files without one, so the original must not be replaced. */
-    private var protected: Boolean,
+    protected: Boolean,
     parent: CoroutineScope,
     private val files: DocumentFiles,
     private val author: String,
@@ -92,6 +92,8 @@ class WordModel(
     private var saved: CompletableDeferred<String?>? = null
     private var password: String? = null
 
+    var protected = protected
+        private set
     var uri by mutableStateOf(uri)
         private set
     var title by mutableStateOf(title)
@@ -120,7 +122,18 @@ class WordModel(
     private var changes = 0
     /** The changes that [source] already has. */
     private var kept = 0
-    val hasNews get() = changes != kept
+    private var changedAt = 0L
+    private var keptAt = SystemClock.elapsedRealtime()
+
+    /** Keeping a long document safe takes a moment in which nobody can write, so a pause in the writing is used. */
+    fun wantsKeeping(): Boolean {
+        if (changes == kept || busy != null || phase != Phase.Ready) return false
+        val now = SystemClock.elapsedRealtime()
+        return now - keptAt > KEEP_EVERY && now - changedAt > PAUSE || now - keptAt > KEEP_AT_LAST
+    }
+
+    /** What to do once the file the user is choosing is written. Turning the phone meanwhile must not lose it. */
+    var afterSave: () -> Unit = {}
 
     /** Lives as long as the document: turning the phone must not load it again. */
     var page by mutableStateOf(newPage())
@@ -141,6 +154,7 @@ class WordModel(
             "pages" -> pages = (value as? Int) ?: pages
             "changed" -> {
                 changes++
+                changedAt = SystemClock.elapsedRealtime()
                 isDirty = true
             }
             "password" -> phase = Phase.Password(wrong = value == "password-invalid")
@@ -172,6 +186,13 @@ class WordModel(
     }
 
     private var resumedAt = -60_000L
+
+    /** After the editor has stopped: once more from the last copy. */
+    fun retry() {
+        resumedAt = SystemClock.elapsedRealtime()
+        state = WordState()
+        reload()
+    }
 
     fun open(withPassword: String) {
         password = withPassword
@@ -229,6 +250,11 @@ class WordModel(
 
     /** Writes the document as it is now to a private file. */
     private suspend fun writeTo(file: File) = saving.withLock {
+        if (phase is Phase.Failed) {
+            // The last copy is all there is.
+            withContext(Dispatchers.IO) { source.copyTo(file, overwrite = true) }
+            return@withLock
+        }
         if (phase != Phase.Ready) throw IOException("Not open")
         val answer = CompletableDeferred<String?>()
         val before = changes
@@ -246,6 +272,8 @@ class WordModel(
             password = null
             kept = before
         } finally {
+            // After a failure it must not be tried again every second.
+            keptAt = SystemClock.elapsedRealtime()
             saved = null
         }
     }
@@ -322,7 +350,7 @@ class WordModel(
 
     /** Keeps unsaved work safe when the system ends the app in the background. */
     suspend fun snapshot(file: File): Boolean {
-        if (!isDirty || phase != Phase.Ready) return false
+        if (!isDirty || phase != Phase.Ready && phase !is Phase.Failed) return false
         val part = File(file.path + ".part")
         return runCatching {
             writeTo(part)
@@ -334,5 +362,12 @@ class WordModel(
         scope.cancel()
         page.close()
         source.delete()
+    }
+
+    private companion object {
+        /** Unsaved work is kept safe this often, in a pause of this length, or at the latest after that long (ms). */
+        const val KEEP_EVERY = 45_000L
+        const val PAUSE = 4_000L
+        const val KEEP_AT_LAST = 300_000L
     }
 }

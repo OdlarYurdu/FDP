@@ -68,8 +68,8 @@ class Updates(
     private val scope: CoroutineScope,
     private val settings: Settings,
     private val messages: Channel<Message>,
-    /** Called just before Android replaces the app, which ends it. */
-    private val beforeInstall: suspend () -> Unit,
+    /** Called just before Android replaces the app, which ends it. Returns false when unsaved work would be lost. */
+    private val beforeInstall: suspend () -> Boolean,
 ) {
     sealed interface State {
         data object None : State
@@ -93,12 +93,24 @@ class Updates(
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                     if (question == null) state = State.None
-                    else runCatching { context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure(::failed)
+                    else if (inFront) ask(question) else waiting = question
                 }
                 PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> state = State.None
                 else -> failed(IOException(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Status $status"))
             }
         }
+    }
+
+    /** Android's question to the user. It cannot appear while another app is in front, so then it waits. */
+    private var waiting: Intent? = null
+    var inFront = true
+        set(value) {
+            field = value
+            if (value) waiting?.let { waiting = null; ask(it) }
+        }
+
+    private fun ask(question: Intent) {
+        runCatching { context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure(::failed)
     }
 
     init {
@@ -157,7 +169,7 @@ class Updates(
                     id = installer.createSession(wanted)
                     installer.openSession(id).use { session -> load(release, session) }
                 }
-                beforeInstall()
+                if (!beforeInstall()) throw IOException(context.getString(R.string.update_save_first))
                 state = State.Installing
                 val answer = Intent(ACTION).setPackage(context.packageName)
                 // Android adds the result, so the intent has to be mutable.

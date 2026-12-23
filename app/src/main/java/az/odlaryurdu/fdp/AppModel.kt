@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
@@ -12,6 +13,7 @@ import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
 import az.odlaryurdu.fdp.data.LibraryEntry
+import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.PageEditor
@@ -33,9 +35,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 
 enum class Screen { HOME, READER, WORD, SETTINGS, SCAN, ABOUT }
 
@@ -60,29 +62,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var opening by mutableStateOf(false)
         private set
-    /** Unsaved work found from a run that the system ended. */
-    var recovered by mutableStateOf<Recovered?>(null)
-        private set
+    private val recovery = Recovery(File(app.filesDir, "recovery"))
+    private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
+    /** Unsaved work from a run that the system ended, as soon as there is a place to open it. */
+    val recovered: Recovery.Found?
+        get() = if (opening || word != null) null else found.firstOrNull { it.isWord || reader?.isDirty != true }
 
     val updates = Updates(app, viewModelScope, settings, messages) { storeUnsaved() }
-
-    /** @property uri null for a document that has never been saved */
-    class Recovered(val uri: Uri?, val title: String, val file: File)
-
-    private val recoveryFile = File(app.filesDir, "recovery/document.pdf").apply { parentFile!!.mkdirs() }
-    private val recoveryWord = File(app.filesDir, "recovery/document.docx")
-    private val recoveryInfo = File(app.filesDir, "recovery/info.json")
 
     init {
         // Development builds are signed differently and could not be replaced anyway.
         if (settings.checkUpdates && !BuildConfig.DEBUG) updates.check(asked = false)
-        viewModelScope.launch {
-            recovered = withContext(Dispatchers.IO) {
-                files.cleanUp()
-                val file = listOf(recoveryWord, recoveryFile).firstOrNull { it.exists() } ?: return@withContext null
-                runCatching { JSONObject(recoveryInfo.readText()).let { Recovered(it.optString("uri").ifEmpty { null }?.toUri(), it.getString("title"), file) } }.getOrNull()
-            }
-        }
+        viewModelScope.launch(Dispatchers.IO) { files.cleanUp() }
     }
 
     // ---- Documents ----------------------------------------------------------------------------
@@ -92,7 +83,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun open(source: Uri) {
         if (opening) return
-        if (reader?.isDirty == true || word?.isDirty == true) {
+        if (hasUnsaved()) {
             openNext = source
             return
         }
@@ -100,6 +91,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val opened = withContext(Dispatchers.IO) { files.open(source) }
+                // Getting the file can take long, and meanwhile one can go on writing in the open one.
+                if (hasUnsaved()) {
+                    opened.workFile.delete()
+                    openNext = opened.uri
+                    return@launch
+                }
                 closeWord(reopen = false)
                 val work = opened.workFile
                 when {
@@ -128,9 +125,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Restored work whose password has not been given yet is not lost when something else opens. */
+    private fun hasUnsaved() = word?.isDirty == true || reader?.let { it.isDirty && it.phase == ReaderModel.Phase.Ready } == true
+
     private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null) {
         closeReader()
-        reader = ReaderModel(uri, title, work, word, unsaved, viewModelScope, settings, library, files, fonts, messages, ::forgetRecovery)
+        reader = ReaderModel(uri, title, work, word, unsaved, viewModelScope, settings, library, files, fonts, messages, recovery.reader::forget)
         screen = Screen.READER
         // Documents that exist only in the app leave the list only when the user deletes them.
         library.trim { files.isOwn(it.uri.toUri()) }.forEach { files.forget(it.uri.toUri()) }
@@ -141,20 +141,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         speech.stop()
         old.close()
         reader = null
-        forgetRecovery()
+        // Restored work that could not be opened, like without its password, is offered again.
+        if (old.isDirty && old.phase != ReaderModel.Phase.Ready) recovery.reader.release()?.let(found::add) else recovery.reader.forget()
         if (screen == Screen.READER) screen = Screen.HOME
     }
 
     // ---- Word documents -----------------------------------------------------------------------
 
-    /** Edits the Word document in the reader. What comes out replaces it only when the user saves. */
-    fun editWord() {
+    /**
+     * Edits the Word document in the reader. What comes out replaces it only when the user saves.
+     * @param first what has to be done before, like saving marks as a PDF, after which the reader shows that PDF
+     */
+    fun editWord(first: (then: () -> Unit) -> Unit = { it() }) {
         val doc = reader ?: return
         val source = doc.word ?: return
+        val uri = doc.uri
+        val title = doc.title
         viewModelScope.launch {
-            val copy = files.newWorkFile(doc.title)
+            val copy = files.newWorkFile(title)
             withContext(Dispatchers.IO) { source.copyTo(copy, overwrite = true) }
-            editWord(doc.uri, doc.title, copy, unsaved = false)
+            first { editWord(uri, title, copy, unsaved = false) }
         }
     }
 
@@ -167,14 +173,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun editWord(uri: Uri?, title: String, work: File, unsaved: Boolean, protected: Boolean = false) {
         speech.stop()
         word?.close()
-        word = WordModel(getApplication(), uri, title, work, unsaved, protected, viewModelScope, files, settings.author, messages, ::forgetRecovery)
+        word = WordModel(getApplication(), uri, title, work, unsaved, protected, viewModelScope, files, settings.author, messages, recovery.word::forget)
         screen = Screen.WORD
         val w = word
         viewModelScope.launch {
             while (true) {
-                delay(KEEP_EVERY)
+                delay(1000)
                 if (w == null || w !== word) break
-                if (w.hasNews && w.busy == null) withContext(NonCancellable) { storeUnsaved() }
+                if (w.wantsKeeping()) withContext(NonCancellable) { storeWord() }
             }
         }
     }
@@ -187,7 +193,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val saved = old.savedAs
         old.close()
         word = null
-        forgetRecovery()
+        recovery.word.forget()
         screen = if (reader != null) Screen.READER else Screen.HOME
         // Unsaved marks in the document behind would be lost; it then stays open instead.
         if (reopen && saved != null && reader?.isDirty != true) open(saved)
@@ -254,51 +260,66 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(NonCancellable) { storeUnsaved() }
     }
 
-    private suspend fun storeUnsaved() {
+    /** Returns false when unsaved work could not be kept. */
+    private suspend fun storeUnsaved(): Boolean {
         reader?.remember()
-        val w = word
-        if (w != null && w.isDirty) {
-            if (!w.snapshot(recoveryWord)) return
-            if (w !== word || !w.isDirty) forgetRecovery() else describeRecovery(w.uri, w.title)
-            return
-        }
-        val doc = reader ?: return
-        if (!doc.isDirty || !doc.snapshot(recoveryFile)) return
-        // Meanwhile the user may have come back and saved or discarded the changes.
-        if (doc !== reader || !doc.isDirty) forgetRecovery()
-        // Marks on a Word document are kept in a PDF, which must never be written over it.
-        else if (doc.word != null) describeRecovery(null, doc.title.substringBeforeLast('.') + ".pdf")
-        else describeRecovery(doc.uri, doc.title)
+        // Marks on a PDF can wait behind its Word copy, so both are kept.
+        val word = storeWord()
+        return storeReader() && word
     }
 
-    private fun describeRecovery(uri: Uri?, title: String) = recoveryInfo.writeText(JSONObject().put("uri", uri?.toString().orEmpty()).put("title", title).toString())
+    private suspend fun storeWord(): Boolean {
+        val w = word?.takeIf { it.isDirty } ?: return true
+        if (!w.snapshot(recovery.word.file)) return false
+        // Meanwhile the user may have come back and saved or discarded the changes.
+        if (w !== word || !w.isDirty) recovery.word.forget()
+        else recovery.word.describe(w.uri?.toString().orEmpty(), w.title, w.protected)
+        return true
+    }
+
+    private suspend fun storeReader(): Boolean {
+        val doc = reader?.takeIf { it.isDirty } ?: return true
+        // Restored work that waits for its password still has its copy.
+        if (doc.phase != ReaderModel.Phase.Ready) return true
+        if (!doc.snapshot(recovery.reader.file)) return false
+        if (doc !== reader || !doc.isDirty) recovery.reader.forget()
+        // Marks on a Word document are kept in a PDF, which must never be written over it.
+        else if (doc.word != null) recovery.reader.describe("", doc.title.substringBeforeLast('.') + ".pdf")
+        else recovery.reader.describe(doc.uri.toString(), doc.title)
+        return true
+    }
 
     fun restoreRecovered() {
         val r = recovered ?: return
-        recovered = null
+        found -= r
         viewModelScope.launch {
-            val work = files.newWorkFile(r.title)
-            withContext(Dispatchers.IO) { r.file.copyTo(work, overwrite = true) }
-            if (r.file == recoveryWord) {
-                closeReader()
-                editWord(r.uri, r.title, work, unsaved = true)
-            } else {
-                // Without a place of its own it gets one in the app.
-                val uri = r.uri ?: withContext(Dispatchers.IO) { files.newOwnFile(r.title).also { work.copyTo(it) } }.toUri()
-                show(uri, r.title, work, unsaved = r.uri != null)
+            try {
+                val work = files.newWorkFile(r.title)
+                withContext(Dispatchers.IO) { r.file.copyTo(work, overwrite = true) }
+                val uri = r.uri.ifEmpty { null }?.toUri()
+                if (r.isWord) {
+                    editWord(uri, r.title, work, unsaved = true, protected = r.protected)
+                    recovery.word.adopt(r)
+                } else if (uri != null) {
+                    show(uri, r.title, work, unsaved = true)
+                    recovery.reader.adopt(r)
+                } else {
+                    // Without a place of its own it gets one in the app.
+                    val own = withContext(Dispatchers.IO) { files.newOwnFile(r.title).also { work.copyTo(it) } }
+                    show(own.toUri(), r.title, work, unsaved = false)
+                    recovery.discard(r)
+                }
+            } catch (e: IOException) {
+                // The copy stays where it is and is offered again at the next start.
+                messages.trySend(Message(R.string.msg_failed, e.message.orEmpty()))
             }
         }
     }
 
     fun discardRecovered() {
-        recovered = null
-        forgetRecovery()
-    }
-
-    private fun forgetRecovery() {
-        recoveryFile.delete()
-        recoveryWord.delete()
-        recoveryInfo.delete()
+        val r = recovered ?: return
+        found -= r
+        recovery.discard(r)
     }
 
     override fun onCleared() {
@@ -306,11 +327,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reader?.close()
         speech.shutdown()
         updates.close()
-    }
-
-    private companion object {
-        /** Unsaved work in the Word editor is kept safe this often. */
-        const val KEEP_EVERY = 45_000L
     }
 }
 

@@ -42,7 +42,19 @@ class DocumentFiles(private val context: Context) {
 
     /** The copy made when the same document was received before. */
     private fun sameOwnFile(content: File): File? = ownDir.listFiles()?.firstOrNull {
-        it.isFile && it.length() == content.length() && it.readBytes().contentEquals(content.readBytes())
+        it.isFile && it.length() == content.length() && same(it, content)
+    }
+
+    /** Compared piece by piece: whole documents may not fit into the memory. */
+    private fun same(a: File, b: File): Boolean = a.inputStream().buffered(1 shl 16).use { x ->
+        b.inputStream().buffered(1 shl 16).use { y ->
+            var c: Int
+            do {
+                c = x.read()
+                if (c != y.read()) return false
+            } while (c >= 0)
+            true
+        }
     }
 
     fun newWorkFile(title: String): File {

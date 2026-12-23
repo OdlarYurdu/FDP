@@ -63,7 +63,7 @@ object WordFile {
                         if (n < 0) break
                         size += n
                         total += n
-                        if (total > MAX_UNPACKED || (size > MAX_XML && entry.name.endsWith(".xml"))) throw IOException("The document is too large")
+                        if (total > MAX_UNPACKED || (size > MAX_XML && (entry.name.endsWith(".xml") || entry.name.endsWith(".rels")))) throw IOException("The document is too large")
                     }
                 }
             }

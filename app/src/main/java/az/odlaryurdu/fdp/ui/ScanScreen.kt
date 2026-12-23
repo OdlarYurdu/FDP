@@ -50,7 +50,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +68,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.viewModelScope
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.PPoint
@@ -88,12 +88,11 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
     val pages = scan.pages
     var current by rememberSaveable { mutableIntStateOf(0) }
     var cropping by rememberSaveable { mutableStateOf(false) }
-    var working by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
-    fun add(sources: List<Uri>) = scope.launch {
-        working = true
+    // Not in the scope of this screen: turning the phone would leave out the pictures that are still to come.
+    fun add(sources: List<Uri>) = app.viewModelScope.launch {
+        scan.working = true
         for (uri in sources) {
             val page = withContext(Dispatchers.IO) {
                 runCatching { scan.prepare(app.files.readBytes(uri)) }.getOrNull()
@@ -103,7 +102,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                 current = pages.lastIndex
             }
         }
-        working = false
+        scan.working = false
     }
 
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { _ ->
@@ -131,15 +130,15 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                 if (pages.isNotEmpty()) {
                     val name = stringResource(R.string.scan) + " " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm")) + ".pdf"
                     Button({
-                        working = true
-                        scope.launch {
+                        scan.working = true
+                        app.viewModelScope.launch {
                             val list = pages.toList()
                             val pictures = withContext(Dispatchers.Default) { runCatching { list.map { Images.encode(it.render(3000)) } }.getOrNull() }
-                            working = false
+                            scan.working = false
                             if (pictures == null) return@launch app.messages.trySend(Message(R.string.msg_bad_image)).let { }
                             app.createFromScan(name, pictures)
                         }
-                    }, enabled = !working) { Text(stringResource(R.string.create_pdf)) }
+                    }, enabled = !scan.working) { Text(stringResource(R.string.create_pdf)) }
                 }
             }
         }
@@ -155,7 +154,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                     preview?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().padding(16.dp), contentScale = ContentScale.Fit) }
                 }
             }
-            if (working) CircularProgressIndicator()
+            if (scan.working) CircularProgressIndicator()
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.navigationBarsPadding().fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
@@ -183,11 +182,11 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
-                    Button(::shoot, Modifier.weight(1f), enabled = !working) {
+                    Button(::shoot, Modifier.weight(1f), enabled = !scan.working) {
                         Icon(Icons.Rounded.PhotoCamera, null, Modifier.padding(end = 8.dp))
                         Text(stringResource(R.string.camera))
                     }
-                    FilledTonalButton({ gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.weight(1f), enabled = !working) {
+                    FilledTonalButton({ gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.weight(1f), enabled = !scan.working) {
                         Icon(Icons.Rounded.PhotoLibrary, null, Modifier.padding(end = 8.dp))
                         Text(stringResource(R.string.gallery))
                     }

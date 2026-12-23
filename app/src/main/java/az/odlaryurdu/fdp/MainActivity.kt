@@ -101,8 +101,14 @@ class MainActivity : ComponentActivity() {
         if (uri != null && isForeign(uri, packageName)) app.open(uri)
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.updates.inFront = true
+    }
+
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations) app.updates.inFront = false
         if (!isChangingConfigurations) app.onBackground()
     }
 }

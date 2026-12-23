@@ -30,6 +30,7 @@ import az.odlaryurdu.fdp.engine.FormField
 import az.odlaryurdu.fdp.engine.Formula
 import az.odlaryurdu.fdp.engine.LayerInfo
 import az.odlaryurdu.fdp.engine.LinkTarget
+import az.odlaryurdu.fdp.engine.NoRoomException
 import az.odlaryurdu.fdp.engine.OcrWord
 import az.odlaryurdu.fdp.engine.OutlineNode
 import az.odlaryurdu.fdp.engine.PPoint
@@ -194,6 +195,11 @@ class ReaderModel(
     /** Unfinished polygon. */
     var polygon by mutableStateOf<Pair<Int, List<PPoint>>?>(null)
         private set
+    // What waits while the user chooses where to save. It is kept here because turning the phone rebuilds the screen.
+    var afterSaveAs: () -> Unit = {}
+    var wordFile: File? = null
+    var attachment: AttachmentInfo? = null
+
     var pending by mutableStateOf<List<PendingMark>>(emptyList())
         private set
     var search by mutableStateOf(SearchState())
@@ -287,6 +293,15 @@ class ReaderModel(
         }
         val image = renderer.thumbnail(0, THUMB_WIDTH) ?: return@launch
         withContext(Dispatchers.IO) { runCatching { files.saveThumbnail(uri.toString(), image.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)) } }
+    }
+
+    /** Shows the document again as it was opened. */
+    fun discardChanges() {
+        remember()
+        unsavedBase = false
+        isDirty = false
+        onSaved()
+        open(password)
     }
 
     /** Stores the reading position. */
@@ -396,6 +411,9 @@ class ReaderModel(
         throw e
     } catch (e: UnsupportedGlyphException) {
         say(R.string.msg_no_glyph, e.characters)
+        null
+    } catch (_: NoRoomException) {
+        say(R.string.msg_no_room)
         null
     } catch (e: Exception) {
         say(R.string.msg_failed, e.message ?: e.javaClass.simpleName)
@@ -909,6 +927,8 @@ class ReaderModel(
         if (reopened) {
             unsavedBase = isDirty
             everythingChanged()
+            // The history of the old session is gone.
+            refreshState()
         }
     }
 
@@ -1002,7 +1022,7 @@ class ReaderModel(
     suspend fun info(): DocumentInfo? = engine { info() }
     fun setInfo(title: String, author: String, subject: String, keywords: String) = edit(currentPage) { setInfo(title, author, subject, keywords) }
     suspend fun plainText(page: Int): String = attempt { engine { plainText(page) } }.orEmpty()
-    suspend fun attachment(a: AttachmentInfo): ByteArray? = attempt { engine { attachmentBytes(a.key) } }
+    suspend fun contentOf(a: AttachmentInfo): ByteArray? = attempt { engine { attachmentBytes(a.key) } }
 
     fun setLayer(layer: LayerInfo, visible: Boolean) {
         scope.launch {

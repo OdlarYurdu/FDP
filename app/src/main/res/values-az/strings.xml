@@ -175,6 +175,7 @@
     <string name="msg_link_blocked">Bu keçid internet ünvanı deyil, ona görə açılmadı</string>
     <string name="msg_no_app">Bunu edə bilən tətbiq yoxdur</string>
     <string name="msg_no_glyph">Heç bir şriftdə bu simvollar yoxdur: %1$s</string>
+    <string name="msg_no_room">Burada bu qədər mətnə yer yoxdur. Mətni qısaldın və ya daha kiçik ölçü seçin.</string>
     <string name="msg_no_redactions">Gizlətmək üçün heç nə işarələnməyib</string>
     <string name="msg_no_speech">İnternetsiz işləyən səs yoxdur</string>
     <string name="msg_no_text_here">Burada mətn yoxdur</string>
@@ -325,6 +326,7 @@
     <string name="trim_hint">Səhifələrin boş kənarlarını gizlədir, mətn böyüyür</string>
     <string name="undo">Geri al</string>
     <string name="unpin">Yuxarıdan götür</string>
+    <string name="try_again">Yenidən cəhd et</string>
     <string name="unsaved_text">Dəyişikliklər saxlanılsın?</string>
     <string name="unsaved_title">Saxlanılmamış dəyişikliklər</string>
     <string name="update_auto">Yeni versiyanı xəbər ver</string>
@@ -337,6 +339,7 @@
     <string name="update_source">GitHub-dan</string>
     <string name="update_text">FDP %1$s çıxıb (%3$s). Sizdə %2$s versiyası var. İndi yenilənsin?</string>
     <string name="update_title">Yeni versiya var</string>
+    <string name="update_save_first">Əvvəlcə açıq sənədi saxlayın</string>
     <string name="webview_old">Bu telefondakı Android System WebView bunun üçün köhnədir. Onu Play Store-da yeniləyin.</string>
     <string name="welcome_text">PDF, Word sənədi, elektron kitab və ya komiks açın, kağız skan edin, yaxud boş səhifədən başlayın.</string>
     <string name="welcome_title">FDP-yə xoş gəlmisiniz</string>
@@ -362,7 +365,7 @@
     <string name="word_share_docx">Word kimi paylaş</string>
     <string name="word_share_pdf">PDF kimi paylaş</string>
     <string name="word_size">Şriftin ölçüsü</string>
-    <string name="word_stopped">Telefonun yaddaşı çatmadığı üçün redaktor dayandı. Sənədi yenidən açın.</string>
+    <string name="word_stopped">Telefonun yaddaşı çatmadığı üçün redaktor dayandı. “Yenidən cəhd et” son nüsxəni açır.</string>
     <string name="word_resumed">Redaktor yenidən başladı. Son dəyişikliklərinizi yoxlayın.</string>
     <string name="word_style">Stil</string>
     <string name="word_table">Cədvəl</string>

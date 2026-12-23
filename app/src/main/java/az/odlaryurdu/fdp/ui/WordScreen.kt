@@ -71,7 +71,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +88,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.viewModelScope
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.Images
@@ -103,11 +103,15 @@ import kotlinx.coroutines.withContext
 fun WordScreen(app: AppModel, model: WordModel) {
     when (val phase = model.phase) {
         is WordModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            BackHandler { app.closeWord() }
+            var leaving by rememberSaveable { mutableStateOf(false) }
+            val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to -> if (to != null) model.save(to, app::closeWord) }
+            BackHandler { if (model.isDirty) leaving = true else app.closeWord() }
             Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
             Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
-            Button(app::closeWord) { Text(stringResource(R.string.back)) }
+            Button(model::retry) { Text(stringResource(R.string.try_again)) }
+            TextButton({ if (model.isDirty) leaving = true else app.closeWord() }) { Text(stringResource(R.string.back)) }
+            if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeWord) { saveCopy.launch(model.title.substringBeforeLast('.') + ".docx") }
         }
         else -> Editor(app, model)
     }
@@ -122,23 +126,21 @@ fun WordScreen(app: AppModel, model: WordModel) {
 @Composable
 private fun Editor(app: AppModel, model: WordModel) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var leaving by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var linking by rememberSaveable { mutableStateOf(false) }
-    var afterSave by remember { mutableStateOf({}) }
     val base = model.title.substringBeforeLast('.')
 
     val saveWord = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
-        if (to != null) model.save(to, afterSave)
-        afterSave = {}
+        if (to != null) model.save(to, model.afterSave)
+        model.afterSave = {}
     }
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
-        if (to != null) model.savePdf(to, afterSave)
-        afterSave = {}
+        if (to != null) model.savePdf(to, model.afterSave)
+        model.afterSave = {}
     }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
-        if (from != null) scope.launch {
+        if (from != null) app.viewModelScope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }
             if (bytes == null) model.say(R.string.msg_bad_image) else model.addImage(bytes, if (bytes[0] == 0x89.toByte()) "image/png" else "image/jpeg")
         }
@@ -146,7 +148,7 @@ private fun Editor(app: AppModel, model: WordModel) {
 
     fun save(then: () -> Unit = {}) {
         if (model.canSaveInPlace()) return model.save(then = then)
-        afterSave = then
+        model.afterSave = then
         if (model.uri == null) choosing = true else saveWord.launch("$base.docx")
     }
 

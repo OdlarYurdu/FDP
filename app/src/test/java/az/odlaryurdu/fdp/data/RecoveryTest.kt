@@ -1,0 +1,63 @@
+package az.odlaryurdu.fdp.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class RecoveryTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val now get() = Recovery(folder.root)
+
+    @Test fun keepsBothDocumentsUntilTheUserDecides() {
+        now.run {
+            word.file.writeText("word")
+            word.describe("content://a", "A.docx", protected = true)
+            reader.file.writeText("marks")
+            reader.describe("content://b", "B.pdf")
+        }
+        val next = now
+        val found = next.find()
+        assertEquals(listOf("B.pdf", "A.docx"), found.map { it.title })
+        assertEquals(listOf(false, true), found.map { it.protected })
+        // Another document is opened, kept and closed meanwhile.
+        next.reader.file.writeText("other")
+        next.reader.describe("content://c", "C.pdf")
+        next.reader.forget()
+        assertEquals(listOf("marks", "word"), found.map { it.file.readText() })
+        // Nothing is decided, and the app ends again.
+        assertEquals(listOf("B.pdf", "A.docx"), now.find().map { it.title })
+    }
+
+    @Test fun whatIsOpenAgainIsStillKept() {
+        now.run { reader.file.writeText("marks"); reader.describe("content://b", "B.pdf") }
+        now.run { reader.adopt(find().single()); assertTrue(reader.file.exists()) }
+        now.run { val f = find().single(); assertEquals("content://b", f.uri); discard(f) }
+        assertTrue(now.find().isEmpty())
+        assertFalse(folder.root.walk().any { it.isFile })
+    }
+
+    @Test fun workThatCannotBeOpenedIsPutAside() {
+        now.run {
+            reader.file.writeText("locked")
+            reader.describe("content://b", "B.pdf")
+            assertEquals("B.pdf", reader.release()!!.title)
+            assertFalse(reader.file.exists())
+            assertEquals(null, reader.release())
+        }
+        assertEquals("locked", now.find().single().file.readText())
+    }
+
+    @Test fun readsWhatOlderVersionsLeft() {
+        File(folder.root, "document.docx").writeText("word")
+        File(folder.root, "info.json").writeText("""{"uri":"","title":"Old.docx"}""")
+        val f = now.find().single()
+        assertEquals("Old.docx", f.title)
+        assertTrue(f.isWord && f.uri.isEmpty() && !f.protected)
+        assertFalse(File(folder.root, "info.json").exists())
+    }
+}

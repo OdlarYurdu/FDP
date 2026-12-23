@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.viewModelScope
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.AttachmentInfo
@@ -153,21 +154,18 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     var annotating by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var settleFirst by remember { mutableStateOf(false) }
-    var wordFile by remember { mutableStateOf<java.io.File?>(null) }
-    var afterSaveAs by remember { mutableStateOf({}) }
     var signatureField by remember { mutableStateOf<FormField?>(null) }
-    var attachment by remember { mutableStateOf<AttachmentInfo?>(null) }
     var openLink by remember { mutableStateOf<String?>(null) }
 
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
-        if (to != null) model.save(to, then = afterSaveAs)
-        afterSaveAs = {}
+        if (to != null) model.save(to, then = model.afterSaveAs)
+        model.afterSaveAs = {}
     }
     val textOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let(model::exportText) }
     val wordOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
-        val from = wordFile
-        wordFile = null
-        if (from != null) scope.launch {
+        val from = model.wordFile
+        model.wordFile = null
+        if (from != null) app.viewModelScope.launch {
             val ok = to == null || withContext(Dispatchers.IO) { runCatching { app.files.write(from, to) }.isSuccess }
             if (to != null) if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, model.title)
             from.delete()
@@ -175,15 +173,15 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     }
     val imageOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { it?.let { to -> model.exportImage(model.currentPage, to) } }
     val attachmentOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { to ->
-        val a = attachment
-        if (to != null && a != null) scope.launch {
-            val bytes = model.attachment(a) ?: return@launch
+        val a = model.attachment
+        if (to != null && a != null) app.viewModelScope.launch {
+            val bytes = model.contentOf(a) ?: return@launch
             val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openOutputStream(to, "wt")!!.use { it.write(bytes) } }.isSuccess }
             if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, a.name)
         }
     }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
-        if (from != null) scope.launch {
+        if (from != null) app.viewModelScope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }
             if (bytes == null) model.say(R.string.msg_bad_image) else model.addImage(bytes, 0.5f)
         }
@@ -191,7 +189,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
 
     fun save(then: () -> Unit = {}) {
         if (model.canSaveInPlace()) model.save(then = then) else {
-            afterSaveAs = then
+            model.afterSaveAs = then
             saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
         }
     }
@@ -233,7 +231,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         Row {
             AnimatedVisibility(wide && panel) {
                 Surface(Modifier.width(320.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    SidePanel(model, tab, { tab = it }, {}, { attachment = it; attachmentOut.launch(it.name) }, Modifier.statusBarsPadding().navigationBarsPadding())
+                    SidePanel(model, tab, { tab = it }, {}, { model.attachment = it; attachmentOut.launch(it.name) }, Modifier.statusBarsPadding().navigationBarsPadding())
                 }
             }
             Box(Modifier.weight(1f)) {
@@ -259,7 +257,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
                                     FileAction.SHARE -> scope.launch { model.sharedCopy()?.let { share(context, app.files.shareUri(it), fileType(it.name)) } }
                                     FileAction.PRINT -> scope.launch { model.sharedCopy(withoutPassword = true)?.let { printPdf(context, model.title, it, model.pageCount) } }
-                                    FileAction.WORD -> model.toWord { wordFile = it; wordOut.launch(model.title.substringBeforeLast('.') + ".docx") }
+                                    FileAction.WORD -> model.toWord { model.wordFile = it; wordOut.launch(model.title.substringBeforeLast('.') + ".docx") }
                                     FileAction.TEXT -> textOut.launch(model.title.substringBeforeLast('.') + ".txt")
                                     FileAction.IMAGE -> imageOut.launch("${model.title.substringBeforeLast('.')}-${model.currentPage + 1}.png")
                                     FileAction.PASSWORD -> overlay = Overlay.PASSWORD
@@ -294,7 +292,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             }
         }
         if (!wide) Drawer(panel, { panel = false }) {
-            SidePanel(model, tab, { tab = it }, { panel = false }, { attachment = it; attachmentOut.launch(it.name) }, Modifier.statusBarsPadding().navigationBarsPadding())
+            SidePanel(model, tab, { tab = it }, { panel = false }, { model.attachment = it; attachmentOut.launch(it.name) }, Modifier.statusBarsPadding().navigationBarsPadding())
         }
     }
 
@@ -387,7 +385,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             confirmButton = { b.cancel?.let { TextButton(it) { Text(stringResource(R.string.cancel)) } } },
         )
     }
-    if (settleFirst) UnsavedDialog({ settleFirst = false }, onDiscard = app::editWord) { save(app::editWord) }
+    if (settleFirst) UnsavedDialog({ settleFirst = false }, onDiscard = { app.editWord { then -> model.discardChanges(); then() } }) { app.editWord(::save) }
     if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeReader) { save(app::closeReader) }
     app.openNext?.let { next ->
         fun go() {

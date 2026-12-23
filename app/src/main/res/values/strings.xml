@@ -176,6 +176,7 @@
     <string name="msg_link_blocked">This link does not lead to the web, so it was not opened</string>
     <string name="msg_no_app">No app can do this</string>
     <string name="msg_no_glyph">No available font has these characters: %1$s</string>
+    <string name="msg_no_room">There is no room for that much text here. Shorten it or choose a smaller size.</string>
     <string name="msg_no_redactions">Nothing is marked for redaction</string>
     <string name="msg_no_speech">No voice that works without internet is available</string>
     <string name="msg_no_text_here">There is no text here</string>
@@ -326,6 +327,7 @@
     <string name="trim_hint">Hides the empty borders of the pages so that the text gets larger</string>
     <string name="undo">Undo</string>
     <string name="unpin">Unpin</string>
+    <string name="try_again">Try again</string>
     <string name="unsaved_text">Do you want to save your changes?</string>
     <string name="unsaved_title">Unsaved changes</string>
     <string name="update_auto">Tell me about updates</string>
@@ -338,6 +340,7 @@
     <string name="update_source">From GitHub</string>
     <string name="update_text">FDP %1$s is out (%3$s). You have %2$s. Update now?</string>
     <string name="update_title">Update available</string>
+    <string name="update_save_first">Save the open document first</string>
     <string name="webview_old">The Android System WebView on this phone is too old for this. Update it in the Play Store.</string>
     <string name="welcome_text">Open a PDF, Word document, e-book or comic, scan paper, or start with an empty page.</string>
     <string name="welcome_title">Welcome to FDP</string>
@@ -363,7 +366,7 @@
     <string name="word_share_docx">Share as Word</string>
     <string name="word_share_pdf">Share as PDF</string>
     <string name="word_size">Font size</string>
-    <string name="word_stopped">The editor stopped because the phone ran out of memory. Open the document again.</string>
+    <string name="word_stopped">The editor stopped because the phone ran out of memory. “Try again” opens the last copy.</string>
     <string name="word_resumed">The editor was restarted. Please check your last changes.</string>
     <string name="word_style">Style</string>
     <string name="word_table">Table</string>

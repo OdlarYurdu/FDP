@@ -2,7 +2,10 @@ package az.odlaryurdu.fdp.reader
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import az.odlaryurdu.fdp.engine.PPoint
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +30,9 @@ class ScanSession(private val folder: File) {
     private val index = File(folder, "pages.json")
     private val list = mutableStateListOf<ScannedPage>()
     val pages: List<ScannedPage> get() = list
+
+    /** Pictures are being prepared. */
+    var working by mutableStateOf(false)
 
     /** Where the camera app is about to put its photo. */
     var pendingPhoto: File? = null

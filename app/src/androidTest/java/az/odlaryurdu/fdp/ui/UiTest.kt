@@ -39,6 +39,7 @@ import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.ThemeMode
 import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.AnnotKind
+import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Samples
 import az.odlaryurdu.fdp.engine.SearchOptions
@@ -48,6 +49,7 @@ import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.WordModel
 import java.io.File
@@ -90,7 +92,7 @@ class UiTest {
         device.executeShellCommand("wm dismiss-keyguard")
         closeForeignDialog()
         if (Build.VERSION.SDK_INT >= 33) device.executeShellCommand("cmd locale set-app-locales ${target.packageName} --locales $language")
-        File(target.filesDir, "recovery").listFiles()?.forEach { it.delete() }
+        File(target.filesDir, "recovery").listFiles()?.forEach { it.deleteRecursively() }
     }
 
     @After fun discardAndLeave() {
@@ -206,17 +208,32 @@ class UiTest {
 
     /** Hands [file] over like a file manager would. */
     private fun open(file: File, title: String = "Avionika.pdf", type: String = "application/pdf") {
+        val uri = store(file, title, type)
+        start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        until("document", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        find(By.text(s(R.string.bar_tools)))
+        // The app may know the file from another test and continue where that one stopped.
+        if (onMain { model.currentPage != 0 }) goTo(0)
+    }
+
+    private fun store(file: File, title: String, type: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, title)
             put(MediaStore.Downloads.MIME_TYPE, type)
         }
         val uri: Uri = target.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
         target.contentResolver.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } }
-        start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
-        until("document", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
-        find(By.text(s(R.string.bar_tools)))
-        // The app may know the file from another test and continue where that one stopped.
-        if (onMain { model.currentPage != 0 }) goTo(0)
+        return uri
+    }
+
+    private fun note(words: String) {
+        onMain {
+            model.choose(Tool.NOTE)
+            model.newText = 0 to PPoint(100f, 100f)
+            model.addText(words)
+            model.choose(Tool.VIEW)
+        }
+        until("note") { model.isDirty }
     }
 
     /** Where [words] are on screen, in the demo document as it was opened. */
@@ -803,6 +820,13 @@ class UiTest {
         tap(R.string.ok)
         until("unlocked") { model.phase == ReaderModel.Phase.Ready }
         assertEquals(11, onMain { model.pageCount })
+        // Keeping the work safe ends the history of a protected document, and the button must not promise otherwise.
+        note("Qeyd")
+        until("can undo") { model.canUndo }
+        onMain { app.onBackground() }
+        until("kept") { !model.canUndo }
+        assertTrue(onMain { model.isDirty })
+        assertEquals(1, annotations(0).size)
     }
 
     @Test fun presentsAndShowsOtherScreens() {
@@ -1091,6 +1115,14 @@ class UiTest {
             shot("63-word-paragraph")
             untilPage("both words", "['QWZBIR', 'QWZIKI'].every(w => fdp.touch.editor.state.doc.textContent.split(w).length === 2)")
         }
+        withoutKeyboard {
+            // Another word over a bold one behind plain text is as bold as that one was.
+            ask("""(() => { const e = fdp.touch.editor; let at = -1;
+                e.state.doc.descendants((n, p) => { if (n.isText && n.text === 'qalın') at = p; });
+                e.view.focus(); e.commands.setTextSelection({ from: at, to: at + 5 }); return at; })()""")
+            TestInputMethodManagerWrapper().write("QWZTUND")
+            assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*QWZTUND").containsMatchIn(wordText()))
+        }
         press(R.string.undo)
         until("undone") { app.word!!.state.canRedo }
         press(R.string.redo)
@@ -1117,8 +1149,32 @@ class UiTest {
         until("restarted", SLOW) { app.word!!.page !== page && app.word!!.phase == WordModel.Phase.Ready }
         assertTrue(onMain { app.word!!.isDirty })
         assertTrue("SALAMFDP" in wordText())
+        // When that happens again at once the editor gives up, but not what was written.
+        onMain { app.word!!.page.loadUrl("chrome://crash") }
+        until("stopped", SLOW) { app.word!!.phase is WordModel.Phase.Failed }
+        tap(R.string.back)
+        find(By.text(s(R.string.unsaved_title)))
+        shot("63-word-stopped")
+        tap(R.string.cancel)
+        tap(R.string.try_again)
+        until("tried again", SLOW) { app.word!!.phase == WordModel.Phase.Ready }
+        assertTrue(onMain { app.word!!.isDirty })
+        assertTrue("SALAMFDP" in wordText())
         onMain { app.closeWord(reopen = false) }
         until("reader") { app.word == null && app.reader != null }
+    }
+
+    /** Marks are not part of a Word document: whoever gives them up gets the editor and a page without them. */
+    @Test fun settlesMarksBeforeEditingWord() {
+        open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
+        note("Qeyd")
+        tap(R.string.bar_edit_text)
+        tap(R.string.discard)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        until("without the note") { model.phase == ReaderModel.Phase.Ready && !model.isDirty }
+        onMain { app.closeWord(reopen = false) }
+        assertTrue(annotations(0).isEmpty())
+        assertTrue(onMain { model.word != null })
     }
 
     /** The PDF becomes a Word copy; the PDF itself is not touched. */
@@ -1149,11 +1205,16 @@ class UiTest {
         press(R.string.tool_underline)
         until("changed") { model.isDirty }
         device.pressHome()
-        until("snapshot") { File(target.filesDir, "recovery/info.json").exists() }
+        until("snapshot") { File(target.filesDir, "recovery/document.pdf.json").exists() }
         leave()
         start(Intent(Intent.ACTION_MAIN))
         find(By.text(s(R.string.recover)))
         shot("80-recover")
+        // Another document comes and goes before the question is answered.
+        val other = store(demoFile(), "Başqa.pdf", "application/pdf")
+        onMain { app.open(other) }
+        until("another document", SLOW) { app.reader?.phase == ReaderModel.Phase.Ready }
+        onMain { app.closeReader() }
         tap(R.string.recover)
         until("recovered") { app.reader?.phase == ReaderModel.Phase.Ready && model.isDirty }
         assertEquals(AnnotKind.UNDERLINE, annotations(1).single().kind)
