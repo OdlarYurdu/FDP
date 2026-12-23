@@ -991,28 +991,43 @@ class UiTest {
         val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
         until("caret") { app.word!!.page.hasFocus() }
+        // What the keyboard sends is kept beside the pictures.
+        ask("""window.sent = []; for (const t of ['keydown', 'beforeinput', 'compositionstart', 'compositionupdate', 'compositionend'])
+            document.addEventListener(t, (e) => sent.push([t, e.inputType ?? e.key ?? '', JSON.stringify(e.data ?? null), e.cancelable, fdp.touch.editor.state.selection.head].join(' ')), true); 1""")
+        try {
+            touchKeys(view)
+        } finally {
+            File(shots, "$language-keys.txt").writeText(ask("sent.join('\\n')").replace("\\n", "\n") + "\n" + ask(WORDS))
+        }
+    }
+
+    private fun touchKeys(view: IntArray) {
         val row = keyOf('z').y
         val space = Point(device.displayWidth / 2, row + (row - keyOf('a').y))
         val enter = Point(device.displayWidth * 92 / 100, space.y)
-        val text = "fdp.touch.editor.state.doc.textBetween(0, fdp.touch.editor.state.doc.content.size, '¶').toLowerCase()"
-        fun write(word: String) = word.forEachIndexed { i, c ->
+        fun write(word: String, after: String = "") = word.forEachIndexed { i, c ->
             keyOf(c).let { device.click(it.x, it.y) }
-            untilPage("the letters ${word.take(i + 1)}", "$text.includes('${word.take(i + 1)}')")
+            untilPage("the letters $after${word.take(i + 1)}", "$WORDS.includes('$after${word.take(i + 1)}')")
             if (i == 2) Thread.sleep(6_000)
         }
         device.pressKeyCode(KeyEvent.KEYCODE_MOVE_END)
+        Thread.sleep(1_000)
         device.click(enter.x, enter.y)
         write("hello")
         device.click(space.x, space.y)
         write("world")
+        // A new look in the middle of a word is for the letters that follow.
+        press(R.string.word_bold)
+        until("bold") { "bold" in app.word!!.state.on }
+        write("wide", after = "world")
         shot("66-word-keys")
-        Log.i("FDPTest", ask(text).take(900))
-        untilPage("a paragraph of two words", "$text.includes('¶hello world')")
+        untilPage("a paragraph of two words", "$WORDS.includes('¶hello worldwide¶')")
+        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>wide<").containsMatchIn(wordText()))
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
-        untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('world')")
+        untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('wide')")
         write("again")
         shot("67-word-keys-elsewhere")
-        untilPage("all words once", "['hello', 'world', 'again'].every(w => $text.split(w).length === 2)")
+        untilPage("all words once", "['hello', 'worldwide', 'again'].every(w => $WORDS.split(w).length === 2)")
     }
 
     /** A Word document is read like a PDF and edited like in Word. */
@@ -1029,6 +1044,8 @@ class UiTest {
         val column = onMain { app.word!!.page.scrollX }
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
         until("caret") { app.word!!.page.hasFocus() }
+        // The bar moves up with the keyboard; a touch before that would miss it.
+        keyOf('a')
         press(R.string.word_bold)
         until("bold") { "bold" in app.word!!.state.on }
         shot("62-word-bold")
@@ -1138,5 +1155,8 @@ class UiTest {
         const val TIMEOUT = 20_000L
         /** Laying out a Word document takes long on an emulator without a graphics card. */
         const val SLOW = 120_000L
+
+        /** The text of the Word document in the editor. */
+        const val WORDS = "fdp.touch.editor.state.doc.textBetween(0, fdp.touch.editor.state.doc.content.size, '¶').toLowerCase()"
     }
 }

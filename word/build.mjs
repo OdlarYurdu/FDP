@@ -149,21 +149,42 @@ const patches = [
   ['editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();',
     'editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();\n\t\tif (view.state.selection instanceof TextSelection && !view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.deleteSelection());'],
   // The Enter key of Android was left to the browser, which put a space or a line break instead of a new paragraph.
+  // Keyboards send it as a key, as the letter "\n", or together with the word that it finishes.
   // The event fdpfinish ends a word at once. Otherwise that comes a moment later and puts the caret back.
   ['handlers$1.beforeinput = (view, _event) => {', `handlers$1.fdpfinish = (view) => {
 	view.domObserver.forceFlush();
 	clearTimeout(view.input.composingTimeout);
 	endComposition(view);
 };
+function fdpEnter(view) {
+	const enter = keyEvent(13, "Enter");
+	enter.shiftKey = view.input.shiftKey;
+	view.someProp("handleKeyDown", (f) => f(view, enter));
+}
 handlers$1.beforeinput = (view, _event) => {
-	if (chrome && android && _event.cancelable && (_event.inputType == "insertParagraph" || _event.inputType == "insertLineBreak")) {
-		_event.preventDefault();
-		if (view.composing) endComposition(view);
-		else view.domObserver.forceFlush();
-		const enter = keyEvent(13, "Enter");
-		enter.shiftKey = view.input.shiftKey;
-		view.someProp("handleKeyDown", (f) => f(view, enter));
-		return;
+	const key = _event.inputType == "insertParagraph" || _event.inputType == "insertLineBreak";
+	const lines = key ? ["", ""] : /^insert(Composition)?Text$/.test(_event.inputType) ? (_event.data || "").split("\\n") : [];
+	if (chrome && android && lines.length > 1) {
+		view.input.fdpEnter = !_event.cancelable && !lines[lines.length - 1];
+		if (_event.cancelable) {
+			_event.preventDefault();
+			if (view.composing) endComposition(view);
+			else view.domObserver.forceFlush();
+			lines.forEach((text, i) => {
+				if (i) fdpEnter(view);
+				if (text) view.dispatch(view.state.tr.insertText(text).scrollIntoView());
+			});
+			return;
+		}
+	}`],
+  ['editHandlers.compositionend = (view, event) => {', `editHandlers.compositionend = (view, event) => {
+	if (view.input.fdpEnter) {
+		view.input.fdpEnter = false;
+		setTimeout(() => {
+			view.domObserver.forceFlush();
+			endComposition(view);
+			fdpEnter(view);
+		});
 	}`],
   // Links are printed as they look on the page, without their address behind them.
   ['.superdoc-link::after {\n    content: " (" attr(href) ")";', '.superdoc-link::after {\n    content: none;'],
