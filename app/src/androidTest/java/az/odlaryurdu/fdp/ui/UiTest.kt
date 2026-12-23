@@ -1024,8 +1024,10 @@ class UiTest {
         until("bold") { "bold" in app.word!!.state.on }
         write("wide", after = "world")
         shot("66-word-keys")
+        assertTrue("Bold went out in the word", "bold" in onMain { app.word!!.state.on })
         untilPage("a paragraph of two words", "$WORDS.includes('¶hello worldwide¶')")
-        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>wide<").containsMatchIn(wordText()))
+        // Some keyboards begin it with a capital letter.
+        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>[Ww]ide<").containsMatchIn(wordText()))
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
         untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('wide')")
         write("again")

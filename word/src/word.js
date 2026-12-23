@@ -50,10 +50,16 @@ const STYLES = ['Normal', 'Title', 'Subtitle', 'Heading1', 'Heading2', 'Heading3
 const COMMANDS = [...LOOKS, ...VALUES, 'undo', 'redo', 'indent-increase', 'indent-decrease', 'clear-formatting', 'image', 'table-insert',
   'table-add-row-after', 'table-delete-row', 'table-add-column-after', 'table-delete-column', 'table-delete'];
 
+/** The look at the caret, as last told to the app. */
+let look = null;
+
 function postState() {
   const all = toolbar.getSnapshot().commands;
   const state = { on: LOOKS.filter((id) => all[id]?.active), undo: all.undo?.disabled === false, redo: all.redo?.disabled === false };
   for (const id of VALUES) state[id] = all[id]?.value ?? null;
+  // The look of a word is known only when the word is finished. Until then it is the one it was begun with.
+  if (look && touch?.editor?.view?.composing) Object.assign(state, look);
+  else look = Object.fromEntries(['on', ...VALUES].map((id) => [id, state[id]]));
   state.table = all['table-delete']?.disabled === false;
   state.selected = toolbar.getSnapshot().context?.selectionEmpty === false;
   touch?.update();
@@ -86,6 +92,8 @@ function fitText(tries = 60) {
 }
 
 let width = window.innerWidth;
+document.addEventListener('compositionend', () => setTimeout(() => ready && !printing && postState()));
+
 window.addEventListener('resize', () => {
   // The phone has been turned.
   if (window.innerWidth !== width && touch && !touch.zoomed) fitText();

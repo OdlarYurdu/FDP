@@ -34,7 +34,8 @@ function createLooks() {
     if ((composing || opening) && changed) {
       if (!before) {
         const p = paragraph(oldState.doc, oldState.selection.from);
-        before = p && { ...p, chosen: chosen?.marks ?? oldState.storedMarks, opening };
+        const late = chosen?.since && Date.now() - chosen.since > 300;
+        before = p && { ...p, chosen: (late ? null : chosen?.marks) ?? oldState.storedMarks, opening };
       } else if (composing) before.opening = false;
       chosen = null;
       return null;
@@ -46,7 +47,11 @@ function createLooks() {
       if (tr) return tr;
     }
     if (storedMarks) chosen = selection.empty ? { marks: storedMarks, pos: selection.from } : null;
-    else if (changed || !selection.empty || selection.from !== chosen?.pos) chosen = null;
+    else if (changed || selection.to !== chosen?.pos) chosen = null;
+    // A keyboard may select the word at the caret just before it writes it anew. A person takes longer.
+    else if (!selection.empty) chosen.since ??= Date.now();
+    // Setting the look now would end the word that the keyboard has just taken.
+    else if (composing) chosen.since = 0;
     else return newState.tr.setStoredMarks(chosen.marks);
     return null;
   };
