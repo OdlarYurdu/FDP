@@ -921,6 +921,18 @@ class UiTest {
         return answer!!
     }
 
+    /** Like [until], for what only the page knows: its answer comes later, so the main thread must stay free. */
+    private fun untilPage(what: String, script: String) {
+        val end = SystemClock.uptimeMillis() + SLOW
+        while (ask(script) != "true") {
+            if (SystemClock.uptimeMillis() > end) {
+                shot("timeout")
+                throw AssertionError("Timed out: $what")
+            }
+            Thread.sleep(50)
+        }
+    }
+
     /**
      * The web view hands its connection only to the keyboard and to a class of this name, which its own tests use.
      * Writes like a phone keyboard: a word takes shape letter by letter and only then is finished.
@@ -931,7 +943,7 @@ class UiTest {
         fun write(word: String) {
             for (i in 1..word.length) {
                 keyboard.setComposingText(word.take(i), 1)
-                until("the letters ${word.take(i)} on the page", SLOW) { ask("[...document.querySelectorAll('.superdoc-page')].some(e => e.textContent.includes('${word.take(i)}'))") == "true" }
+                untilPage("the letters ${word.take(i)} on the page", "[...document.querySelectorAll('.superdoc-page')].some(e => e.textContent.includes('${word.take(i)}'))")
             }
             keyboard.commitText(word, 1)
             keyboard.commitText(" ", 1)
@@ -971,7 +983,7 @@ class UiTest {
             write("QWZDA")
         }
         shot("63-word-composed")
-        until("finished words", SLOW) { "QWZLAR QWZDA" in ask("fdp.touch.editor.state.doc.textContent") }
+        untilPage("finished words", "fdp.touch.editor.state.doc.textContent.includes('QWZLAR QWZDA')")
         assertTrue("FDPQWZLAR QWZDA " in ask("fdp.touch.editor.state.doc.textContent"))
         assertTrue(Regex("<w:i ?/>(?:(?!</w:r>).)*QWZLAR").containsMatchIn(wordText()))
         press(R.string.undo)

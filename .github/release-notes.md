@@ -1,4 +1,7 @@
-This version makes both ways of editing better.
+A free PDF and Word reader and editor for Android 12 and newer.
+
+## What's new
+Both ways of editing got better.
 
 **Like in Word**
 
@@ -13,3 +16,7 @@ This version makes both ways of editing better.
 - A line that gets longer goes on in the line below instead of running off the page.
 - A heading that grows no longer covers the text below it.
 - Text notes close to the right edge get a sensible width.
+
+## Which file?
+- **FDP-VERSION-arm64-v8a.apk** fits almost every phone
+- FDP-VERSION-universal.apk fits all devices but is larger
