@@ -457,6 +457,30 @@ class EngineTest {
         out.savedCopy().printed().let { assertTrue(it, it.contains("surface 𝑥𝑧 plane")) }
     }
 
+    /** Text that grows may get a little smaller, but it never covers what stands next to it. */
+    @Test fun growingTextStaysClearOfItsNeighbours() {
+        fun PdfSession.collisions() = text.lines(0).map { it.rect }.let { all ->
+            all.indices.sumOf { i ->
+                (i + 1 until all.size).count { j ->
+                    val a = all[i]
+                    val b = all[j]
+                    minOf(a.x1, b.x1) - maxOf(a.x0, b.x0) > 3 && minOf(a.y1, b.y1) - maxOf(a.y0, b.y0) > minOf(a.height, b.height) * 0.5f
+                }
+            }
+        }
+        val count = session(TestEnv.sample("formula.pdf")).run { text.lines(0).size }
+        for (i in 0 until count) for (whole in listOf(false, true)) {
+            val s = session(TestEnv.sample("formula.pdf"))
+            val before = s.collisions()
+            val line = s.text.lines(0)[i]
+            // The letters of a formula have no room for a sentence.
+            if (!whole && line.canEditParagraph || line.text.length < 20) continue
+            val target = if (whole) s.text.paragraph(line) else line
+            s.text.replace(target, target.text + " and some more words".repeat(6))
+            assertTrue("${target.text}: ${s.collisions()} > $before", s.collisions() <= before)
+        }
+    }
+
     @Test fun keepsRaisedAndLoweredLetters() {
         fun PdfSession.ink(find: String): Pair<Float, Float> {
             val r = search(0, find, SearchOptions(matchCase = true)).first().quads.first().bounds

@@ -124,7 +124,15 @@ class TextEditor internal constructor(private val session: PdfSession) {
         if (override.isEmpty && prefix == old.size && prefix == new.size) return
         val chars = restyle(old, new, override).drop(prefix)
         val start = if (prefix < old.size) onLine(old[prefix], line.direction) else endOf(old.last(), line.direction)
-        rewrite(page, line.glyphs.drop(prefix), old, old.getOrNull(prefix - 1), chars) { fonts ->
+        val letters = lettersFor(page, chars, old)
+        // A line on its own can wrap or shrink when it grows into something else.
+        if (block.size == 1 && line.isHorizontal && override.size == null) {
+            val end = start.x + chars.sumOf { advance(it, letters.measures).toDouble() }.toFloat()
+            if (end > roomRightOf(line, others(page, block), columnOf(page, block).right) + line.size * 0.1f) {
+                return replaceParagraph(page, block, newText, override)
+            }
+        }
+        rewrite(page, line.glyphs.drop(prefix), old, old.getOrNull(prefix - 1), chars, letters) { fonts ->
             // In a justified paragraph the line keeps ending at the margin.
             val spaces = chars.count { it.c == 32 }
             val justified = spaces > 0 && index < block.lastIndex && alignment(block) == Align.JUSTIFY
@@ -134,7 +142,20 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
     }
 
-    private fun replaceParagraph(page: Int, block: List<Line>, newText: String, override: StyleOverride) {
+    /** Everything written on the page outside of [block]. */
+    private fun others(page: Int, block: List<Line>): List<PRect> {
+        val own = block.map { it.rect }
+        return blocks(page).flatten().filter { it.text.isNotBlank() }.map { it.rect }.filter { it !in own }
+    }
+
+    /** How far to the right [line] may reach before it meets one of [others]; at most to [right]. */
+    private fun roomRightOf(line: Line, others: List<PRect>, right: Float): Float {
+        val next = others.filter { it.x0 > line.right - line.size * 0.1f && it.y0 < line.baseline && it.y1 > line.baseline - line.size * 0.5f }.minOfOrNull { it.x0 }
+        return if (next == null) right else minOf(right, maxOf(line.right, next - line.size * 0.2f))
+    }
+
+    /** @param entire lay out all lines again, also those above the change */
+    private fun replaceParagraph(page: Int, block: List<Line>, newText: String, override: StyleOverride, entire: Boolean = false) {
         val joined = join(block)
         val old = joined.glyphs
         val new = newText.codePoints().toArray()
@@ -142,7 +163,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         if (override.isEmpty && prefix == old.size && prefix == new.size) return
         // Lines above the change stay as they are. A change in the first word of a line can move that
         // word up, so then the line above is laid out again too.
-        val from = if (!override.isEmpty) 0 else joined.starts.indexOfLast { start ->
+        val from = if (entire || !override.isEmpty) 0 else joined.starts.indexOfLast { start ->
             start == 0 || start <= prefix && (start until minOf(prefix, old.size)).any { old[it].c == 32 }
         }
         val lines = block.drop(from)
@@ -156,10 +177,28 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val steps = block.map { it.baseline }.zipWithNext { a, b -> b - a }.sorted()
         val leading = (steps.getOrNull(steps.size / 2) ?: (oldSize * 1.2f)) * ((override.size ?: oldSize) / oldSize)
         val kept = block.take(from).flatMap { it.glyphs }.lastOrNull { it.isReal }
-        rewrite(page, lines.flatMap { it.glyphs }, old, kept, chars) { fonts ->
-            wrap(chars, fonts, right - firstLeft, right - bodyLeft).flatMapIndexed { i, row ->
-                val left = if (i == 0) firstLeft else bodyLeft
-                val free = right - left - row.width
+        val others = others(page, block)
+        val rights = lines.map { roomRightOf(it, others, right) }
+        val bottom = session.pageSize(page).y1
+        fun leftOf(row: Int) = if (row == 0) firstLeft else bodyLeft
+        fun rightOf(row: Int) = rights.getOrElse(row) { right }
+        fun baselineOf(row: Int) = if (override.size == null && row < lines.size) lines[row].baseline else lines.last().baseline + (row - lines.lastIndex) * leading
+        fun rows(fonts: Shapes, scale: Float) = wrap(chars, fonts, scale) { rightOf(it) - leftOf(it) }
+        /** Whether the rows that were not there before stay clear of everything else. */
+        fun fits(rows: List<Row>) = (lines.size until rows.size).all { i ->
+            val y = baselineOf(i)
+            y < bottom && others.none { it.x1 > leftOf(i) && it.x0 < leftOf(i) + rows[i].width && it.y1 > y - oldSize * 0.6f && it.y0 < y }
+        }
+        // Text that grows into what stands below gets a little smaller instead, like in a full text box.
+        fun scaleFor(fonts: Shapes) = if (override.size != null) 1f else SCALES.firstOrNull { fits(rows(fonts, it)) } ?: 1f
+        val letters = lettersFor(page, chars, old)
+        // Then all of its lines do, or it would look patched.
+        if (from > 0 && scaleFor(letters.measures) < 1f) return replaceParagraph(page, block, newText, override, entire = true)
+        rewrite(page, lines.flatMap { it.glyphs }, old, kept, chars, letters) { fonts ->
+            val scale = scaleFor(fonts)
+            rows(fonts, scale).flatMapIndexed { i, row ->
+                val left = leftOf(i)
+                val free = rightOf(i) - left - row.width
                 val spaces = row.chars.count { it.c == 32 }
                 // Kerning made the old line a little shorter than its letters add up to: take that from the spaces.
                 val squeeze = if (free < 0 && spaces > 0) free / spaces else 0f
@@ -169,7 +208,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                     Align.RIGHT -> left + free.coerceAtLeast(0f)
                     else -> left
                 }
-                place(fonts, row.chars, PPoint(x, if (override.size == null && i < lines.size) lines[i].baseline else lines.last().baseline + (i - lines.lastIndex) * leading), PPoint(1f, 0f), gap)
+                place(fonts, row.chars, PPoint(x, baselineOf(i)), PPoint(1f, 0f), gap, scale)
             }
         }
     }
@@ -376,15 +415,15 @@ class TextEditor internal constructor(private val session: PdfSession) {
     )
 
     private fun wrap(
-        chars: List<StyledChar>, fonts: Shapes, firstWidth: Float, width: Float,
+        chars: List<StyledChar>, fonts: Shapes, scale: Float, width: (row: Int) -> Float,
     ): List<Row> {
         val rows = ArrayList<Row>()
         var row = ArrayList<StyledChar>()
         var rowWidth = 0f
-        fun limit() = (if (rows.isEmpty()) firstWidth else width) * 1.015f + 0.5f
+        fun limit() = width(rows.size) * 1.015f + 0.5f
         fun flush(endsParagraph: Boolean) {
             val trimmed = row.dropLastWhile { it.c == 32 }
-            rows += Row(trimmed, trimmed.sumOf { advance(it, fonts).toDouble() }.toFloat(), endsParagraph)
+            rows += Row(trimmed, trimmed.sumOf { advance(it, fonts).toDouble() }.toFloat() * scale, endsParagraph)
             row = ArrayList()
             rowWidth = 0f
         }
@@ -398,13 +437,13 @@ class TextEditor internal constructor(private val session: PdfSession) {
             var end = i
             while (end < chars.size && chars[end].c != 32 && chars[end].c != '\n'.code) end++
             val word = chars.subList(i, end)
-            val wordWidth = word.sumOf { advance(it, fonts).toDouble() }.toFloat()
+            val wordWidth = word.sumOf { advance(it, fonts).toDouble() }.toFloat() * scale
             if (row.isNotEmpty() && rowWidth + wordWidth > limit()) flush(false)
             row.addAll(word)
             rowWidth += wordWidth
             while (end < chars.size && chars[end].c == 32) {
                 row.add(chars[end])
-                rowWidth += advance(chars[end], fonts)
+                rowWidth += advance(chars[end], fonts) * scale
                 end++
             }
             i = end
@@ -420,7 +459,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     /** Lays out one row from [start]; [gap] is added to the width of every space. */
     private fun place(
-        fonts: Shapes, chars: List<StyledChar>, start: PPoint, dir: PPoint, gap: Float = 0f,
+        fonts: Shapes, chars: List<StyledChar>, start: PPoint, dir: PPoint, gap: Float = 0f, scale: Float = 1f,
     ): List<Placement> {
         val result = ArrayList<Placement>()
         var pen = start
@@ -431,8 +470,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val ch = first
             if (ch != null && glyphs.isNotEmpty()) {
                 val style = ch.look.style
-                val origin = PPoint(at.x + dir.y * ch.rise, at.y - dir.x * ch.rise)
-                result += Placement(fonts[ch].resource, glyphs.toIntArray(), style.size, origin, dir, style.color, at.distanceTo(pen))
+                val origin = PPoint(at.x + dir.y * ch.rise * scale, at.y - dir.x * ch.rise * scale)
+                result += Placement(fonts[ch].resource, glyphs.toIntArray(), style.size * scale, origin, dir, style.color, at.distanceTo(pen))
             }
             glyphs.clear()
             at = pen
@@ -444,7 +483,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             // Fonts without a space glyph get a gap instead.
             if (shape.glyph == 0) emit()
             val isSpace = ch.c == 32
-            val step = advance(ch, fonts) + if (isSpace) gap else 0f
+            val step = advance(ch, fonts) * scale + if (isSpace) gap else 0f
             pen = PPoint(pen.x + dir.x * step, pen.y + dir.y * step)
             if (shape.glyph == 0) {
                 at = pen
@@ -460,14 +499,21 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     // ---- Writing ------------------------------------------------------------------------------
 
+    /** Where the letters of a new text come from. */
+    private inner class Letters(val needed: Map<TextStyle, Set<Int>>, val own: Map<TextStyle, OwnFont>) {
+        /** For trying a layout out: a font that is once added to the document cannot be taken back. */
+        val measures = Shapes(needed.mapValues { (style, letters) ->
+            val choose = chooser(style, letters, own[style])
+            val shapes = HashMap<Int, Shape>()
+            return@mapValues { c: Int -> shapes.getOrPut(c) { choose(c).let { Shape(it.font, "", it.glyph) } } }
+        })
+    }
+
     /**
      * @param sample text around the change, to judge whether the document's fonts can be used again
-     * @param kept the letter in front of the change when it is on the same line or paragraph
+     * @throws UnsupportedGlyphException when no available font has a needed letter
      */
-    private fun rewrite(
-        page: Int, remove: List<Glyph>, sample: List<Glyph>, kept: Glyph?, chars: List<StyledChar>,
-        layout: (Shapes) -> List<Placement>,
-    ) {
+    private fun lettersFor(page: Int, chars: List<StyledChar>, sample: List<Glyph>): Letters {
         val needed = chars.groupBy { it.look.style }.mapValues { (_, group) -> group.filter { it.c > 32 }.map { it.c }.toSet() }
         val looks = chars.associate { it.look.style to it.look }
         val printed = PrintedGlyphs()
@@ -483,7 +529,14 @@ class TextEditor internal constructor(private val session: PdfSession) {
         // Check before touching the document, so a missing letter never costs the user their text.
         val missing = needed.flatMap { (style, letters) -> letters.filter { chooser(style, letters, own[style])(it).glyph == 0 } }.distinct()
         if (missing.isNotEmpty()) throw UnsupportedGlyphException(missing.joinToString("") { String(Character.toChars(it)) })
+        return Letters(needed, own)
+    }
 
+    /** @param kept the letter in front of the change when it is on the same line or paragraph */
+    private fun rewrite(
+        page: Int, remove: List<Glyph>, sample: List<Glyph>, kept: Glyph?, chars: List<StyledChar>, letters: Letters,
+        layout: (Shapes) -> List<Placement>,
+    ) {
         session.edit("Edit text") { pdf ->
             val before = if (kept?.isReal == true) kept.origin else glyphBefore(page, remove.firstOrNull() ?: sample.last())
             removeGlyphs(page, remove)
@@ -491,9 +544,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 val pdfPage = session.pdfPage(page)
                 val writer = ContentWriter(pdf, pdfPage.`object`)
                 val toPdf = Affine.from(pdfPage.transform).inverted()
-                val fonts = Shapes(needed.mapValues { (style, letters) ->
-                    val font = own[style]?.takeIf { f -> writer.tryFont(f.font, letters = f.letters) != null }
-                    val choose = chooser(style, letters, font)
+                val fonts = Shapes(letters.needed.mapValues { (style, needed) ->
+                    val font = letters.own[style]?.takeIf { f -> writer.tryFont(f.font, letters = f.letters) != null }
+                    val choose = chooser(style, needed, font)
                     val shapes = HashMap<Int, Shape>()
                     return@mapValues { c: Int ->
                         shapes.getOrPut(c) {
@@ -630,6 +683,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
             "montserrat", "poppins", "ubuntu", "raleway", "oswald", "futura", "gotham", "carlito", "myriad", "aptos", "cmss",
         )
         val SERIF_NAMES = listOf("times", "serif", "roman", "georgia", "garamond", "cambria", "cmr", "minion", "palatino", "book", "caladea", "math", "stix")
+        /** How much smaller text may get to stay in its place. */
+        val SCALES = listOf(1f, 0.97f, 0.94f, 0.91f, 0.88f, 0.85f, 0.82f, 0.79f, 0.76f)
         /** FZ_STEXT_SYNTHETIC: not in the file, added by MuPDF. */
         const val SYNTHETIC = 4
         val LIST_ITEM = Regex("""^\s*([•◦‣▪■●○–—*-]|\(?(\d{1,3}|\p{L})[.)])\s""")
