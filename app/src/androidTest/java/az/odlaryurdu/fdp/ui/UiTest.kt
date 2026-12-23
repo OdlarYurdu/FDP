@@ -955,8 +955,10 @@ class UiTest {
     private fun wordText(): String {
         val file = File(target.cacheDir, "saved.docx")
         runBlocking(Dispatchers.Main) { assertTrue(app.word!!.snapshot(file)) }
-        return ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("word/document.xml")).readBytes().decodeToString() }
+        return textOf(file)
     }
+
+    private fun textOf(file: File) = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("word/document.xml")).readBytes().decodeToString() }
 
     /** The page answers a script. */
     private fun ask(script: String): String {
@@ -1213,7 +1215,10 @@ class UiTest {
         onMain { app.word!!.save(word) }
         until("saved", SLOW) { app.word!!.busy == null }
         assertFalse(onMain { app.word!!.isDirty })
-        assertTrue("salam" in wordText().lowercase())
+        // Nothing is left to keep safe, so the text is looked for in the file itself.
+        val file = File(target.cacheDir, "written.docx")
+        target.contentResolver.openInputStream(word)!!.use { from -> file.outputStream().use(from::copyTo) }
+        assertTrue("salam" in textOf(file).lowercase())
         onMain { app.closeWord(reopen = false) }
     }
 
