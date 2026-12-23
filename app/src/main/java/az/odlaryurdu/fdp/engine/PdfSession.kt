@@ -60,10 +60,14 @@ class PdfSession private constructor(
         }
     }
 
-    // One id per journal step, so "has unsaved changes" stays right after undo followed by new edits.
-    private val history = ArrayList<Long>()
+    /** A step of the history: [id] keeps "has unsaved changes" right after undo followed by new edits. */
+    private class Step(val id: Long, val createdObjects: IntRange)
+
+    private val history = ArrayList<Step>()
     private var nextStepId = 1L
     private var savedStepId = 0L
+
+    private val resources = pdf?.let(::Resources)
 
     init {
         pdf?.enableJournal()
@@ -77,7 +81,7 @@ class PdfSession private constructor(
 
     private fun currentStepId(): Long {
         val position = pdf?.undoRedoPosition() ?: 0
-        return if (position in 1..history.size) history[position - 1] else 0L
+        return if (position in 1..history.size) history[position - 1].id else 0L
     }
 
     internal fun markSaved() {
@@ -88,10 +92,13 @@ class PdfSession private constructor(
     internal fun <T> edit(label: String, block: (PDFDocument) -> T): T {
         val pdf = checkNotNull(pdf) { "Read-only document" }
         val before = pdf.undoRedoPosition()
+        val objects = pdf.countObjects()
         pdf.beginOperation(label)
         val result = try {
+            resources?.restore()
             block(pdf).also { pdf.endOperation() }
         } catch (e: Throwable) {
+            runCatching { resources?.keep(objects until pdf.countObjects()) }
             pdf.abandonOperation()
             dropCaches()
             throw e
@@ -99,7 +106,7 @@ class PdfSession private constructor(
         val after = pdf.undoRedoPosition()
         if (after != before) {
             while (history.size >= after) history.removeAt(history.lastIndex)
-            history.add(nextStepId++)
+            history.add(Step(nextStepId++, objects until pdf.countObjects()))
         }
         return result
     }
@@ -107,7 +114,8 @@ class PdfSession private constructor(
     fun undo() {
         if (!canUndo) return
         dropCaches()
-        pdf?.undo()
+        history.getOrNull(pdf!!.undoRedoPosition() - 1)?.let { resources?.keep(it.createdObjects) }
+        pdf.undo()
     }
 
     fun redo() {

@@ -132,13 +132,43 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 return replaceParagraph(page, block, newText, override)
             }
         }
+        val spaces = chars.count { it.c == 32 }
+        // In a justified paragraph the line keeps ending at the margin.
+        val justified = spaces > 0 && index < block.lastIndex && alignment(block) == Align.JUSTIFY
+        fun gap(fonts: Shapes) = ((line.right - start.x - chars.sumOf { advance(it, fonts).toDouble() }.toFloat()) / spaces)
+            .takeIf { justified && it > -line.size * 0.08f && it < line.size }
+        /** How much of the line there is room for: 1 when all of it fits. */
+        fun share(fonts: Shapes): Float {
+            if (!line.isHorizontal || gap(fonts) != null) return 1f
+            val width = chars.sumOf { advance(it, fonts).toDouble() }.toFloat()
+            val size = session.pageSize(page)
+            val column = columnOf(page, block)
+            val margin = size.x1 - (blocks(page).flatten().filter { it.isHorizontal && it.text.isNotBlank() }.minOf { it.left } - size.x0)
+            val right = when {
+                // A size chosen on purpose may go past the paragraph, but not off the page.
+                override.size != null -> size.x1 - line.size * 0.5f
+                column.align == Align.JUSTIFY -> roomRightOf(line, others(page, block), column.right) + line.size * 0.1f
+                // Lines of different lengths do not show where the text ends. The margins of a page are mostly alike.
+                else -> roomRightOf(line, others(page, block), maxOf(column.right, margin)) + line.size * 0.1f
+            }
+            return ((right - start.x) / width).coerceIn(0.1f, 1f)
+        }
+        if (block.size > 1 && override.isEmpty && share(letters.measures) < 1f) {
+            // What no longer fits goes on in the lines below.
+            val joined = join(block)
+            val next = joined.starts.getOrNull(index + 1)
+            val hyphenated = next != null && joined.glyphs[next - 1].c != 32
+            val text = StringBuilder()
+            joined.glyphs.take(joined.starts[index]).forEach { text.appendCodePoint(it.c) }
+            text.append(if (hyphenated) newText.trim().removeSuffix("-") else newText.trim())
+            if (next != null) {
+                if (!hyphenated || !newText.endsWith('-')) text.append(' ')
+                joined.glyphs.drop(next).forEach { text.appendCodePoint(it.c) }
+            }
+            return replaceParagraph(page, block, text.toString(), override)
+        }
         rewrite(page, line.glyphs.drop(prefix), old, old.getOrNull(prefix - 1), chars, letters) { fonts ->
-            // In a justified paragraph the line keeps ending at the margin.
-            val spaces = chars.count { it.c == 32 }
-            val justified = spaces > 0 && index < block.lastIndex && alignment(block) == Align.JUSTIFY
-            val free = line.right - start.x - chars.sumOf { advance(it, fonts).toDouble() }.toFloat()
-            val gap = if (justified) (free / spaces).takeIf { it > -line.size * 0.08f && it < line.size } else null
-            place(fonts, chars, start, line.direction, gap ?: 0f)
+            place(fonts, chars, start, line.direction, gap(fonts) ?: 0f, share(fonts))
         }
     }
 
@@ -190,7 +220,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             y < bottom && others.none { it.x1 > leftOf(i) && it.x0 < leftOf(i) + rows[i].width && it.y1 > y - oldSize * 0.6f && it.y0 < y }
         }
         // Text that grows into what stands below gets a little smaller instead, like in a full text box.
-        fun scaleFor(fonts: Shapes) = if (override.size != null) 1f else SCALES.firstOrNull { fits(rows(fonts, it)) } ?: 1f
+        fun scaleFor(fonts: Shapes) = if (override.size != null) 1f else SCALES.firstOrNull { fits(rows(fonts, it)) } ?: SCALES.last()
         val letters = lettersFor(page, chars, old)
         // Then all of its lines do, or it would look patched.
         if (from > 0 && scaleFor(letters.measures) < 1f) return replaceParagraph(page, block, newText, override, entire = true)
@@ -243,7 +273,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val left = lines.minOfOrNull { it.left } ?: first.left
             val right = lines.maxOfOrNull { it.right } ?: own
             val centered = abs((first.left + own) - (left + right)) < first.size && first.left - left > first.size * 2
-            return if (centered) Column(left, right, Align.CENTER) else Column(first.left, maxOf(own, right), Align.LEFT)
+            return if (centered) Column(left, right, Align.CENTER) else Column(first.left, maxOf(own, right, session.pageSize(page).run { x1 - (left - x0) }), Align.LEFT)
         }
         val align = alignment(block)
         if (align == Align.CENTER || align == Align.RIGHT) return Column(block.minOf { it.left }, own, align)
@@ -686,7 +716,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         )
         val SERIF_NAMES = listOf("times", "serif", "roman", "georgia", "garamond", "cambria", "cmr", "minion", "palatino", "book", "caladea", "math", "stix")
         /** How much smaller text may get to stay in its place. */
-        val SCALES = listOf(1f, 0.97f, 0.94f, 0.91f, 0.88f, 0.85f, 0.82f, 0.79f, 0.76f)
+        val SCALES = listOf(1f, 0.97f, 0.94f, 0.91f, 0.88f, 0.85f, 0.82f, 0.79f, 0.76f, 0.7f, 0.64f, 0.58f, 0.52f)
         /** FZ_STEXT_SYNTHETIC: not in the file, added by MuPDF. */
         const val SYNTHETIC = 4
         val LIST_ITEM = Regex("""^\s*([•◦‣▪■●○–—*-]|\(?(\d{1,3}|\p{L})[.)])\s""")

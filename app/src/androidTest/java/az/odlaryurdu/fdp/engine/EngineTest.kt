@@ -348,6 +348,19 @@ class EngineTest {
         assertEquals(4, s.text.lines(0).map { it.rect.centerY.toInt() / 9 }.distinct().size)
     }
 
+    @Test fun aLineThatGrowsGoesOnBelow() {
+        val s = session(textPdf(List(4) { "Every line of this paragraph ends at about the same place on the page$it" } + "and the last is short."))
+        val right = s.text.lines(0).maxOf { it.rect.x1 }
+        val words = s.plainText(0).split(Regex("\\s+")).filter { it.isNotEmpty() }
+        s.editLine("page1", { "$it, and here are many more words that do not fit in there any more" })
+        val lines = s.text.lines(0)
+        assertTrue(lines.joinToString { "${it.rect}" }, lines.all { it.rect.x1 <= right + 3f })
+        assertEquals(words.size + 14, s.plainText(0).split(Regex("\\s+")).count { it.isNotEmpty() })
+        // A larger or bolder line has no line below to go on in, but it stays on the page.
+        s.editLine("page0", { it }, StyleOverride(size = 24f))
+        assertTrue(s.text.lines(0).all { it.rect.x1 <= 595f })
+    }
+
     @Test fun deletesLineAndAppliesStyle() {
         val s = session(textPdf(listOf("Keep me", "Delete me", "Style me")))
         s.editLine("Delete", { "" })
@@ -651,6 +664,38 @@ class EngineTest {
         s.editLine("One", { "Three" })
         assertTrue(s.isDirty)
         assertEquals("Three", s.savedCopy().plainText(0).trim())
+    }
+
+    /** MuPDF remembers fonts and pictures it has added, also those that an undo has taken out of the document again. */
+    @Test fun whatWasUndoneCanBeAddedAgain() {
+        val picture = jpeg()
+        val at = PPoint(300f, 500f)
+        val steps = mapOf<String, (PdfSession) -> Unit>(
+            "line" to { s -> s.text.lines(0).first().let { s.text.replace(it, "Şəhərin ölçüsü") } },
+            "text" to { s -> s.annotations.addFreeText(0, at, "Şəhər", style) },
+            "stamp" to { s -> s.annotations.addStamp(0, "Approved", at) },
+            "picture" to { s -> s.annotations.addImage(0, picture, at, 0.3f) },
+            "page" to { s -> s.pages.insertImages(0, listOf(picture)) },
+        )
+        for ((name, step) in steps) {
+            val s = session(textPdf(listOf("Hello world", "Second line")))
+            val before = s.pixels(0)
+            step(s)
+            val after = s.pixels(0)
+            assertFalse(name, before.contentEquals(after))
+            repeat(2) {
+                s.undo()
+                assertArrayEquals(name, before, s.pixels(0))
+                step(s)
+                assertArrayEquals("$name again", after, s.pixels(0))
+            }
+            s.undo()
+            s.redo()
+            assertArrayEquals("$name redone", after, s.pixels(0))
+            val saved = s.savedCopy()
+            assertEquals(name, s.plainText(0), saved.plainText(0))
+            assertTrue(name, saved.pixels(0).zip(after.asIterable()).count { (a, b) -> (0..16 step 8).any { abs((a shr it and 255) - (b shr it and 255)) > 24 } } < 20)
+        }
     }
 
     @Test fun savesLongOutlines() {
