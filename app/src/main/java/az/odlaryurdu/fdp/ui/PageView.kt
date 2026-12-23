@@ -298,6 +298,7 @@ private class Motion(
     private fun land(row: Int) = if (row == vp.row) vp.swipe = 0f else vp.showRow(row)
 
     fun finishSwipe(vx: Float) {
+        android.util.Log.i("FDP-turn", "finish vx=$vx swipe=${vp.swipe} row=${vp.row}")
         val shift = vp.swipe
         val other = neighbour(shift)
         val onward = if (shift < 0) -vx else vx
@@ -374,6 +375,7 @@ private class PageGestures(
     suspend fun AwaitPointerEventScope.run() {
         val down = awaitFirstDown(requireUnconsumed = false)
         val wasMoving = motion.moving
+        android.util.Log.i("FDP-turn", "down late=${currentTime() - down.uptimeMillis} row=${vp.row} swipe=${vp.swipe}")
         val speed = motion.speed
         motion.stop()
         motion.moving = true
@@ -382,6 +384,7 @@ private class PageGestures(
             val handled = selectionHandle(down) || annotHandle(down) || drawing(down)
             if (!handled) panOrTap(down, wasMoving, speed)
         } finally {
+            android.util.Log.i("FDP-turn", "end row=${vp.row} swipe=${vp.swipe}")
             if (!motion.isAnimating) motion.moving = false
         }
     }
@@ -521,12 +524,14 @@ private class PageGestures(
             val e = try {
                 withTimeout((deadline - (currentTime() - down.uptimeMillis)).coerceAtLeast(1)) { awaitPointerEvent() }
             } catch (_: PointerEventTimeoutCancellationException) {
+                android.util.Log.i("FDP-turn", "LONG at ${currentTime() - down.uptimeMillis}")
                 longPress(down)
                 return
             }
             if (e.changes.count { it.pressed } > 1) return transform(e)
             val c = e.changes.firstOrNull { it.id == down.id } ?: return
             tracker.addPointerInputChange(c)
+            android.util.Log.i("FDP-turn", "ev t=${c.uptimeMillis - down.uptimeMillis} x=${c.position.x} hist=${c.historical.size} pressed=${c.pressed} used=${c.isConsumed} late=${currentTime() - c.uptimeMillis}")
             moved = c.position - down.position
             if (!c.pressed) {
                 // A touch that stops the scrolling is not meant as a tap.
@@ -545,6 +550,7 @@ private class PageGestures(
             }
             val c = e.changes.firstOrNull { it.id == down.id } ?: break
             tracker.addPointerInputChange(c)
+            android.util.Log.i("FDP-turn", "ev t=${c.uptimeMillis - down.uptimeMillis} x=${c.position.x} hist=${c.historical.size} pressed=${c.pressed} used=${c.isConsumed} late=${currentTime() - c.uptimeMillis}")
             if (!c.pressed) break
             pan(c.positionChange(), c.position.y)
             c.consume()
