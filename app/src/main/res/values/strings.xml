@@ -159,6 +159,7 @@
     <string name="msg_pages_added">Pages added: %1$d</string>
     <string name="msg_redacted">Redacted content has been removed</string>
     <string name="msg_save_first">Save a copy with “Save as” first</string>
+    <string name="msg_saved_open">Saved without a password: anyone can open this copy</string>
     <string name="msg_saved">Saved</string>
     <string name="msg_scan_needs_ocr">This page is a picture. Run “Recognize text” to search and copy it.</string>
     <string name="msg_up_to_date">You have the latest version</string>

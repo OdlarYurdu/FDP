@@ -263,11 +263,12 @@ class WordModel(
             withContext(Dispatchers.IO) { files.write(file, to) }
             uri = to
             savedAs = to
+            val wasProtected = protected
             protected = false
             title = withContext(Dispatchers.IO) { files.displayName(to) }
             if (changes == before) isDirty = false
             onSaved()
-            say(R.string.msg_saved)
+            say(if (wasProtected) R.string.msg_saved_open else R.string.msg_saved)
             then()
         } finally {
             file.delete()

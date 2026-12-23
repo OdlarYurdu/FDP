@@ -158,6 +158,7 @@
     <string name="msg_pages_added">Əlavə olunan səhifələr: %1$d</string>
     <string name="msg_redacted">Gizlədilən məzmun silindi</string>
     <string name="msg_save_first">Əvvəlcə “Fərqli saxla” ilə surət saxlayın</string>
+    <string name="msg_saved_open">Parolsuz saxlanıldı: bu nüsxəni hər kəs aça bilər</string>
     <string name="msg_saved">Saxlanıldı</string>
     <string name="msg_scan_needs_ocr">Bu səhifə şəkildir. Axtarış və kopyalama üçün “Mətni tanı” alətini işə salın.</string>
     <string name="msg_up_to_date">Sizdə ən son versiyadır</string>
