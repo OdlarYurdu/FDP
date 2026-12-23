@@ -14,10 +14,12 @@ jobs:
       matrix:
         api: [35]
         locale: [az]
-        n: [1, 2, 3, 4, 5]
-        gpu: [swiftshader_indirect, swangle_indirect]
+        n: [old, new]
+        gpu: [swangle_indirect]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - if: matrix.n == 'old'
+        run: git fetch --depth 1 origin d9110674c7ea583376915e8de49ecc057cf21809 && git checkout FETCH_HEAD -- app/src/main/java/az/odlaryurdu/fdp/ui/PageView.kt
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
