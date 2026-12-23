@@ -37,7 +37,8 @@ function put(tex) {
 
 function key(content, name, act, repeat = false) {
   const b = document.createElement('button');
-  b.innerHTML = content;
+  // Only the name of the key is read aloud, not each sign of its picture as well.
+  b.innerHTML = `<span class="face" aria-hidden="true">${content}</span>`;
   b.setAttribute('aria-label', name.replace(/\\square ?/g, '□'));
   let timer = 0;
   const stop = () => { clearTimeout(timer); timer = 0; };
