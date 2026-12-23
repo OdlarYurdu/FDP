@@ -152,7 +152,10 @@ object ScanMath {
                 if (c.lines[it].real) endsAt(slopes, c.lines[it], a, b) else reachesBorder(map, c.lines[it], a, b)
             } }
         val best = pick(whole = true) ?: pick(whole = false) ?: return null
-        return best.q.map { PPoint(((it.x + 0.5f) / w).coerceIn(0f, 1f), ((it.y + 0.5f) / h).coerceIn(0f, 1f)) }
+        // A hair inside the edge, so that no strip of the desk is left around the page.
+        val l = best.lines.map { if (it.real) Line(it.nx, it.ny, it.d + 1.2f) else it }
+        val inner = List(4) { i -> l[(i + 3) % 4].meet(l[i]) ?: best.q[i] }
+        return inner.map { PPoint(((it.x + 0.5f) / w).coerceIn(0f, 1f), ((it.y + 0.5f) / h).coerceIn(0f, 1f)) }
     }
 
     private const val EDGE = 0.035f

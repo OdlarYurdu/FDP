@@ -90,6 +90,16 @@ class ImagesTest {
         }
     }
 
+    @Test fun leavesNoStripOfTheDesk() {
+        val flat = Images.straighten(photo(), Images.findPaper(photo()))
+        val dark = (0 until 200).sumOf { k ->
+            val x = (flat.width - 1) * k / 199
+            val y = (flat.height - 1) * k / 199
+            listOf(flat.getPixel(x, 1), flat.getPixel(x, flat.height - 2), flat.getPixel(1, y), flat.getPixel(flat.width - 2, y)).count { Color.red(it) < 150 }
+        }
+        assertTrue("$dark of 800 points at the edge show the desk", dark < 24)
+    }
+
     @Test fun flattensAndCleansTheSheet() {
         val flat = Images.straighten(photo(), corners)
         assertTrue("${flat.width}x${flat.height}", flat.height > flat.width)
