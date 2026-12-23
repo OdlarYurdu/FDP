@@ -27,6 +27,33 @@ Liberation Fonts 2
   with Reserved Font Name Liberation.
   SIL Open Font License 1.1
 
+Carlito
+  Copyright 2013 The Carlito Project Authors
+  (https://github.com/googlefonts/carlito)
+  SIL Open Font License 1.1
+
+Caladea
+  Copyright 2012 The Caladea Project Authors
+  (https://github.com/huertatipografica/Caladea)
+  SIL Open Font License 1.1
+
+SuperDoc 1.47.7 - editor for Word documents
+  Copyright (C) Harbour Enterprises, Inc.
+  GNU Affero General Public License 3.0
+  https://github.com/superdoc-dev/superdoc
+  How it is built into FDP: folder "word" of the source code.
+  It includes
+  - under the MIT License (text below): Vue, Pinia, ProseMirror, Yjs
+    with y-prosemirror, y-protocols, y-websocket and lib0, Hocuspocus,
+    JSZip, pako, Konva, tippy.js, Popper, lodash, eventemitter3, uuid,
+    he, color2k, parse5, xml-js, utif2, extend, ret, w3c-keyname,
+    unified, remark, rehype, micromark, mdast, hast, unist and vfile
+    utilities, @lifeomic/attempt
+  - under the BSD licenses: entities, safe-regex2
+  - under the ISC License: sax, @ungap/structured-clone
+  - icons of Font Awesome Free, Copyright 2025 Fonticons, Inc.,
+    CC BY 4.0, https://fontawesome.com/license/free
+
 AndroidX, Jetpack Compose, Material Components and Icons
   Copyright The Android Open Source Project
   Apache License 2.0
@@ -37,6 +64,29 @@ Kotlin and kotlinx.coroutines
 
 The structure of the user interface follows Okular, the document
 viewer by KDE. No code or artwork of Okular is included.
+
+============================================================
+MIT License
+-----------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ============================================================
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

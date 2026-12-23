@@ -6,6 +6,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Writes the content as a Word document (WordprocessingML in a ZIP file). */
@@ -107,7 +108,7 @@ internal class DocxWriter(private val content: WordContent, private val title: S
     }
 
     /** [properties] belong to the section that ends here; Word keeps them in its last paragraph. */
-    private fun blocks(blocks: List<Block>, end: Boolean, properties: String? = null) {
+    private fun blocks(blocks: List<Block>, end: Boolean, properties: String? = null, keep: Boolean = false) {
         var columnBreak = false
         blocks.forEachIndexed { i, b ->
             val next = blocks.getOrNull(i + 1)
@@ -115,7 +116,7 @@ internal class DocxWriter(private val content: WordContent, private val title: S
             when (b) {
                 is ColumnBreak -> columnBreak = true
                 is ParagraphBlock -> {
-                    paragraph(b, after = (next as? TableBlock)?.before ?: 0f, columnBreak, if (last) properties else null, keep = belongs(b, next))
+                    paragraph(b, after = (next as? TableBlock)?.before ?: 0f, columnBreak, if (last) properties else null, keep = keep || belongs(b, next))
                     columnBreak = false
                 }
                 is TableBlock -> {
@@ -130,9 +131,10 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         if (blocks.lastOrNull() is ColumnBreak || blocks.isEmpty()) spacer(properties = properties)
     }
 
-    /** The name above a picture, and a picture with the text below it, must not end up on two pages. */
+    /** The name above a picture or a table, and a picture with the text below it, must not end up on two pages. */
     private fun belongs(b: ParagraphBlock, next: Block?): Boolean {
         fun pictures(p: ParagraphBlock) = p.runs.any { it is PictureRun && it.float == null && it.drop == 0f } && p.text.isBlank()
+        if (next is TableBlock) return b.lineCount < 4 && !pictures(b)
         return next is ParagraphBlock && !next.startsPage && (pictures(b) && next.lineCount < 6 || b.lineCount == 1 && !pictures(b) && pictures(next))
     }
 
@@ -271,7 +273,10 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         x.append("""<w:tbl><w:tblPr><w:tblW w:w="${twips(t.columns.sum())}" w:type="dxa"/><w:tblInd w:w="${twips(t.left)}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${twips(t.margin)}" w:type="dxa"/><w:right w:w="${twips(t.margin)}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>""")
         t.columns.forEach { x.append("""<w:gridCol w:w="${twips(it)}"/>""") }
         x.append("</w:tblGrid>")
+        // A small table stays on one page. In a large one at least the first rows do, so that its head is not left alone.
+        val together = if (t.rows.sum() < SMALL_TABLE) t.rows.lastIndex else min(3, t.rows.lastIndex)
         for (r in t.rows.indices) {
+            val keep = r < together
             x.append("""<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${twips(t.rows[r])}" w:hRule="atLeast"/></w:trPr>""")
             for (c in t.cells.filter { r in it.row until it.row + it.rows }.sortedBy { it.column }) {
                 x.append("""<w:tc><w:tcPr><w:tcW w:w="${twips((c.column until c.column + c.columns).sumOf { t.columns[it].toDouble() }.toFloat())}" w:type="dxa"/>""")
@@ -284,10 +289,10 @@ internal class DocxWriter(private val content: WordContent, private val title: S
                 c.background?.let { x.append("""<w:shd w:val="clear" w:color="auto" w:fill="${hex(it)}"/>""") }
                 if (c.middle) x.append("<w:vAlign w:val=\"center\"/>")
                 x.append("</w:tcPr>")
-                if (r == c.row && c.blocks.isNotEmpty()) blocks(c.blocks, end = true) else {
+                if (r == c.row && c.blocks.isNotEmpty()) blocks(c.blocks, end = true, keep = keep) else {
                     // Empty cells must not make a low row higher.
                     val size = (t.rows[r] / 1.3f).coerceIn(1f, content.body.size)
-                    x.append("""<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="${(size * 2).roundToInt()}"/></w:rPr></w:pPr></w:p>""")
+                    x.append("""<w:p><w:pPr>${if (keep) "<w:keepNext/>" else ""}<w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="${(size * 2).roundToInt()}"/></w:rPr></w:pPr></w:p>""")
                 }
                 x.append("</w:tc>")
             }
@@ -331,6 +336,9 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         private const val TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml"
         private const val NAMESPACES = """xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="$OFFICE/relationships" xmlns:wp="$DRAWING/wordprocessingDrawing""""
         private val LINKS = listOf("http://", "https://", "mailto:")
+
+        /** Points; about a third of a page. */
+        private const val SMALL_TABLE = 260f
 
         private fun twips(points: Float) = (points * 20).roundToInt()
         private fun emu(points: Float) = (points * 12700).roundToInt()

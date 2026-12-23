@@ -2,7 +2,7 @@
 
 **Android üçün sadə, pulsuz və açıq mənbəli PDF oxuyucu və redaktor.** Quruluşu [Okular](https://okular.kde.org/)-dan, görünüşü Material 3-dən gəlir. Android 12 və yuxarı.
 
-Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet yalnız GitHub-da yeni versiya olub-olmadığını yoxlamaq və onu yükləmək üçün istifadə olunur (parametrlərdən söndürülür).
+Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet yalnız GitHub-da yeni versiya olub-olmadığını yoxlamaq və onu yükləmək üçün istifadə olunur (parametrlərdən söndürülür). Tətbiq GitHub-dan başqa heç bir ünvana etibar etmir (`res/xml/network.xml`), Word redaktorunun isə şəbəkəyə çıxışı ümumiyyətlə yoxdur.
 
 *English summary [below](#english).*
 
@@ -15,6 +15,11 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - 9 rəng rejimi (gecə, OLED qarası, sepiya, yüksək kontrast və s.), OLED tema, kənarların kəsilməsi
 - Səsli oxu, təqdimat rejimi (ekranda çəkməklə), çap
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
+
+**Word (DOCX)**
+- DOCX fayllar PDF kimi, səhifə-səhifə oxunur
+- Word kimi redaktə: stillər, şrift ölçüsü, rəng, düzləndirmə, siyahılar, cədvəllər, şəkillər, keçidlər; DOCX və ya PDF kimi saxlamaq
+- PDF → Word: abzaslar, başlıqlar, siyahılar, cədvəllər, sütunlar, kolontitullar və şəkillər; PDF-in özü dəyişmir
 
 **Redaktə (PDF)**
 - Çap olunmuş mətni dəyişmək: sətir və ya bütün abzas; şrift, ölçü, rəng, düzləndirmə saxlanılır, abzas yenidən axıdılır
@@ -30,6 +35,8 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 
 ## Məhdudiyyətlər
 
+- PDF → Word mətnin rahat redaktəsi üçündür: sətir və səhifə sonları bir qədər sürüşə, mürəkkəb səhifə quruluşu sadələşə bilər. Diaqram və düsturlar şəkil kimi keçir. Skan olunmuş sənəddə əvvəlcə mətn tanınmalıdır.
+- Word redaktoru Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; OCR onları axtarılan edir.
 - Sağdan sola yazılan (ərəb, ibrani) çap mətninin redaktəsi dəstəklənmir.
@@ -73,18 +80,26 @@ Testlər:
 | Paket | Nədir |
 |---|---|
 | `engine` | MuPDF üzərində PDF işi: mətn redaktəsi, qeydlər, formalar, səhifələr, saxlama. Android ekranından asılı deyil |
+| `engine/word` | PDF səhifəsindən Word sənədi: abzas, cədvəl və sütunların tapılması, DOCX yazılması. Saf Kotlin |
+| `word` | Word redaktorunun ekrana və PDF-ə bağlanması |
 | `reader` | Açıq sənədin vəziyyəti, səhifə düzülüşü, çəkim, OCR, səsli oxu, şəkil emalı |
 | `data` | Ayarlar, son fayllar, faylların oxunub-yazılması |
 | `ui` | Jetpack Compose ekranları |
+
+Redaktorun veb hissəsi (`word/` qovluğu, [SuperDoc](https://github.com/superdoc-dev/superdoc)) hazır şəkildə `assets/word`-dədir. Dəyişəndə yenidən yığılır:
+
+```bash
+cd word && npm ci && node build.mjs
+```
 
 MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün mühərrik işi `reader/Engine.kt`-dəki tək axında gedir.
 
 ## Lisenziya
 
-[AGPL-3.0](LICENSE), çünki [MuPDF](https://mupdf.com/) bu lisenziya ilədir. İstifadə olunan digər işlər: [NOTICES.txt](app/src/main/assets/NOTICES.txt).
+[AGPL-3.0](LICENSE), çünki [MuPDF](https://mupdf.com/) və SuperDoc bu lisenziya ilədir. İstifadə olunan digər işlər: [NOTICES.txt](app/src/main/assets/NOTICES.txt).
 
 ## English
 
-FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them, which can be switched off.
+FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them, which can be switched off. No other address is trusted, and the Word editor has no network access at all.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

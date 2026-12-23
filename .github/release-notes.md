@@ -1,10 +1,11 @@
-A free PDF reader and editor for Android 12 and newer.
+A free PDF and Word reader and editor for Android 12 and newer.
 
 ## What's new
-- Scrolling is much smoother: pages are prepared far ahead, with support for 90 and 120 Hz screens
-- Scans keep the picture intact: paper is found more precisely, ordinary photos are left alone
-- New OLED theme with true black, and black pages for reading
-- FDP now tells you about new versions when it starts and installs them if you agree
+- Word documents: open DOCX files like a PDF and edit them like in Word
+- Turn a PDF into a Word document with paragraphs, lists, tables and pictures, edit it and save it as DOCX or PDF
+- Trim margins now works on coloured pages and scans; Right to left says when it applies
+- New logo and colours; tap anywhere on a theme to choose it
+- Safer: FDP can connect to GitHub for updates and to nothing else
 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone

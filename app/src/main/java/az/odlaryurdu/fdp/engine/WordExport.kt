@@ -49,13 +49,14 @@ class WordExport(private val folder: File) : Closeable {
 
     fun add(session: PdfSession, index: Int) {
         val page = session.page(index)
-        val text = page.toStructuredText("preserve-whitespace,preserve-images,vectors,collect-styles")
+        val text = page.toStructuredText("preserve-whitespace,preserve-images,collect-styles")
         try {
             val walker = Walker()
             text.walk(walker)
             val bounds = page.bounds
+            val shapes = shapes(page)
             val source = SourcePage(
-                bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, walker.lines, walker.vectors,
+                bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, walker.lines, shapes,
                 walker.images.map { (box, matrix, image) -> SourceImage(box) { load(image, matrix) } },
                 page.links.orEmpty().mapNotNull { l -> l.uri?.takeIf { l.isExternal }?.let { SourceLink(l.bounds.toPRect(), it) } },
                 walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) },
@@ -72,6 +73,26 @@ class WordExport(private val folder: File) : Closeable {
     override fun close() {
         folder.listFiles()?.forEach { it.delete() }
         folder.delete()
+    }
+
+    private fun shapes(page: Page): List<SourceVector> {
+        val device = DrawnShapes()
+        try {
+            page.run(device, Matrix(), null)
+            device.close()
+        } finally {
+            device.destroy()
+        }
+        // A gradient becomes an area of its middle colour, so that white text on it stays readable.
+        val shades = device.shades.distinct().filter { it.width > 3 && it.height > 3 }.take(MAX_SHADES).mapNotNull { box ->
+            val scale = 6f / max(box.width, box.height)
+            draw(page, box, scale) { pix ->
+                val s = pix.samples
+                fun mean(k: Int) = (k until s.size step 3).sumOf { s[it].toInt() and 255 } / (s.size / 3)
+                SourceVector(box, (mean(0) shl 16) or (mean(1) shl 8) or mean(2), stroked = false, rectangle = true)
+            }
+        }
+        return shades + device.vectors
     }
 
     // ---- Pictures -----------------------------------------------------------------------------
@@ -92,8 +113,9 @@ class WordExport(private val folder: File) : Closeable {
         }
     }
 
-    private fun render(page: Page, box: PRect): Picture? {
-        val scale = min(SCALE, sqrt(MAX_PIXELS / max(1f, box.width * box.height)))
+    private fun render(page: Page, box: PRect): Picture? = draw(page, box, min(SCALE, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), ::encode)
+
+    private fun <T> draw(page: Page, box: PRect, scale: Float, use: (Pixmap) -> T): T? {
         val x0 = (box.x0 * scale).toInt()
         val y0 = (box.y0 * scale).toInt()
         val w = (box.width * scale).toInt()
@@ -106,7 +128,7 @@ class WordExport(private val folder: File) : Closeable {
             page.run(device, Matrix(scale, scale), null)
             device.close()
             device.destroy()
-            encode(pix)
+            use(pix)
         } finally {
             pix.destroy()
         }
@@ -126,7 +148,6 @@ class WordExport(private val folder: File) : Closeable {
 
     private class Walker : StructuredTextWalker {
         val lines = ArrayList<List<SourceChar>>()
-        val vectors = ArrayList<SourceVector>()
         val images = ArrayList<Triple<PRect, Matrix, Image>>()
         val turned = ArrayList<PRect>()
         var hidden = 0
@@ -169,12 +190,8 @@ class WordExport(private val folder: File) : Closeable {
             if (bbox != null && transform != null && image != null) images += Triple(bbox.toPRect(), transform, image)
         }
 
-        override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) {
-            // Invisible areas only make room.
-            if (bbox == null || info == null || argb ushr 24 == 0) return
-            vectors += SourceVector(bbox.toPRect(), argb and 0xFFFFFF, info.isStroked, info.isRectangle)
-        }
-
+        /** Must never be called, see [DrawnShapes]. */
+        override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
         override fun beginTextBlock(bbox: Rect?, flags: Int) = Unit
         override fun endTextBlock() = Unit
         override fun beginStruct(standard: String?, raw: String?, index: Int) = Unit
@@ -187,5 +204,6 @@ class WordExport(private val folder: File) : Closeable {
         const val STROKED = 32
         const val SCALE = 200f / 72f
         const val MAX_PIXELS = 6_000_000f
+        const val MAX_SHADES = 12
     }
 }
