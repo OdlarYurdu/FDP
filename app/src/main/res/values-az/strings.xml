@@ -216,6 +216,8 @@
     <string name="search_list">Siyahı</string>
     <string name="search_regex">Müntəzəm ifadə</string>
     <string name="security_none">Parol yoxdur</string>
+    <string name="theme_oled">OLED (tam qara)</string>
+    <string name="mode_black">Qara (OLED)</string>
     <string name="select_all">Hamısını seç</string>
     <string name="select_page">Səhifəni seç</string>
     <string name="selected_n">Seçilib: %1$d</string>

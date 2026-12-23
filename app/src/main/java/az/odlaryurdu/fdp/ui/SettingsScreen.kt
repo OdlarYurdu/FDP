@@ -90,6 +90,7 @@ private fun ThemeMode.label() = when (this) {
     ThemeMode.SYSTEM -> R.string.theme_system
     ThemeMode.LIGHT -> R.string.theme_light
     ThemeMode.DARK -> R.string.theme_dark
+    ThemeMode.OLED -> R.string.theme_oled
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

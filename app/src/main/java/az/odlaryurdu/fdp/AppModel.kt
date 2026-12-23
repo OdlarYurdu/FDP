@@ -3,7 +3,6 @@ package az.odlaryurdu.fdp
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
@@ -20,8 +19,8 @@ import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.reader.Ocr
 import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.reader.ScanSession
 import az.odlaryurdu.fdp.reader.Speech
-import az.odlaryurdu.fdp.ui.ScannedPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -122,7 +121,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun togglePin(entry: LibraryEntry) = library.update(entry.uri, entry.title) { it.copy(pinned = !it.pinned) }
 
     /** Creates a document in the app's own folder and opens it. */
-    private fun create(title: String, build: (File) -> Unit) {
+    private fun create(title: String, done: () -> Unit = {}, build: (File) -> Unit) {
         if (opening) return
         opening = true
         viewModelScope.launch {
@@ -132,6 +131,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val work = files.newWorkFile(file.name)
                 withContext(Dispatchers.IO) { file.copyTo(work) }
                 show(file.toUri(), file.name, work, unsaved = false)
+                done()
             } catch (e: Exception) {
                 messages.trySend(Message(R.string.msg_failed, e.message.orEmpty()))
             } finally {
@@ -146,17 +146,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         PageEditor.createFromImages(sources.map { Images.forPdf(files.readBytes(it)) }, file)
     }
 
-    fun createFromPictures(title: String, pictures: List<ByteArray>) = create(title) { PageEditor.createFromImages(pictures, it) }
+    /** Turns the scanned pages into a document. They are given up only once it exists. */
+    fun createFromScan(title: String, pictures: List<ByteArray>) = create(title, scan::clear) { PageEditor.createFromImages(pictures, it) }
 
     // ---- Scanning -----------------------------------------------------------------------------
 
-    /** Pages photographed so far; they outlive screen rotation and the trip to the camera. */
-    val scan = mutableStateListOf<ScannedPage>()
-    var pendingPhoto: Uri? = null
+    val scan = ScanSession(File(app.filesDir, "scan"))
 
-    fun clearScan() {
-        scan.forEach { it.file.delete() }
-        scan.clear()
+    /** After the system has ended the app behind the camera, the photo must find its way back. */
+    fun returnFromCamera() {
+        if (scan.pendingPhoto != null) screen = Screen.SCAN
     }
 
     // ---- Recovery -----------------------------------------------------------------------------

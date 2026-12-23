@@ -10,6 +10,8 @@ import android.graphics.Point
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Log
+import android.view.Choreographer
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -198,6 +200,64 @@ class UiTest {
         device.pressBack()
     }
 
+    /** Scrolling must never show empty paper, however fast it goes. */
+    @Test fun scrollsWithoutGaps() {
+        val long = File(target.cacheDir, "long.pdf")
+        runBlocking(Engine.dispatcher) {
+            val demo = demoFile()
+            PdfSession.open(demo, fonts = BundledFonts(target)).run {
+                repeat(9) { pages.insertDocument(pageCount, demo) }
+                saver.save(long)
+                close()
+            }
+        }
+        open(long, "Uzun.pdf")
+        assertEquals(110, onMain { model.pageCount })
+        device.waitForIdle(3000)
+
+        var frames = 0
+        var empty = 0
+        var blurred = 0
+        var steps = 0
+        var longest = 0L
+        var last = 0L
+        var position = Triple(0, 0f, 0f)
+        val watch = object : Choreographer.FrameCallback {
+            override fun doFrame(now: Long) {
+                val vp = model.viewport
+                val pages = vp.visibleBoxes().map { it.page }
+                frames++
+                if (pages.any { model.renderer.base[it] == null && model.renderer.cachedThumbnail(it) == null }) empty++
+                if (pages.any { model.renderer.base[it] == null }) blurred++
+                val at = Triple(model.currentPage, vp.ox, vp.oy)
+                if (at != position) steps++
+                position = at
+                if (last != 0L) longest = maxOf(longest, now - last)
+                last = now
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+        onMain { Choreographer.getInstance().postFrameCallback(watch) }
+        val x = device.displayWidth / 2
+        val h = device.displayHeight
+        repeat(6) { device.swipe(x, h * 3 / 4, x, h / 4, 12) }
+        Thread.sleep(2500)
+        val reached = onMain { model.currentPage }
+        repeat(3) { device.swipe(x, h / 4, x, h * 3 / 4, 12) }
+        Thread.sleep(2500)
+        onMain { Choreographer.getInstance().removeFrameCallback(watch) }
+        val report = "reached page $reached, $frames frames, $steps steps, $empty with empty paper, $blurred with a preview, longest ${longest / 1_000_000} ms"
+        Log.i("FDP-scroll", report)
+        File(shots, "$language-scroll.txt").writeText(report)
+        assertTrue(report, reached >= 8)
+        assertTrue(report, onMain { model.currentPage } < reached)
+        // A fling is a movement in many small steps, also when the phone's animations are off.
+        assertTrue(report, steps > 60)
+        assertTrue(report, empty <= frames / 50)
+        until("sharp page") { model.viewport.visibleBoxes().all { model.renderer.base[it.page] != null } }
+        shot("09-after-fling")
+    }
+
     @Test fun turnsWithTheDevice() {
         open(demoFile())
         goTo(4)
@@ -353,7 +413,7 @@ class UiTest {
                 drawText("Aviation electronics 2026", 80f, 320f, paint)
             }
         }
-        onMain { app.closeReader(); app.createFromPictures("Skan.pdf", listOf(Images.encode(image))) }
+        onMain { app.closeReader(); app.createFromScan("Skan.pdf", listOf(Images.encode(image))) }
         until("new document") { app.reader?.phase == ReaderModel.Phase.Ready }
         assertTrue(runBlocking { model.plainText(0) }.isBlank())
         tap(R.string.bar_tools)
@@ -430,6 +490,17 @@ class UiTest {
         shot("76-reader-dark")
         device.pressBack()
         press(R.string.back)
+        onMain { app.settings.theme = ThemeMode.OLED }
+        shot("77-home-oled")
+        find(By.textStartsWith("Avionika")).click()
+        find(By.text(s(R.string.bar_view))).click()
+        tap(R.string.mode_black)
+        shot("78-view-oled")
+        device.pressBack()
+        assertEquals(ColorMode.BLACK, onMain { app.settings.colorMode })
+        shot("79-reader-oled")
+        onMain { app.settings.colorMode = ColorMode.NORMAL }
+        press(R.string.back)
         onMain { app.settings.theme = ThemeMode.SYSTEM }
         press(R.string.settings)
         shot("72-settings")
@@ -439,6 +510,21 @@ class UiTest {
         device.pressBack()
         tap(R.string.scan)
         shot("74-scan")
+        // A sheet on a table, as the camera would deliver it.
+        val photo = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(95, 70, 50))
+            android.graphics.Canvas(this).apply {
+                rotate(4f, 600f, 800f)
+                drawRect(200f, 220f, 1000f, 1350f, android.graphics.Paint().apply { color = Color.rgb(205, 200, 185) })
+                val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 44f; color = Color.rgb(40, 40, 45) }
+                for (i in 0..14) drawText("Qaldırıcı qüvvə və hava axını $i", 270f, 340f + i * 64, ink)
+            }
+        }
+        val page = app.scan.prepare(Images.encode(photo))
+        onMain { app.scan.add(page) }
+        shot("74-scan-page")
+        assertEquals(Images.Filter.DOCUMENT, page.filter)
+        onMain { app.scan.clear() }
         device.pressBack()
         assertFalse(onMain { app.reader != null })
     }

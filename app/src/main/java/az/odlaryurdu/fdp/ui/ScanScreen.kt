@@ -68,31 +68,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.Message
+import az.odlaryurdu.fdp.reader.ScanMath
+import az.odlaryurdu.fdp.reader.ScannedPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-/** A photographed page before it goes into the document. The picture itself waits in a file. */
-data class ScannedPage(val file: File, val corners: List<PPoint>, val filter: Images.Filter = Images.Filter.DOCUMENT, val turns: Int = 0) {
-    fun render(maxSide: Int): Bitmap {
-        val source = Images.decode(file.readBytes(), maxSide)
-        val flat = Images.enhance(Images.straighten(source, corners), filter)
-        if (turns % 4 == 0) return flat
-        return Bitmap.createBitmap(flat, 0, 0, flat.width, flat.height, android.graphics.Matrix().apply { postRotate(90f * turns) }, true)
-    }
-}
-
 @Composable
 fun ScanScreen(app: AppModel, onClose: () -> Unit) {
-    val pages = app.scan
+    val scan = app.scan
+    val pages = scan.pages
     var current by rememberSaveable { mutableIntStateOf(0) }
     var cropping by rememberSaveable { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
@@ -103,31 +96,28 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
         working = true
         for (uri in sources) {
             val page = withContext(Dispatchers.IO) {
-                runCatching {
-                    val file = app.files.newWorkFile("scan.jpg")
-                    val picture = Images.decode(app.files.readBytes(uri))
-                    file.writeBytes(Images.encode(picture))
-                    ScannedPage(file, Images.findPaper(picture))
-                }.getOrNull()
+                runCatching { scan.prepare(app.files.readBytes(uri)) }.getOrNull()
             }
             if (page == null) app.messages.trySend(Message(R.string.msg_bad_image)) else {
-                pages += page
+                scan.add(page)
                 current = pages.lastIndex
             }
         }
         working = false
     }
 
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val shot = app.pendingPhoto
-        app.pendingPhoto = null
-        if (taken && shot != null) add(listOf(shot))
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { _ ->
+        // Some cameras report a failure although the photo is there, so only the file counts.
+        scan.takePhoto()?.let { photo ->
+            add(listOf(photo.toUri())).invokeOnCompletion { photo.delete() }
+        }
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) add(it) }
     fun shoot() {
-        val uri = app.files.shareUri(app.files.shareFile("photo.jpg"))
-        app.pendingPhoto = uri
-        runCatching { camera.launch(uri) }.onFailure { app.messages.trySend(Message(R.string.msg_no_app)) }
+        runCatching { camera.launch(app.files.shareUri(scan.newPhoto())) }.onFailure {
+            scan.takePhoto()
+            app.messages.trySend(Message(R.string.msg_no_app))
+        }
     }
 
     BackHandler { if (cropping) cropping = false else if (pages.isNotEmpty()) leaving = true else onClose() }
@@ -144,11 +134,10 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                         working = true
                         scope.launch {
                             val list = pages.toList()
-                            val pictures = withContext(Dispatchers.Default) { runCatching { list.map { Images.encode(it.render(2600)) } }.getOrNull() }
+                            val pictures = withContext(Dispatchers.Default) { runCatching { list.map { Images.encode(it.render(3000)) } }.getOrNull() }
                             working = false
                             if (pictures == null) return@launch app.messages.trySend(Message(R.string.msg_bad_image)).let { }
-                            app.clearScan()
-                            app.createFromPictures(name, pictures)
+                            app.createFromScan(name, pictures)
                         }
                     }, enabled = !working) { Text(stringResource(R.string.create_pdf)) }
                 }
@@ -160,7 +149,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                     Icon(Icons.Rounded.DocumentScanner, null, Modifier.size(72.dp), MaterialTheme.colorScheme.primary)
                     Text(stringResource(R.string.scan_text), Modifier.padding(top = 16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                 }
-                cropping -> CornerEditor(page) { pages[current] = page.copy(corners = it) }
+                cropping -> CornerEditor(page) { scan.replace(current, page.copy(corners = it)) }
                 else -> {
                     val preview by produceState<Bitmap?>(null, page) { value = withContext(Dispatchers.Default) { runCatching { page.render(1400) }.getOrNull() } }
                     preview?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().padding(16.dp), contentScale = ContentScale.Fit) }
@@ -173,11 +162,10 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                 if (page != null) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                         FilterChip(cropping, { cropping = !cropping }, { Text(stringResource(R.string.crop)) }, leadingIcon = { Icon(Icons.Rounded.CropFree, null, Modifier.size(18.dp)) })
-                        FILTERS.forEach { (f, name) -> FilterChip(page.filter == f, { pages[current] = page.copy(filter = f) }, { Text(stringResource(name)) }) }
-                        IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { pages[current] = page.copy(turns = (page.turns + 1) % 4) }
+                        FILTERS.forEach { (f, name) -> FilterChip(page.filter == f, { scan.replace(current, page.copy(filter = f)) }, { Text(stringResource(name)) }) }
+                        IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { scan.replace(current, page.copy(turns = (page.turns + 1) % 4)) }
                         IconAction(Icons.Rounded.Delete, R.string.delete) {
-                            page.file.delete()
-                            pages.removeAt(current)
+                            scan.remove(current)
                             current = current.coerceAtMost(pages.lastIndex).coerceAtLeast(0)
                             cropping = false
                         }
@@ -208,7 +196,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
         }
     }
     if (leaving) ConfirmDialog(stringResource(R.string.scan_discard), null, stringResource(R.string.discard), { leaving = false }, dangerous = true) {
-        app.clearScan()
+        scan.clear()
         onClose()
     }
 }
@@ -240,7 +228,8 @@ private fun CornerEditor(page: ScannedPage, onChange: (List<PPoint>) -> Unit) {
             ) { change, d ->
                 change.consume()
                 val c = corners[held]
-                corners[held] = PPoint((c.x + d.x / w).coerceIn(0f, 1f), (c.y + d.y / h).coerceIn(0f, 1f))
+                val moved = PPoint((c.x + d.x / w).coerceIn(0f, 1f), (c.y + d.y / h).coerceIn(0f, 1f))
+                if (ScanMath.isUsable(corners.mapIndexed { i, p -> if (i == held) moved else p })) corners[held] = moved
             }
         },
     ) {

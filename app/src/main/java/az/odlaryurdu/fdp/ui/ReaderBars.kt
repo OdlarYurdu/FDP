@@ -161,11 +161,13 @@ fun SearchBar(model: ReaderModel, onList: () -> Unit, onClose: () -> Unit) {
 
 /** Places the actions above [target] (px on screen), or below it when there is no room. */
 @Composable
-private fun BoxScope.Floating(target: PRect, content: @Composable () -> Unit) {
+private fun BoxScope.Floating(target: () -> PRect?, content: @Composable () -> Unit) {
     Surface(
         Modifier.align(Alignment.TopStart).padding(horizontal = 8.dp).layout { measurable, constraints ->
             val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
             layout(constraints.maxWidth, constraints.maxHeight) {
+                // Read here, a movement of the page only places the bar again.
+                val target = target() ?: return@layout
                 val gap = 14.dp.roundToPx()
                 val x = (target.centerX - p.width / 2).roundToInt().coerceIn(0, (constraints.maxWidth - p.width).coerceAtLeast(0))
                 val above = target.y0.roundToInt() - p.height - gap
@@ -184,11 +186,11 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
     val s = model.selection ?: return
     if (model.tool.marksText) return
     val vp = model.viewport
-    val box = vp.visibleBoxes().firstOrNull { it.page == s.page } ?: return
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Floating(s.quads.map { vp.toScreen(box, it.bounds) }.reduce(PRect::union)) {
+    val area = remember(s) { s.quads.map { it.bounds }.reduce(PRect::union) }
+    Floating({ vp.visibleBoxes().firstOrNull { it.page == s.page }?.let { vp.toScreen(it, area) } }) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             if (model.canCopy) IconAction(Icons.Rounded.ContentCopy, R.string.copy) {
                 scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, s.text))) }
@@ -217,11 +219,10 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
 fun BoxScope.AnnotationActions(model: ReaderModel) {
     val a = model.selectedAnnot ?: return
     val vp = model.viewport
-    val box = vp.visibleBoxes().firstOrNull { it.page == a.id.page } ?: return
     var styling by remember(a.id) { mutableStateOf(false) }
     var writing by remember(a.id) { mutableStateOf(false) }
     val canStyle = a.kind != AnnotKind.STAMP && a.kind != AnnotKind.REDACT && a.kind != AnnotKind.FILE
-    Floating(vp.toScreen(box, a.rect)) {
+    Floating({ vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
         Column(Modifier.widthIn(max = 360.dp)) {
             if (a.contents.isNotBlank() && a.kind != AnnotKind.FREE_TEXT) {
                 Text(a.contents, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 8)

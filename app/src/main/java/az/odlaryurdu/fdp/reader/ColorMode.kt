@@ -13,18 +13,20 @@ enum class ColorMode(val paper: Color) {
 
     /** Dark background; hues stay recognisable, so charts and links keep their meaning. */
     NIGHT(Color(0xFF16181C)),
+    /** The same on true black, for OLED screens. */
+    BLACK(Color.Black),
     INVERT(Color.Black),
     GRAYSCALE(Color.White),
     HIGH_CONTRAST(Color.White);
 
-    val isDark get() = this == NIGHT || this == INVERT
+    val isDark get() = this == NIGHT || this == BLACK || this == INVERT
 
     val filter: ColorFilter? by lazy {
         when (this) {
             NORMAL -> null
             PAPER, SEPIA, GREEN -> ColorFilter.colorMatrix(tint(paper))
             INVERT -> ColorFilter.colorMatrix(row(-1f, 0f, 0f, 255f, 0f, -1f, 0f, 255f, 0f, 0f, -1f, 255f))
-            NIGHT -> ColorFilter.colorMatrix(night(paper, Color(0xFFE3E3E6)))
+            NIGHT, BLACK -> ColorFilter.colorMatrix(night(paper, Color(0xFFE3E3E6)))
             GRAYSCALE -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
             HIGH_CONTRAST -> {
                 val k = 2.6f

@@ -115,6 +115,7 @@ fun ColorMode.label(): Int = when (this) {
     ColorMode.SEPIA -> R.string.mode_sepia
     ColorMode.GREEN -> R.string.mode_green
     ColorMode.NIGHT -> R.string.mode_night
+    ColorMode.BLACK -> R.string.mode_black
     ColorMode.INVERT -> R.string.mode_invert
     ColorMode.GRAYSCALE -> R.string.mode_gray
     ColorMode.HIGH_CONTRAST -> R.string.mode_contrast

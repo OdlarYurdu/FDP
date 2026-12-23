@@ -1,0 +1,3 @@
+# The app's own code is compiled when it is installed or soon after, so that the first scroll is smooth already.
+HSPLaz/odlaryurdu/fdp/**->**(**)**
+Laz/odlaryurdu/fdp/**;

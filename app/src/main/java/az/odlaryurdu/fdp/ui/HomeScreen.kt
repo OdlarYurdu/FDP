@@ -183,7 +183,7 @@ private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRem
     val thumb by produceState<ImageBitmap?>(null, e.uri, e.openedAt) {
         value = withContext(Dispatchers.IO) { app.files.thumbnail(e.uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
     }
-    Surface(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { app.open(e.uri.toUri()) }, RoundedCornerShape(18.dp), MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { app.open(e.uri.toUri()) }, RoundedCornerShape(18.dp), MaterialTheme.colorScheme.run { if (isBlack) surfaceContainerHigh else surfaceContainer }) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val shape = RoundedCornerShape(6.dp)
             Box(Modifier.width(54.dp).height(72.dp).clip(shape).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape), Alignment.Center) {

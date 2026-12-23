@@ -15,14 +15,17 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -50,12 +53,12 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
@@ -76,10 +79,6 @@ import az.odlaryurdu.fdp.reader.PageRenderer
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.reader.Viewport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -87,6 +86,12 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /** What the finger is drawing right now, before it becomes part of the document. */
 private class LiveMark(val page: Int, val tool: Tool, val style: AnnotStyle, val points: List<PPoint>)
@@ -113,7 +118,15 @@ fun PageView(
     val tapEmpty by rememberUpdatedState(onTapEmpty)
 
     LaunchedEffect(model) {
-        snapshotFlow { planFor(model, motion.moving) }.collect(model.renderer::update)
+        snapshotFlow { planFor(model, motion) }.collect(model.renderer::update)
+    }
+    LaunchedEffect(model) {
+        // A finger that only rests on the page must not keep it blurred.
+        snapshotFlow { Triple(vp.ox, vp.oy, vp.scale) }.collectLatest {
+            motion.resting = false
+            delay(100)
+            motion.resting = true
+        }
     }
     LaunchedEffect(model, topInset, bottomInset) { if (vp.width > 0) vp.resize(vp.width, vp.height, topInset, bottomInset) }
     LaunchedEffect(model.scrollRequest) {
@@ -134,13 +147,14 @@ fun PageView(
         )
     }
 
-    val description = pageDescription(model)
+    val context = LocalContext.current
+    val words = pageWords(model)
     Canvas(
         modifier
             .fillMaxSize()
             .clipToBounds()
             .testTag("page")
-            .semantics { contentDescription = description }
+            .semantics { contentDescription = context.getString(R.string.page_of, model.currentPage + 1, model.pageCount) + words.value }
             .onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }
             .pointerInput(model) { awaitEachGesture { with(gestures) { run() } } }
             .pointerInput(model) { scrollWheel(vp) },
@@ -167,39 +181,48 @@ fun PageView(
     }
 }
 
+/** Screen readers get the words of the page, not just its number. */
 @Composable
-private fun pageDescription(model: ReaderModel): String {
-    val page = model.currentPage
+private fun pageWords(model: ReaderModel): State<String> {
     val context = LocalContext.current
-    var text by remember(model) { mutableStateOf("") }
-    LaunchedEffect(page, model.changes) {
-        // Screen readers get the words of the page, not just its number.
+    return produceState("", model) {
         val manager = context.getSystemService(AccessibilityManager::class.java)
-        text = if (manager?.isTouchExplorationEnabled == true && model.pageCount > 0) model.plainText(page).take(4000) else ""
+        snapshotFlow { model.currentPage to model.changes }.collect { (page, _) ->
+            value = if (manager?.isTouchExplorationEnabled == true && model.pageCount > 0) "\n" + model.plainText(page).take(4000) else ""
+        }
     }
-    return stringResource(R.string.page_of, page + 1, model.pageCount) + if (text.isEmpty()) "" else "\n$text"
 }
 
-private fun planFor(model: ReaderModel, moving: Boolean): PageRenderer.Plan {
+private fun planFor(model: ReaderModel, motion: Motion): PageRenderer.Plan {
     val vp = model.viewport
-    if (!vp.isReady) return PageRenderer.Plan(emptyList(), emptyList(), true)
+    if (!vp.isReady) return PageRenderer.Plan()
+    val moving = motion.moving && !motion.resting
     fun want(box: PageBox, visible: Boolean): PageRenderer.Want {
-        model.revision(box.page)
-        return PageRenderer.Want(
-            box.page, box.crop, vp.fitWidthScale * box.factor, vp.scale * box.factor, if (visible) vp.visiblePart(box) else null,
-        )
+        val fit = vp.fitWidthScale * box.factor
+        val exact = visible && !moving
+        return PageRenderer.Want(box.page, model.revision(box.page), box.crop, fit, if (exact) vp.scale * box.factor else fit, if (exact) vp.visiblePart(box) else null)
     }
     val boxes = vp.visibleBoxes()
     val current = model.currentPage
-    val visible = boxes.sortedBy { abs(it.page - current) }.map { want(it, true) }
     val rows = vp.layout.rows
     val first = vp.layout.rowOf(boxes.firstOrNull()?.page ?: current).index
     val last = vp.layout.rowOf(boxes.lastOrNull()?.page ?: current).index
-    val nearby = listOf(last + 1, first - 1, last + 2).mapNotNull(rows::getOrNull).flatMap { it.boxes }.map { want(it, false) }
-    return PageRenderer.Plan(visible, nearby, !moving)
+    // Most of the work goes where the reader is heading.
+    val ahead = { n: Int -> rows.getOrNull(if (motion.forward) last + n else first - n)?.boxes.orEmpty() }
+    val behind = { n: Int -> rows.getOrNull(if (motion.forward) first - n else last + n)?.boxes.orEmpty() }
+    return PageRenderer.Plan(
+        visible = boxes.sortedBy { abs(it.page - current) }.map { want(it, true) },
+        nearby = (ahead(1) + ahead(2) + behind(1) + ahead(3)).map { want(it, false) },
+        previews = ((1..14).flatMap(ahead) + (1..5).flatMap(behind)).map { it.page },
+        settled = !moving,
+    )
 }
 
 // ---- Movement ---------------------------------------------------------------------------------
+
+private object RealTime : MotionDurationScale {
+    override val scaleFactor get() = 1f
+}
 
 /** Animated movement of the page. Any touch stops it. */
 private class Motion(
@@ -208,24 +231,40 @@ private class Motion(
     private var job: Job? = null
     /** True while the view moves, by finger or on its own. */
     var moving by mutableStateOf(false)
+    /** True when nothing has moved for a moment. */
+    var resting by mutableStateOf(true)
+
+    /** Direction of the last movement: towards the end of the document or back. */
+    var forward by mutableStateOf(true)
+        private set
+    /** Speed of a running fling, so that another one in the same direction can add to it. */
+    var speed = 0f
+        private set
 
     val isAnimating get() = job?.isActive == true
+
+    fun heading(dy: Float) {
+        if (abs(dy) > 0.5f) forward = dy < 0
+    }
 
     fun stop() {
         job?.cancel()
         job = null
+        speed = 0f
     }
 
     private fun animate(block: suspend CoroutineScope.() -> Unit) {
         stop()
         moving = true
-        job = scope.launch {
+        // With animations switched off or shortened in the phone's settings, a fling would end in one jump.
+        job = scope.launch(RealTime) {
             block()
             moving = false
         }
     }
 
     fun fling(vx: Float, vy: Float) = animate {
+        heading(vy)
         val decay = splineBasedDecay<Float>(density)
         coroutineScope {
             launch {
@@ -238,9 +277,11 @@ private class Motion(
             launch {
                 var last = 0f
                 AnimationState(0f, vy).animateDecay(decay) {
+                    speed = velocity
                     if (abs(vp.panBy(0f, value - last).y) > 0.5f) cancelAnimation()
                     last = value
                 }
+                speed = 0f
             }
         }
     }
@@ -282,6 +323,7 @@ private class Motion(
             return
         }
         val (x, y) = vp.offsetFor(page, target)
+        heading(y - vp.oy)
         moving = true
         try {
             // Far jumps start close to the goal: gliding over hundreds of pages helps nobody.
@@ -324,12 +366,13 @@ private class PageGestures(
     suspend fun AwaitPointerEventScope.run() {
         val down = awaitFirstDown(requireUnconsumed = false)
         val wasMoving = motion.moving
+        val speed = motion.speed
         motion.stop()
         motion.moving = true
         try {
             if (down.type == PointerType.Stylus) model.hasPen = true
             val handled = selectionHandle(down) || annotHandle(down) || drawing(down)
-            if (!handled) panOrTap(down, wasMoving)
+            if (!handled) panOrTap(down, wasMoving, speed)
         } finally {
             if (!motion.isAnimating) motion.moving = false
         }
@@ -460,9 +503,9 @@ private class PageGestures(
         return true
     }
 
-    private suspend fun AwaitPointerEventScope.panOrTap(down: PointerInputChange, wasMoving: Boolean) {
+    private suspend fun AwaitPointerEventScope.panOrTap(down: PointerInputChange, wasMoving: Boolean, speed: Float) {
         val slop = viewConfiguration.touchSlop
-        val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+        val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         var moved = Offset.Zero
         val deadline = viewConfiguration.longPressTimeoutMillis
         // Until the finger moves it may still become a tap or a long press.
@@ -475,7 +518,7 @@ private class PageGestures(
             }
             if (e.changes.count { it.pressed } > 1) return transform(e)
             val c = e.changes.firstOrNull { it.id == down.id } ?: return
-            tracker.addPosition(c.uptimeMillis, c.position)
+            tracker.addPointerInputChange(c)
             moved = c.position - down.position
             if (!c.pressed) {
                 // A touch that stops the scrolling is not meant as a tap.
@@ -484,7 +527,8 @@ private class PageGestures(
             }
             if (moved.getDistance() > slop) break
         }
-        pan(moved)
+        // The way the finger went unnoticed is left out, or the page would start with a jump.
+        pan(moved * (1 - slop / moved.getDistance()))
         while (true) {
             val e = awaitPointerEvent()
             if (e.changes.count { it.pressed } > 1) {
@@ -492,16 +536,20 @@ private class PageGestures(
                 return transform(e)
             }
             val c = e.changes.firstOrNull { it.id == down.id } ?: break
-            tracker.addPosition(c.uptimeMillis, c.position)
+            tracker.addPointerInputChange(c)
             if (!c.pressed) break
             pan(c.positionChange())
             c.consume()
         }
         val v = tracker.calculateVelocity()
-        if (vp.swipe != 0f) motion.finishSwipe(v.x) else motion.fling(v.x, v.y)
+        if (vp.swipe != 0f) return motion.finishSwipe(v.x)
+        // Repeated flicks in one direction get faster and faster, as everywhere on Android.
+        val more = if (speed * v.y > 0 && abs(v.y) > MIN_FLICK.toPx()) speed else 0f
+        motion.fling(v.x, (v.y + more).coerceIn(-MAX_SPEED.toPx(), MAX_SPEED.toPx()))
     }
 
     private fun pan(d: Offset) {
+        motion.heading(d.y)
         if (vp.continuous) {
             vp.panBy(d.x, d.y)
             return
@@ -600,6 +648,9 @@ private class PageGestures(
         val LIFT = 14.dp
         val TAP_REACH = 10.dp
         val ERASER_RADIUS = 10.dp
+        /** Per second. */
+        val MIN_FLICK = 300.dp
+        val MAX_SPEED = 16000.dp
     }
 }
 
@@ -624,36 +675,41 @@ private inline fun DrawScope.translateBy(dx: Float, block: DrawScope.() -> Unit)
 
 private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect) {
     val edge = 1.dp.toPx()
-    drawRect(colors.shadow, Offset(r.x0 - edge, r.y0 - edge), Size(r.width + 2 * edge, r.height + 3 * edge))
-    drawRect(colors.mode.paper, Offset(r.x0, r.y0), Size(r.width, r.height))
+    // Whole pixels: edges stay equally sharp at every step, and cutting along them costs nothing.
+    val x0 = r.x0.roundToInt().toFloat()
+    val y0 = r.y0.roundToInt().toFloat()
+    val x1 = r.x1.roundToInt().toFloat()
+    val y1 = r.y1.roundToInt().toFloat()
+    drawRect(colors.shadow, Offset(x0 - edge, y0 - edge), Size(x1 - x0 + 2 * edge, y1 - y0 + 3 * edge))
+    drawRect(colors.mode.paper, Offset(x0, y0), Size(x1 - x0, y1 - y0))
     fun image(b: PageBitmap) {
         val kx = r.width / box.crop.width
-        val x0 = r.x0 + (b.area.x0 - box.crop.x0) * kx
-        val y0 = r.y0 + (b.area.y0 - box.crop.y0) * kx
-        val left = x0.roundToInt()
-        val top = y0.roundToInt()
-        val w = (x0 + b.image.width / b.scale * kx).roundToInt() - left
-        val h = (y0 + b.image.height / b.scale * kx).roundToInt() - top
-        clipRect(r.x0, r.y0, r.x1, r.y1) {
-            drawImage(
-                b.image, dstOffset = IntOffset(left, top), dstSize = IntSize(w, h), colorFilter = colors.mode.filter,
-                filterQuality = if (w == b.image.width) FilterQuality.None else FilterQuality.Medium,
-            )
-        }
+        val left = r.x0 + (b.area.x0 - box.crop.x0) * kx
+        val top = r.y0 + (b.area.y0 - box.crop.y0) * kx
+        val at = IntOffset(left.roundToInt(), top.roundToInt())
+        val size = IntSize((b.image.width / b.scale * kx).roundToInt(), (b.image.height / b.scale * kx).roundToInt())
+        drawImage(
+            b.image, dstOffset = at, dstSize = size, colorFilter = colors.mode.filter,
+            filterQuality = if (size.width == b.image.width) FilterQuality.None else FilterQuality.Medium,
+        )
     }
-    val base = model.renderer.base[box.page]
-    if (base != null) image(base)
-    else model.renderer.cachedThumbnail(box.page)?.let { t ->
-        clipRect(r.x0, r.y0, r.x1, r.y1) {
-            val full = model.pageSizes.getOrNull(box.page) ?: return@clipRect
-            val k = r.width / box.crop.width
-            drawImage(
-                t, dstOffset = IntOffset((r.x0 - box.crop.x0 * k).roundToInt(), (r.y0 - box.crop.y0 * k).roundToInt()),
-                dstSize = IntSize((full.width * k).roundToInt(), (full.height * k).roundToInt()), colorFilter = colors.mode.filter,
-            )
+    clipRect(x0, y0, x1, y1) {
+        val base = model.renderer.base[box.page]
+        if (base != null) image(base)
+        else {
+            model.renderer.previewCount
+            val full = model.pageSizes.getOrNull(box.page)
+            val preview = model.renderer.cachedThumbnail(box.page)
+            if (full != null && preview != null) {
+                val k = r.width / box.crop.width
+                drawImage(
+                    preview, dstOffset = IntOffset((r.x0 - box.crop.x0 * k).roundToInt(), (r.y0 - box.crop.y0 * k).roundToInt()),
+                    dstSize = IntSize((full.width * k).roundToInt(), (full.height * k).roundToInt()), colorFilter = colors.mode.filter,
+                )
+            }
         }
+        model.renderer.detail[box.page]?.let(::image)
     }
-    model.renderer.detail[box.page]?.let(::image)
 }
 
 private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect, live: LiveMark?, dragRect: PRect?) {

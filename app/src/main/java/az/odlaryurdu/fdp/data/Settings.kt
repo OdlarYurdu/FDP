@@ -13,7 +13,8 @@ import az.odlaryurdu.fdp.reader.Tool
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+/** OLED is dark with true black, for which such screens switch their pixels off. */
+enum class ThemeMode { SYSTEM, LIGHT, DARK, OLED }
 
 /** User preferences: readable as Compose state, stored as soon as they change. */
 class Settings(context: Context) {

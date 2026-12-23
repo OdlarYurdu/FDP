@@ -2,7 +2,10 @@ package az.odlaryurdu.fdp.reader
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import az.odlaryurdu.fdp.engine.PRect
@@ -29,39 +32,42 @@ class PageBitmap(val page: Int, val revision: Int, val area: PRect, val scale: F
 
 /**
  * Keeps bitmaps for what is on screen. Each page near the view has one [base] image that fits the
- * screen width; when zoomed in further, the visible part gets a sharp [detail] image on top. Work is
- * chosen anew after every render, so a fast scroll never waits for pages that have already gone by.
+ * screen width; when zoomed in further, the visible part gets a sharp [detail] image on top. Small
+ * previews are made far ahead of the movement, so that even a fast fling never shows empty paper.
+ * Work is chosen anew after every render, so nothing waits for pages that have already gone by.
  */
 class PageRenderer(
     private val scope: CoroutineScope,
     private val revision: (Int) -> Int,
     private val session: () -> PdfSession?,
 ) {
-    /** What the screen needs, most important first. */
-    class Plan(
-        val visible: List<Want>,
-        val nearby: List<Want>,
-        /** False while fingers move: sharp parts would be out of date at once. */
-        val settled: Boolean,
+    /** What the screen needs, most important first. Equal plans are not worth another look. */
+    data class Plan(
+        val visible: List<Want> = emptyList(),
+        val nearby: List<Want> = emptyList(),
+        /** Pages that get a preview, next ones first. */
+        val previews: List<Int> = emptyList(),
+        /** False while the view moves: sharp parts would be out of date at once. */
+        val settled: Boolean = true,
     )
 
     /**
      * @property crop part of the page that is shown at all
      * @property fitScale px per point at fit width
      * @property scale px per point now
-     * @property part what is on screen
+     * @property part what is on screen; null while it changes all the time
      */
-    class Want(val page: Int, val crop: PRect, val fitScale: Float, val scale: Float, val part: PRect?)
+    data class Want(val page: Int, val revision: Int, val crop: PRect, val fitScale: Float, val scale: Float, val part: PRect?)
 
     val base = mutableStateMapOf<Int, PageBitmap>()
     val detail = mutableStateMapOf<Int, PageBitmap>()
 
-    private class Job(val page: Int, val area: PRect, val scale: Float, val store: (PageBitmap) -> Unit) {
+    private class Job(val page: Int, val area: PRect, val scale: Float, val isPreview: Boolean = false, val store: (PageBitmap) -> Unit) {
         var aborted = false
     }
     private class ThumbRequest(val page: Int, val width: Int, val result: CompletableDeferred<ImageBitmap?>)
 
-    private var plan = Plan(emptyList(), emptyList(), true)
+    private var plan = Plan()
     private val thumbRequests = ArrayDeque<ThumbRequest>()
     private val thumbs = object : LruCache<Long, ImageBitmap>(THUMB_BYTES) {
         override fun sizeOf(key: Long, value: ImageBitmap) = value.width * value.height * 4
@@ -79,14 +85,32 @@ class PageRenderer(
         }
     }
 
+    /** Counts previews, so that the page view notices new ones. */
+    var previewCount by mutableIntStateOf(0)
+        private set
+
     fun update(plan: Plan) {
         this.plan = plan
-        val keep = (plan.visible + plan.nearby).mapTo(HashSet()) { it.page }
-        base.keys.filter { it !in keep }.forEach(base::remove)
+        val wanted = (plan.visible + plan.nearby).mapTo(HashSet()) { it.page }
+        val middle = plan.visible.firstOrNull()?.page ?: 0
+        // Pages just passed stay for a while, as far as memory allows.
+        var room = BASE_BYTES - base.values.filter { it.page in wanted }.sumOf { it.bytes }
+        base.values.filter { it.page !in wanted }.sortedBy { abs(it.page - middle) }.forEach {
+            room -= it.bytes
+            if (room < 0 || abs(it.page - middle) > KEEP) base.remove(it.page)
+        }
         detail.keys.filter { k -> plan.visible.none { it.page == k } }.forEach(detail::remove)
-        if (running?.page !in keep) abort()
+        val job = running
+        if (job != null && !job.isPreview && plan.visible.none { it.page == job.page }) {
+            if (job.page !in wanted || plan.visible.any { isEmpty(it.page) }) abort()
+        }
         signal.trySend(Unit)
     }
+
+    private val PageBitmap.bytes get() = image.width * image.height * 4L
+
+    private fun lacksPreview(page: Int) = thumbKey(page).let { thumbs[it] == null && it !in failed }
+    private fun isEmpty(page: Int) = base[page] == null && lacksPreview(page)
 
     fun refresh() {
         signal.trySend(Unit)
@@ -102,6 +126,7 @@ class PageRenderer(
         base.clear()
         detail.clear()
         thumbs.evictAll()
+        failed.clear()
     }
 
     suspend fun thumbnail(page: Int, width: Int): ImageBitmap? {
@@ -123,35 +148,51 @@ class PageRenderer(
     /** Does the most useful piece of work. Returns false when there is none. */
     private suspend fun step(): Boolean {
         if (session() == null) return false
-        nextJob()?.let {
-            render(it)
-            return true
-        }
-        plan.visible.firstOrNull { infoRevision[it.page] != revision(it.page) }?.let {
+        val p = plan
+        // Nothing on screen may be empty, now or a moment later.
+        (p.visible.map { it.page } + p.previews.take(2)).firstOrNull(::isEmpty)?.let { return preview(it) }
+        p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
+        if (p.settled) p.visible.firstNotNullOfOrNull(::detailJob)?.let { return render(it) }
+        // Links and fields of a new page can wait until the page stands still; changes on a page cannot.
+        p.visible.firstOrNull { infoRevision[it.page] != revision(it.page) && (p.settled || it.page in infoRevision) }?.let {
             infoRevision[it.page] = revision(it.page)
             afterVisible(it.page)
             return true
         }
-        plan.nearby.firstNotNullOfOrNull(::baseJob)?.let {
-            render(it)
-            return true
-        }
         // The latest request is the one the user is looking at.
         thumbRequests.removeLastOrNull()?.let { r ->
-            val size = withContext(Engine.dispatcher) { session()?.let { s -> runCatching { s.pageSize(r.page) }.getOrNull() } }
-            var made: ImageBitmap? = null
-            if (size != null) render(Job(r.page, size, r.width / size.width) { made = it.image })
-            made?.let { thumbs.put(thumbKey(r.page), it) }
-            r.result.complete(made)
+            if (thumbs[thumbKey(r.page)] == null) preview(r.page, r.width)
+            r.result.complete(thumbs[thumbKey(r.page)])
             return true
         }
+        p.nearby.firstOrNull()?.let(::baseJob)?.let { return render(it) }
+        p.previews.firstOrNull(::lacksPreview)?.let { return preview(it) }
+        if (base.values.sumOf { it.bytes } < BASE_BYTES * 3 / 4) p.nearby.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         return false
     }
 
     private val infoRevision = HashMap<Int, Int>()
+    /** Pages without a preview although it was tried: they must not be tried for ever. */
+    private val failed = HashSet<Long>()
 
-    private fun nextJob(): Job? =
-        plan.visible.firstNotNullOfOrNull(::baseJob) ?: if (plan.settled) plan.visible.firstNotNullOfOrNull(::detailJob) else null
+    private suspend fun preview(page: Int, width: Int = PREVIEW_WIDTH): Boolean {
+        val key = thumbKey(page)
+        val size = withContext(Engine.dispatcher) { session()?.let { s -> runCatching { s.pageSize(page) }.getOrNull() } }
+        var made: ImageBitmap? = null
+        if (size != null) {
+            // Very long pages get a coarser preview.
+            val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
+            val job = Job(page, size, scale, isPreview = true) { made = it.image }
+            render(job)
+            if (job.aborted) return true
+        }
+        made?.let {
+            thumbs.put(key, it)
+            previewCount++
+        }
+        if (made == null) failed += key
+        return true
+    }
 
     private fun baseJob(w: Want): Job? {
         val scale = min(w.fitScale, sqrt(MAX_BASE_PIXELS / (w.crop.width * w.crop.height)))
@@ -169,7 +210,7 @@ class PageRenderer(
         }
         if (have != null && have.revision == revision(w.page) && abs(have.scale / w.scale - 1) < 0.02f && have.area.covers(part)) return null
         // A little more than is visible, so that small movements stay sharp.
-        val margin = min(part.width, part.height) * 0.12f
+        val margin = min(part.width, part.height) * 0.2f
         val c = w.crop
         val area = PRect(maxOf(part.x0 - margin, c.x0), maxOf(part.y0 - margin, c.y0), minOf(part.x1 + margin, c.x1), minOf(part.y1 + margin, c.y1))
         return Job(w.page, area, w.scale) { detail[w.page] = it }
@@ -177,27 +218,43 @@ class PageRenderer(
 
     private fun PRect.covers(o: PRect) = x0 <= o.x0 + 0.5f && y0 <= o.y0 + 0.5f && x1 >= o.x1 - 0.5f && y1 >= o.y1 - 0.5f
 
-    private suspend fun render(job: Job) {
+    private suspend fun render(job: Job): Boolean {
         val rev = revision(job.page)
         val c = Cookie()
         cookie = c
         running = job
-        val bitmap = withContext(Engine.dispatcher) { session()?.let { draw(it, job.page, job.area, job.scale, c) } }
+        val bitmap = withContext(Engine.dispatcher) {
+            session()?.let { s ->
+                val drawn = draw(s, job.page, job.area, job.scale, c, scratch).also { scratch = it }
+                // Hands the picture to the GPU here and not while the next frame is being drawn.
+                if (job.aborted) null else runCatching { drawn.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: drawn.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        }
         cookie = null
         running = null
         c.destroy()
         if (bitmap != null && !job.aborted) job.store(PageBitmap(job.page, rev, job.area, job.scale, bitmap.asImageBitmap()))
+        return true
     }
+
+    /** Memory that every page is drawn in first. Belongs to the engine thread. */
+    private var scratch: Bitmap? = null
 
     companion object {
         private const val MAX_BASE_PIXELS = 5_000_000f
-        private const val THUMB_BYTES = 24 * 1024 * 1024
+        private const val THUMB_BYTES = 56 * 1024 * 1024
+        private const val BASE_BYTES = 110L * 1024 * 1024
+        /** Pages passed are kept up to this distance. */
+        private const val KEEP = 4
+        private const val PREVIEW_WIDTH = 320
+        private const val MAX_PREVIEW_PIXELS = 1_000_000f
 
         /** Draws [area] of a page on white paper. Call on the engine thread. */
-        fun draw(session: PdfSession, page: Int, area: PRect, scale: Float, cookie: Cookie? = null): Bitmap {
+        fun draw(session: PdfSession, page: Int, area: PRect, scale: Float, cookie: Cookie? = null, reuse: Bitmap? = null): Bitmap {
             val w = ceil(area.width * scale - 0.01f).toInt().coerceAtLeast(1)
             val h = ceil(area.height * scale - 0.01f).toInt().coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val bitmap = reuse?.takeIf { it.allocationByteCount >= w * h * 4 }?.apply { reconfigure(w, h, Bitmap.Config.ARGB_8888) }
+                ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(android.graphics.Color.WHITE)
             val device = AndroidDrawDevice(bitmap, (area.x0 * scale).roundToInt(), (area.y0 * scale).roundToInt())
             try {

@@ -44,12 +44,21 @@ class MainActivity : ComponentActivity() {
     private val app: AppModel by viewModels()
 
     @OptIn(ExperimentalComposeUiApi::class)
+    /** Asks for 90 or 120 frames a second where the screen can do that: some phones give 60 otherwise. */
+    private fun smoothDisplay() {
+        val screen = display ?: return
+        val now = screen.mode
+        val best = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxOfOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply { preferredRefreshRate = best }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        smoothDisplay()
         // After a rotation the document is still open; the intent must not open it again.
-        if (savedInstanceState == null) handle(intent)
+        if (savedInstanceState == null) handle(intent) else app.returnFromCamera()
         setContent {
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }

@@ -279,7 +279,7 @@ class ReaderModel(
             return@launch
         }
         val image = renderer.thumbnail(0, THUMB_WIDTH) ?: return@launch
-        withContext(Dispatchers.IO) { runCatching { files.saveThumbnail(uri.toString(), image.asAndroidBitmap()) } }
+        withContext(Dispatchers.IO) { runCatching { files.saveThumbnail(uri.toString(), image.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)) } }
     }
 
     /** Stores the reading position. */

@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.ui
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -40,19 +41,26 @@ private val Dark = darkColorScheme(
     surfaceContainerHigh = Color(0xFF272A2F), surfaceContainerHighest = Color(0xFF32353A),
 )
 
+private fun ColorScheme.onBlack() = copy(
+    background = Color.Black, surface = Color.Black, surfaceDim = Color.Black, surfaceContainerLowest = Color.Black, surfaceContainer = Color.Black,
+    surfaceContainerLow = Color(0xFF0B0C0E), surfaceContainerHigh = Color(0xFF17191C), surfaceContainerHighest = Color(0xFF212327),
+)
+
+val ColorScheme.isBlack get() = surface == Color.Black
+
 @Composable
 fun FdpTheme(settings: Settings, content: @Composable () -> Unit) {
     val dark = when (settings.theme) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+        ThemeMode.DARK, ThemeMode.OLED -> true
     }
     val context = LocalContext.current
     val scheme = when {
         settings.dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> Dark
         else -> Light
-    }
+    }.let { if (settings.theme == ThemeMode.OLED) it.onBlack() else it }
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -76,7 +84,7 @@ fun pageColors(mode: ColorMode): PageColors {
     return remember(mode, scheme) {
         PageColors(
             mode = mode,
-            desk = if (mode.isDark) Color(0xFF08090B) else scheme.surfaceContainerHighest,
+            desk = if (mode == ColorMode.BLACK || scheme.isBlack) Color.Black else if (mode.isDark) Color(0xFF08090B) else scheme.surfaceContainerHighest,
             shadow = if (mode.isDark) Color(0xFF2B2E33) else Color(0x26000000),
             accent = if (mode.isDark) Color(0xFF8AB4F8) else Color(0xFF1F6FD6),
             selection = Color(0x553D7EFF),
