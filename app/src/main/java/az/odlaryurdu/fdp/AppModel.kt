@@ -13,6 +13,7 @@ import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
 import az.odlaryurdu.fdp.data.LibraryEntry
 import az.odlaryurdu.fdp.data.Settings
+import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.PageEditor
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
@@ -56,12 +57,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var recovered by mutableStateOf<Recovered?>(null)
         private set
 
+    val updates = Updates(app, viewModelScope, settings, messages) { reader?.let { storeUnsaved(it) } }
+
     class Recovered(val uri: Uri, val title: String)
 
     private val recoveryFile = File(app.filesDir, "recovery/document.pdf").apply { parentFile!!.mkdirs() }
     private val recoveryInfo = File(app.filesDir, "recovery/info.json")
 
     init {
+        // Development builds are signed differently and could not be replaced anyway.
+        if (settings.checkUpdates && !BuildConfig.DEBUG) updates.check(asked = false)
         viewModelScope.launch {
             recovered = withContext(Dispatchers.IO) {
                 files.cleanUp()
@@ -165,14 +170,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Called when the app leaves the screen; from then on the system may end it at any time. */
     fun onBackground() {
         val doc = reader ?: return
+        viewModelScope.launch(NonCancellable) { storeUnsaved(doc) }
+    }
+
+    private suspend fun storeUnsaved(doc: ReaderModel) {
         doc.remember()
-        if (!doc.isDirty) return
-        viewModelScope.launch(NonCancellable) {
-            if (!doc.snapshot(recoveryFile)) return@launch
-            // Meanwhile the user may have come back and saved or discarded the changes.
-            if (doc !== reader || !doc.isDirty) forgetRecovery()
-            else recoveryInfo.writeText(JSONObject().put("uri", doc.uri.toString()).put("title", doc.title).toString())
-        }
+        if (!doc.isDirty || !doc.snapshot(recoveryFile)) return
+        // Meanwhile the user may have come back and saved or discarded the changes.
+        if (doc !== reader || !doc.isDirty) forgetRecovery()
+        else recoveryInfo.writeText(JSONObject().put("uri", doc.uri.toString()).put("title", doc.title).toString())
     }
 
     fun restoreRecovered() {
@@ -198,6 +204,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         reader?.close()
         speech.shutdown()
+        updates.close()
     }
 }
 

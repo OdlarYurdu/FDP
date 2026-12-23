@@ -38,12 +38,12 @@ import az.odlaryurdu.fdp.ui.HomeScreen
 import az.odlaryurdu.fdp.ui.ReaderScreen
 import az.odlaryurdu.fdp.ui.ScanScreen
 import az.odlaryurdu.fdp.ui.SettingsScreen
+import az.odlaryurdu.fdp.ui.UpdateDialog
 import az.odlaryurdu.fdp.ui.sideInsetsPadding
 
 class MainActivity : ComponentActivity() {
     private val app: AppModel by viewModels()
 
-    @OptIn(ExperimentalComposeUiApi::class)
     /** Asks for 90 or 120 frames a second where the screen can do that: some phones give 60 otherwise. */
     private fun smoothDisplay() {
         val screen = display ?: return
@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
         window.attributes = window.attributes.apply { preferredRefreshRate = best }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
                             Screen.ABOUT -> AboutScreen(app)
                             Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }
                         }
-                        RecoveryDialog(app)
+                        if (app.recovered != null) RecoveryDialog(app) else UpdateDialog(app.updates)
                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = BAR_HEIGHT + 8.dp))
                     }
                 }

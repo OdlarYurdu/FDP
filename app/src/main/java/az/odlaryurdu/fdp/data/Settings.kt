@@ -32,6 +32,9 @@ class Settings(context: Context) {
     var author by string("")
     var speechRate by float(1f)
     var lastStamp by string("Approved")
+    var checkUpdates by boolean(true)
+    /** Version and day on which the user chose to update later. */
+    var updatePostponed by string("")
 
     private val styles = HashMap<Tool, MutableState<AnnotStyle>>()
 

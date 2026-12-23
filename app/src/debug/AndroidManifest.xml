@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Tests offer an update from a server on the device itself. Release builds accept https only. -->
+    <application android:networkSecurityConfig="@xml/test_network" />
+</manifest>

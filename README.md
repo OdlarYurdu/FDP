@@ -2,7 +2,7 @@
 
 **Android üçün sadə, pulsuz və açıq mənbəli PDF oxuyucu və redaktor.** Quruluşu [Okular](https://okular.kde.org/)-dan, görünüşü Material 3-dən gəlir. Android 12 və yuxarı.
 
-Hesab, reklam və izləmə yoxdur. Tətbiqin internet icazəsi belə yoxdur: sənədləriniz cihazdan çıxmır.
+Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet yalnız GitHub-da yeni versiya olub-olmadığını yoxlamaq və onu yükləmək üçün istifadə olunur (parametrlərdən söndürülür).
 
 *English summary [below](#english).*
 
@@ -53,6 +53,14 @@ APK-lar `app/build/outputs/apk/release/` qovluğundadır: hər prosessor növü 
 | `FDP_KEY_ALIAS` | açarın adı |
 | `FDP_KEY_PASSWORD` | açarın parolu |
 
+### Yeni versiya buraxmaq
+
+Tətbiq açılanda GitHub-dakı son relizə baxır və yenisi varsa, istifadəçidən soruşub quraşdırır. Bunun üçün:
+
+1. `app/build.gradle.kts` faylında `versionCode` və `versionName` artırılır.
+2. APK-lar **həmişə eyni açarla** imzalanır, əks halda Android yeniləməni qəbul etmir.
+3. `v1.2.3` teqi ilə reliz yaradılır və APK-lar bu adlarla əlavə olunur: `FDP-1.2.3-arm64-v8a.apk`, `-armeabi-v7a.apk`, `-x86_64.apk`, `-universal.apk`. Relizin mətni tətbiqdəki pəncərədə göstərilir.
+
 Testlər:
 
 ```bash
@@ -76,6 +84,6 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 ## English
 
-FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). It has no internet permission.
+FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them, which can be switched off.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

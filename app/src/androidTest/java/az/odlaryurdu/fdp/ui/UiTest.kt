@@ -32,6 +32,7 @@ import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.Screen
 import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.ThemeMode
+import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Samples
@@ -50,7 +51,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.Locale
+import java.util.regex.Pattern
+import kotlin.concurrent.thread
 
 /**
  * Walks through the app like a user and keeps a picture of every step.
@@ -564,6 +569,49 @@ class UiTest {
         onMain { app.scan.clear() }
         device.pressBack()
         assertFalse(onMain { app.reader != null })
+    }
+
+    /** A server on the device plays GitHub. The new version is this app itself, so the last question is answered with no. */
+    @Test fun offersAnUpdate() {
+        device.executeShellCommand("appops set ${target.packageName} REQUEST_INSTALL_PACKAGES allow")
+        val apk = File(target.packageCodePath)
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            val here = "http://127.0.0.1:${server.localPort}"
+            val json = """{"tag_name":"v99.0.0","body":"- **Faster** scrolling\n- OLED theme","assets":[""" +
+                """{"name":"FDP-99.0.0-universal.apk","size":${apk.length()},"browser_download_url":"$here/apk"}]}"""
+            thread(isDaemon = true) {
+                while (true) runCatching {
+                    server.accept().use { s ->
+                        val path = s.getInputStream().bufferedReader().readLine()
+                        val out = s.getOutputStream()
+                        val length = if ("/apk" in path) apk.length() else json.toByteArray().size.toLong()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: $length\r\nConnection: close\r\n\r\n".toByteArray())
+                        if ("/apk" in path) apk.inputStream().use { it.copyTo(out) } else out.write(json.toByteArray())
+                        out.flush()
+                    }
+                }.onFailure { if (server.isClosed) return@thread }
+            }
+            start(Intent(Intent.ACTION_MAIN))
+            onMain { app.settings.updatePostponed = "" }
+            onMain { app.updates.address = "$here/latest"; app.updates.check(asked = false) }
+            find(By.text(s(R.string.update_title)))
+            find(By.textContains("99.0.0"))
+            shot("90-update")
+            tap(R.string.update_later)
+            until("put off") { app.updates.state == Updates.State.None }
+            // Not again today, unless the user asks for it.
+            onMain { app.updates.check(asked = false) }
+            until("checked") { app.updates.state != Updates.State.Checking }
+            assertEquals(Updates.State.None, onMain { app.updates.state })
+            press(R.string.settings)
+            tap(R.string.update_check)
+            tap(R.string.update_now)
+            assertNotNull("Android does not ask", device.wait(Until.findObject(By.pkg(Pattern.compile(".*packageinstaller"))), 60_000))
+            shot("91-update-android")
+            device.pressBack()
+            until("declined") { app.updates.state == Updates.State.None }
+            find(By.text(s(R.string.update_check)))
+        }
     }
 
     @Test fun recoversUnsavedWork() {

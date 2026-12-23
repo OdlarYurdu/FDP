@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -46,6 +47,7 @@ import az.odlaryurdu.fdp.BuildConfig
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.Screen
 import az.odlaryurdu.fdp.data.ThemeMode
+import az.odlaryurdu.fdp.data.Updates
 
 const val SOURCE_URL = "https://github.com/OdlarYurdu/FDP"
 
@@ -68,6 +70,8 @@ fun SettingsScreen(app: AppModel) {
             SheetSection(R.string.panel_annotations)
             ActionRow(Icons.Rounded.Person, stringResource(R.string.author), s.author.ifBlank { stringResource(R.string.author_hint) }) { naming = true }
             SheetSection(R.string.about)
+            SwitchRow(R.string.update_auto, s.checkUpdates, { s.checkUpdates = it }, R.string.update_auto_hint)
+            ActionRow(Icons.Rounded.Update, stringResource(R.string.update_check), stringResource(if (app.updates.state == Updates.State.Checking) R.string.update_checking else R.string.update_source)) { app.updates.check(asked = true) }
             ActionRow(Icons.Rounded.Info, stringResource(R.string.about_app), BuildConfig.VERSION_NAME) { app.screen = Screen.ABOUT }
         }
     }
