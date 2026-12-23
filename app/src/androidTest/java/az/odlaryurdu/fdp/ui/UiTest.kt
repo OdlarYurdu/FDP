@@ -959,6 +959,62 @@ class UiTest {
         }
     }
 
+    /** With two keyboards at one text each finishes the words of the other, so that of the system is off for a while. */
+    private fun withoutKeyboard(block: () -> Unit) {
+        val current = device.executeShellCommand("settings get secure default_input_method").trim()
+        val enabled = device.executeShellCommand("ime list -s").lines().map { it.trim() }.filter { "/" in it }
+        enabled.forEach { device.executeShellCommand("ime disable $it") }
+        try {
+            Thread.sleep(1_500)
+            block()
+        } finally {
+            enabled.forEach { device.executeShellCommand("ime enable $it") }
+            device.executeShellCommand("ime set $current")
+        }
+    }
+
+    /** The middle of a key of the system's keyboard. */
+    private fun keyOf(letter: Char): Point {
+        val key = By.pkg(Pattern.compile(".*inputmethod.*")).desc(Pattern.compile("$letter", Pattern.CASE_INSENSITIVE))
+        device.wait(Until.findObject(key), TIMEOUT)?.let { return it.visibleCenter }
+        shot("keyboard")
+        device.dumpWindowHierarchy(File(shots, "$language-keyboard.xml"))
+        throw AssertionError("No key $letter")
+    }
+
+    /** The same with the keyboard that is on the phone, touched key by key. */
+    @Test fun writesWithTheKeysOfThePhone() {
+        open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
+        tap(R.string.bar_edit_text)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        until("pages", SLOW) { app.word!!.pages == 3 }
+        val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
+        device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
+        until("caret") { app.word!!.page.hasFocus() }
+        val row = keyOf('z').y
+        val space = Point(device.displayWidth / 2, row + (row - keyOf('a').y))
+        val enter = Point(device.displayWidth * 92 / 100, space.y)
+        val text = "fdp.touch.editor.state.doc.textBetween(0, fdp.touch.editor.state.doc.content.size, '¶').toLowerCase()"
+        fun write(word: String) = word.forEachIndexed { i, c ->
+            keyOf(c).let { device.click(it.x, it.y) }
+            untilPage("the letters ${word.take(i + 1)}", "$text.includes('${word.take(i + 1)}')")
+            if (i == 2) Thread.sleep(6_000)
+        }
+        device.pressKeyCode(KeyEvent.KEYCODE_MOVE_END)
+        device.click(enter.x, enter.y)
+        write("hello")
+        device.click(space.x, space.y)
+        write("world")
+        shot("66-word-keys")
+        Log.i("FDPTest", ask(text).take(900))
+        untilPage("a paragraph of two words", "$text.includes('¶hello world')")
+        device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
+        untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('world')")
+        write("again")
+        shot("67-word-keys-elsewhere")
+        untilPage("all words once", "['hello', 'world', 'again'].every(w => $text.split(w).length === 2)")
+    }
+
     /** A Word document is read like a PDF and edited like in Word. */
     @Test fun readsAndEditsAWordDocument() {
         open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
@@ -987,27 +1043,29 @@ class UiTest {
         // A new style, then a word from the keyboard of a phone: every letter is seen at once and comes once.
         press(R.string.word_italic)
         until("italic") { "italic" in app.word!!.state.on }
-        TestInputMethodManagerWrapper().run {
-            write("QWZLAR", pause = 3)
-            write("QWZDA")
+        withoutKeyboard {
+            TestInputMethodManagerWrapper().run {
+                write("QWZLAR", pause = 3)
+                write("QWZDA")
+            }
+            shot("63-word-composed")
+            untilPage("finished words", "fdp.touch.editor.state.doc.textContent.includes('QWZLAR QWZDA')")
+            assertTrue("FDPQWZLAR QWZDA " in ask("fdp.touch.editor.state.doc.textContent"))
+            assertTrue(Regex("<w:i ?/>(?:(?!</w:r>).)*QWZLAR").containsMatchIn(wordText()))
+            // Enter begins a paragraph, and a tap somewhere else leaves the word that is not finished yet.
+            val paragraphs = "[...fdp.touch.editor.state.doc.textBetween(0, fdp.touch.editor.state.doc.content.size, '¶')].filter(c => c === '¶').length"
+            val before = ask(paragraphs).toInt()
+            TestInputMethodManagerWrapper().run {
+                enter()
+                untilPage("a new paragraph", "$paragraphs === ${before + 1}")
+                write("QWZBIR", finish = false)
+            }
+            device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
+            untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.includes('QWZBIR') && !fdp.touch.editor.view.composing")
+            TestInputMethodManagerWrapper().write("QWZIKI")
+            shot("63-word-paragraph")
+            untilPage("both words", "['QWZBIR', 'QWZIKI'].every(w => fdp.touch.editor.state.doc.textContent.split(w).length === 2)")
         }
-        shot("63-word-composed")
-        untilPage("finished words", "fdp.touch.editor.state.doc.textContent.includes('QWZLAR QWZDA')")
-        assertTrue("FDPQWZLAR QWZDA " in ask("fdp.touch.editor.state.doc.textContent"))
-        assertTrue(Regex("<w:i ?/>(?:(?!</w:r>).)*QWZLAR").containsMatchIn(wordText()))
-        // Enter begins a paragraph, and a tap somewhere else leaves the word that is not finished yet.
-        val paragraphs = "[...fdp.touch.editor.state.doc.textBetween(0, fdp.touch.editor.state.doc.content.size, '¶')].filter(c => c === '¶').length"
-        val before = ask(paragraphs).toInt()
-        TestInputMethodManagerWrapper().run {
-            enter()
-            untilPage("a new paragraph", "$paragraphs === ${before + 1}")
-            write("QWZBIR", finish = false)
-        }
-        device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
-        untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.includes('QWZBIR') && !fdp.touch.editor.view.composing")
-        TestInputMethodManagerWrapper().write("QWZIKI")
-        shot("63-word-paragraph")
-        untilPage("both words", "['QWZBIR', 'QWZIKI'].every(w => fdp.touch.editor.state.doc.textContent.split(w).length === 2)")
         press(R.string.undo)
         until("undone") { app.word!!.state.canRedo }
         press(R.string.redo)
