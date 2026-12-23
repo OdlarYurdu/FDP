@@ -62,9 +62,11 @@ class PageRenderer(
     val base = mutableStateMapOf<Int, PageBitmap>()
     val detail = mutableStateMapOf<Int, PageBitmap>()
 
-    private class Job(val page: Int, val area: PRect, val scale: Float, val isPreview: Boolean = false, val store: (PageBitmap) -> Unit) {
-        var aborted = false
+    /** What the engine is drawing right now. */
+    private class Job(val page: Int, val isPreview: Boolean) {
+        @Volatile var aborted = false
     }
+    private class Sharp(val page: Int, val area: PRect, val scale: Float, val store: (PageBitmap) -> Unit)
     private class ThumbRequest(val page: Int, val width: Int, val result: CompletableDeferred<ImageBitmap?>)
 
     private var plan = Plan()
@@ -153,8 +155,7 @@ class PageRenderer(
         if (session() == null) return false
         val p = plan
         // Nothing on screen may be empty, now or a moment later.
-        p.visible.firstOrNull { isEmpty(it.page) }?.let { return preview(it.page) }
-        p.previews.take(if (p.settled) 2 else FAR).firstOrNull(::isEmpty)?.let { return preview(it) }
+        (p.visible.map { it.page } + p.previews.take(if (p.settled) 2 else FAR)).distinct().filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
         p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         if (p.settled) p.visible.firstNotNullOfOrNull(::detailJob)?.let { return render(it) }
         // Links and fields of a new page can wait until the page stands still; changes on a page cannot.
@@ -165,12 +166,12 @@ class PageRenderer(
         }
         // The latest request is the one the user is looking at.
         thumbRequests.removeLastOrNull()?.let { r ->
-            if (thumbs[thumbKey(r.page)] == null) preview(r.page, r.width)
+            if (thumbs[thumbKey(r.page)] == null) previews(listOf(r.page), r.width)
             r.result.complete(thumbs[thumbKey(r.page)])
             return true
         }
         p.nearby.firstOrNull()?.let(::baseJob)?.let { return render(it) }
-        p.previews.firstOrNull(::lacksPreview)?.let { return preview(it) }
+        p.previews.firstOrNull(::lacksPreview)?.let { return previews(listOf(it)) }
         if (base.values.sumOf { it.bytes } < BASE_BYTES * 3 / 4) p.nearby.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         return false
     }
@@ -179,33 +180,33 @@ class PageRenderer(
     /** Pages without a preview although it was tried: they must not be tried for ever. */
     private val failed = HashSet<Long>()
 
-    private suspend fun preview(page: Int, width: Int = PREVIEW_WIDTH): Boolean {
-        val key = thumbKey(page)
-        val size = withContext(Engine.dispatcher) { session()?.let { s -> runCatching { s.pageSize(page) }.getOrNull() } }
-        var made: ImageBitmap? = null
-        if (size != null) {
-            // Very long pages get a coarser preview.
-            val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
-            val job = Job(page, size, scale, isPreview = true) { made = it.image }
-            render(job)
-            if (job.aborted) return true
+    /** Several in one go: every return to the main thread may have to wait for a frame that is being drawn. */
+    private suspend fun previews(pages: List<Int>, width: Int = PREVIEW_WIDTH): Boolean {
+        val keys = pages.map(::thumbKey)
+        val made = working(isPreview = true) { s, job, cookie ->
+            pages.map { page ->
+                val size = runCatching { s.pageSize(page) }.getOrNull() ?: return@map null
+                // Very long pages get a coarser preview.
+                val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
+                if (job.aborted) null else picture(s, job, page, size, scale, cookie)
+            }
+        } ?: return true
+        keys.forEachIndexed { i, key ->
+            val image = made[i]
+            if (image == null) failed += key else thumbs.put(key, image.asImageBitmap())
         }
-        made?.let {
-            thumbs.put(key, it)
-            previewCount++
-        }
-        if (made == null) failed += key
+        previewCount++
         return true
     }
 
-    private fun baseJob(w: Want): Job? {
+    private fun baseJob(w: Want): Sharp? {
         val scale = min(w.fitScale, sqrt(MAX_BASE_PIXELS / (w.crop.width * w.crop.height)))
         val have = base[w.page]
         if (have != null && have.revision == revision(w.page) && have.area == w.crop && abs(have.scale / scale - 1) < 0.02f) return null
-        return Job(w.page, w.crop, scale) { base[w.page] = it }
+        return Sharp(w.page, w.crop, scale) { base[w.page] = it }
     }
 
-    private fun detailJob(w: Want): Job? {
+    private fun detailJob(w: Want): Sharp? {
         val part = w.part ?: return null
         val have = detail[w.page]
         if ((base[w.page]?.scale ?: 0f) * 1.1f >= w.scale) {
@@ -217,28 +218,36 @@ class PageRenderer(
         val margin = min(part.width, part.height) * 0.2f
         val c = w.crop
         val area = PRect(maxOf(part.x0 - margin, c.x0), maxOf(part.y0 - margin, c.y0), minOf(part.x1 + margin, c.x1), minOf(part.y1 + margin, c.y1))
-        return Job(w.page, area, w.scale) { detail[w.page] = it }
+        return Sharp(w.page, area, w.scale) { detail[w.page] = it }
     }
 
     private fun PRect.covers(o: PRect) = x0 <= o.x0 + 0.5f && y0 <= o.y0 + 0.5f && x1 >= o.x1 - 0.5f && y1 >= o.y1 - 0.5f
 
-    private suspend fun render(job: Job): Boolean {
-        val rev = revision(job.page)
+    private suspend fun render(want: Sharp): Boolean {
+        val rev = revision(want.page)
+        val bitmap = working(want.page) { s, job, cookie -> picture(s, job, want.page, want.area, want.scale, cookie) }
+        if (bitmap != null) want.store(PageBitmap(want.page, rev, want.area, want.scale, bitmap.asImageBitmap()))
+        return true
+    }
+
+    /** Draws on the engine thread. Null when it was aborted meanwhile or the document is gone. */
+    private suspend fun <T : Any> working(page: Int = -1, isPreview: Boolean = false, block: (PdfSession, Job, Cookie) -> T?): T? {
+        val job = Job(page, isPreview)
         val c = Cookie()
         cookie = c
         running = job
-        val bitmap = withContext(Engine.dispatcher) {
-            session()?.let { s ->
-                val drawn = draw(s, job.page, job.area, job.scale, c, scratch).also { scratch = it }
-                // Hands the picture to the GPU here and not while the next frame is being drawn.
-                if (job.aborted) null else runCatching { drawn.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: drawn.copy(Bitmap.Config.ARGB_8888, false)
-            }
-        }
+        val result = withContext(Engine.dispatcher) { session()?.let { s -> block(s, job, c) } }
         cookie = null
         running = null
         c.destroy()
-        if (bitmap != null && !job.aborted) job.store(PageBitmap(job.page, rev, job.area, job.scale, bitmap.asImageBitmap()))
-        return true
+        return result.takeIf { !job.aborted }
+    }
+
+    /** Hands the picture to the GPU here and not while the next frame is being drawn. */
+    private fun picture(s: PdfSession, job: Job, page: Int, area: PRect, scale: Float, cookie: Cookie): Bitmap? {
+        val drawn = draw(s, page, area, scale, cookie, scratch).also { scratch = it }
+        if (job.aborted) return null
+        return runCatching { drawn.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: drawn.copy(Bitmap.Config.ARGB_8888, false)
     }
 
     /** Memory that every page is drawn in first. Belongs to the engine thread. */
@@ -254,6 +263,7 @@ class PageRenderer(
         /** So many pages ahead must have a preview before anything else is drawn during a movement. */
         private const val FAR = 10
         private const val SOON = 4
+        private const val AT_ONCE = 3
         private const val MAX_PREVIEW_PIXELS = 1_000_000f
 
         /** Draws [area] of a page on white paper. Call on the engine thread. */
