@@ -17,6 +17,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.inputmethod.EditorInfo
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -912,6 +913,31 @@ class UiTest {
         return ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("word/document.xml")).readBytes().decodeToString() }
     }
 
+    /** The page answers a script. */
+    private fun ask(script: String): String {
+        var answer: String? = null
+        onMain { app.word!!.page.evaluateJavascript(script) { answer = it } }
+        until("an answer") { answer != null }
+        return answer!!
+    }
+
+    /**
+     * The web view hands its connection only to the keyboard and to a class of this name, which its own tests use.
+     * Writes like a phone keyboard: a word takes shape letter by letter and only then is finished.
+     */
+    private inner class TestInputMethodManagerWrapper {
+        private val keyboard = onMain { app.word!!.page.onCreateInputConnection(EditorInfo()) }!!
+
+        fun write(word: String) {
+            for (i in 1..word.length) {
+                keyboard.setComposingText(word.take(i), 1)
+                until("the letters ${word.take(i)} on the page", SLOW) { ask("[...document.querySelectorAll('.superdoc-page')].some(e => e.textContent.includes('${word.take(i)}'))") == "true" }
+            }
+            keyboard.commitText(word, 1)
+            keyboard.commitText(" ", 1)
+        }
+    }
+
     /** A Word document is read like a PDF and edited like in Word. */
     @Test fun readsAndEditsAWordDocument() {
         open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
@@ -937,6 +963,17 @@ class UiTest {
         val xml = wordText()
         assertTrue("SALAMFDP" in xml)
         assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*SALAMFDP").containsMatchIn(xml))
+        // A new style, then a word from the keyboard of a phone: every letter is seen at once and comes once.
+        press(R.string.word_italic)
+        until("italic") { "italic" in app.word!!.state.on }
+        TestInputMethodManagerWrapper().run {
+            write("QWZLAR")
+            write("QWZDA")
+        }
+        shot("63-word-composed")
+        until("finished words", SLOW) { "QWZLAR QWZDA" in ask("fdp.touch.editor.state.doc.textContent") }
+        assertTrue("FDPQWZLAR QWZDA " in ask("fdp.touch.editor.state.doc.textContent"))
+        assertTrue(Regex("<w:i ?/>(?:(?!</w:r>).)*QWZLAR").containsMatchIn(wordText()))
         press(R.string.undo)
         until("undone") { app.word!!.state.canRedo }
         press(R.string.redo)
