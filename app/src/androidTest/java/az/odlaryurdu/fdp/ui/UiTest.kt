@@ -9,14 +9,16 @@ import android.graphics.Color
 import android.graphics.Point
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
-import androidx.lifecycle.ViewModelProvider
 import androidx.core.net.toUri
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -38,24 +40,14 @@ import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Samples
 import az.odlaryurdu.fdp.engine.SearchOptions
+import az.odlaryurdu.fdp.isForeign
 import az.odlaryurdu.fdp.reader.ColorMode
-import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
+import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
-import az.odlaryurdu.fdp.isForeign
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.WordModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Test
-import org.junit.runner.RunWith
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -63,6 +55,17 @@ import java.util.Locale
 import java.util.regex.Pattern
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
 
 /**
  * Walks through the app like a user and keeps a picture of every step.
@@ -333,6 +336,40 @@ class UiTest {
         }
         atRest()
         send(MotionEvent.ACTION_UP, 1f)
+    }
+
+    /** While the app is busy, the movements of a finger wait. All of them together are still a swipe, not a long press. */
+    @Test fun swipesCountWhenThePhoneIsSlow() {
+        open(demoFile())
+        goTo(2)
+        onMain {
+            app.settings.continuous = false
+            model.relayout()
+        }
+        try {
+            val page = find(By.res("page")).visibleBounds
+            val start = SystemClock.uptimeMillis()
+            fun send(action: Int, part: Float, wait: Boolean) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (0.8f - 0.5f * part), page.top + page.height() * 0.4f, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                instrumentation.uiAutomation.injectInputEvent(event, wait)
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN, 0f, wait = true)
+            Handler(Looper.getMainLooper()).post { SystemClock.sleep(900) }
+            for (i in 1..20) {
+                SystemClock.sleep(10)
+                send(MotionEvent.ACTION_MOVE, i / 20f, wait = false)
+            }
+            send(MotionEvent.ACTION_UP, 1f, wait = false)
+            until("turned") { model.viewport.swipe == 0f && model.currentPage == 3 }
+            assertNull(onMain { model.selection })
+        } finally {
+            onMain {
+                app.settings.continuous = true
+                model.relayout()
+            }
+        }
     }
 
     @Test fun turnsPagesLikeABook() {

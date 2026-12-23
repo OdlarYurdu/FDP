@@ -515,14 +515,18 @@ private class PageGestures(
         val slop = viewConfiguration.touchSlop
         val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         var moved = Offset.Zero
-        val deadline = viewConfiguration.longPressTimeoutMillis
+        var deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+        var asked = false
         // Until the finger moves it may still become a tap or a long press.
         while (true) {
             val e = try {
-                withTimeout((deadline - (currentTime() - down.uptimeMillis)).coerceAtLeast(1)) { awaitPointerEvent() }
+                withTimeout((deadline - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
             } catch (_: PointerEventTimeoutCancellationException) {
-                longPress(down)
-                return
+                // After a hitch the clock is heard before the movements that came in meanwhile. A swipe must not end as a long press.
+                if (asked && currentTime() - deadline < HITCH) return longPress(down)
+                asked = true
+                deadline = currentTime() + HITCH
+                continue
             }
             if (e.changes.count { it.pressed } > 1) return transform(e)
             val c = e.changes.firstOrNull { it.id == down.id } ?: return
@@ -656,6 +660,8 @@ private class PageGestures(
     private fun currentTime() = android.os.SystemClock.uptimeMillis()
 
     private companion object {
+        /** Milliseconds in which movements that are waiting arrive for sure. */
+        const val HITCH = 40L
         val HANDLE_REACH = 26.dp
         val LIFT = 14.dp
         val TAP_REACH = 10.dp
