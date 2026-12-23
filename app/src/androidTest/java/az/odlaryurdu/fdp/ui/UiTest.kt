@@ -123,12 +123,24 @@ class UiTest {
     private fun click(what: BySelector) {
         repeat(3) {
             try {
-                return find(what).click()
+                return settled(find(what)).click()
             } catch (_: StaleObjectException) {
                 device.waitForIdle(1000)
             }
         }
-        find(what).click()
+        settled(find(what)).click()
+    }
+
+    /** A dialog moves up when the keyboard opens; a tap on where its button was would close it. */
+    private fun settled(it: UiObject2): UiObject2 {
+        var at = it.visibleBounds
+        repeat(20) { _ ->
+            Thread.sleep(100)
+            val now = it.visibleBounds
+            if (now == at) return it
+            at = now
+        }
+        return it
     }
 
     private fun tap(id: Int) = click(By.text(s(id)))
