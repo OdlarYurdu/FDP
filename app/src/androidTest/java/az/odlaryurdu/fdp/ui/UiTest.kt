@@ -705,11 +705,14 @@ class UiTest {
         shot("61-word-editor")
         // Somewhere in the first paragraph: the caret goes there and the keyboard opens.
         val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
+        val column = onMain { app.word!!.page.scrollX }
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
         until("caret") { app.word!!.page.hasFocus() }
         press(R.string.word_bold)
         until("bold") { "bold" in app.word!!.state.on }
         shot("62-word-bold")
+        // The keyboard must not push the text sideways.
+        assertEquals(column.toFloat(), onMain { app.word!!.page.scrollX }.toFloat(), 6f)
         device.executeShellCommand("input text SALAMFDP")
         until("typed", SLOW) { app.word!!.isDirty }
         shot("63-word-typed")

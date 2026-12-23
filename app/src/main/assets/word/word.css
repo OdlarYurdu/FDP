@@ -13,3 +13,6 @@ html, body { margin: 0; background: transparent; -webkit-tap-highlight-color: tr
   .superdoc-page { break-after: page; break-inside: avoid; margin: 0 !important; border: 0 !important; box-shadow: none !important; }
   .superdoc-page:last-child { break-after: auto; }
 }
+
+/* The invisible field that takes the letters. SuperDoc keeps it far left of the page, and Android scrolls there when the keyboard opens. */
+.presentation-editor__hidden-host-wrapper, .presentation-editor__story-hidden-host-wrapper { left: 50% !important; top: 25% !important; pointer-events: none !important; }
