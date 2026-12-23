@@ -32,6 +32,18 @@ jobs:
           name: reports
           path: app/build/reports
 
+  # The built editor is part of the repository; it has to be what its sources give.
+  word:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts && node build.mjs
+        working-directory: word
+      - run: git diff --stat --exit-code -- app/src/main/assets || { echo "::error::Run 'npm ci && node build.mjs' in word/ and commit app/src/main/assets."; exit 1; }
+
   device-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 50

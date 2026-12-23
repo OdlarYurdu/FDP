@@ -4,27 +4,36 @@ name: Release
 on:
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency: release
 
+env:
+  # Phones accept an update only from these keys (SHA-256 of their certificates, not secrets).
+  # The new one took over from the old one: see .github/sign.sh.
+  OLD_CERTIFICATE: c1c667f6bf1b574b7592bb922eeef185ee4d4a3737e92ab8dc2d7218f81a3e85
+  CERTIFICATE: ec14eda41e64b8e11ac769ed09f39e82b91500a44f93345dd926a316882b25cf
+
 jobs:
-  release:
+  # Before the long build: whether there is anything to publish, and the key to sign it with.
+  check:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      # Phones accept an update only from these keys (SHA-256 of their certificates, not secrets).
-      # The new one took over from the old one: see .github/sign.sh.
-      OLD_CERTIFICATE: c1c667f6bf1b574b7592bb922eeef185ee4d4a3737e92ab8dc2d7218f81a3e85
-      CERTIFICATE: ec14eda41e64b8e11ac769ed09f39e82b91500a44f93345dd926a316882b25cf
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Check the version
+        id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           version=$(sed -nE 's/^ *versionName = "([0-9.]+)".*/\1/p' app/build.gradle.kts)
           [ -n "$version" ] || { echo "::error::No versionName in app/build.gradle.kts"; exit 1; }
@@ -32,46 +41,72 @@ jobs:
             echo "::error::FDP $version is published already. Raise versionCode and versionName first."
             exit 1
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Get the signing key
+      - name: Check the signing key
         env:
           KEY: ${{ secrets.FDP_SIGNING_KEY }}
-        run: |
-          [ -n "$KEY" ] || { echo "::error::The secret FDP_SIGNING_KEY is missing (Settings -> Secrets and variables -> Actions)."; exit 1; }
-          echo "$KEY" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/fdp.keystore" || { echo "::error::FDP_SIGNING_KEY was not copied completely."; exit 1; }
+        run: .github/key.sh "$RUNNER_TEMP/fdp.keystore"
 
+  # Gradle and the libraries run here, so this machine never sees the key and may change nothing on GitHub.
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: 21
-
-      - name: Check the signing key
-        run: |
-          has() { keytool -list -v -keystore "$RUNNER_TEMP/fdp.keystore" -storepass android -alias "$1" 2> /dev/null | tr -d ':' | grep -qi "SHA256 *$2"; }
-          has androiddebugkey "$OLD_CERTIFICATE" || { echo "::error::FDP_SIGNING_KEY was not copied completely, or it is another key."; exit 1; }
-          has fdp "$CERTIFICATE" || { echo "::error::FDP_SIGNING_KEY still holds the old key. Put the text of the new file into it."; exit 1; }
-          echo "::notice::The new signing key is in place."
-
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-
       - name: Test and build
-        env:
-          FDP_KEYSTORE_FILE: ${{ runner.temp }}/fdp.keystore
-          # The usual words of Android's own tool. What has to stay secret is the key file.
-          FDP_KEYSTORE_PASSWORD: android
-          FDP_KEY_ALIAS: androiddebugkey
-          FDP_KEY_PASSWORD: android
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned
+          path: app/build/outputs/apk/release/*.apk
+          compression-level: 0
+          if-no-files-found: error
 
-      - name: Name and check the APKs
+  # Only this repository's own scripts and the tools of Android run here.
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Get the APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          gh run download "$GITHUB_RUN_ID" --name unsigned --dir "$RUNNER_TEMP/built"
           mkdir -p "$RUNNER_TEMP/apk"
-          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           for abi in arm64-v8a armeabi-v7a x86_64 universal; do
-            apk="$RUNNER_TEMP/apk/FDP-$VERSION-$abi.apk"
-            cp "app/build/outputs/apk/release/app-$abi-release.apk" "$apk"
+            cp "$RUNNER_TEMP/built/app-$abi-release.apk" "$RUNNER_TEMP/apk/FDP-$VERSION-$abi.apk"
           done
+
+      - name: Get the signing key
+        env:
+          KEY: ${{ secrets.FDP_SIGNING_KEY }}
+        run: .github/key.sh "$RUNNER_TEMP/fdp.keystore"
+
+      - name: Sign and check the APKs
+        run: |
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           .github/sign.sh "$RUNNER_TEMP/fdp.keystore" .github/signing-lineage "$RUNNER_TEMP"/apk/*.apk
           for apk in "$RUNNER_TEMP"/apk/*.apk; do
             certificates=$("$signer" verify --min-sdk-version 31 --print-certs "$apk")
@@ -81,12 +116,13 @@ jobs:
           done
           sed "s/VERSION/$VERSION/g" .github/release-notes.md > "$RUNNER_TEMP/notes.md"
 
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fdp.keystore"
+
       # The files are uploaded first and the release becomes visible only then.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release create "v$VERSION" "$RUNNER_TEMP"/apk/*.apk --target "$GITHUB_SHA" --title "FDP $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
-
-      - name: Remove the key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/fdp.keystore"

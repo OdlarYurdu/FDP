@@ -2,7 +2,7 @@
 
 **Android üçün sadə, pulsuz və açıq mənbəli PDF oxuyucu və redaktor.** Quruluşu [Okular](https://okular.kde.org/)-dan, görünüşü Material 3-dən gəlir. Android 12 və yuxarı.
 
-Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet yalnız GitHub-da yeni versiya olub-olmadığını yoxlamaq və onu yükləmək üçün istifadə olunur (parametrlərdən söndürülür). Tətbiq GitHub-dan başqa heç bir ünvana etibar etmir (`res/xml/network.xml`), Word redaktorunun isə şəbəkəyə çıxışı ümumiyyətlə yoxdur.
+Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet yalnız GitHub-da yeni versiya olub-olmadığını yoxlamaq və onu yükləmək üçün istifadə olunur. Avtomatik yoxlama parametrlərdən söndürülür, onda yalnız “Yeni versiyanı indi yoxla” basılanda yoxlanılır. Tətbiq GitHub-dan başqa heç bir ünvana etibar etmir (`res/xml/network.xml`), Word redaktorunun isə şəbəkəyə çıxışı ümumiyyətlə yoxdur.
 
 *English summary [below](#english).*
 
@@ -79,7 +79,7 @@ APK-lar `app/build/outputs/apk/release/` qovluğundadır: hər prosessor növü 
 Tətbiq açılanda GitHub-dakı son relizə baxır və yenisi varsa, istifadəçidən soruşub quraşdırır. Bunun üçün:
 
 1. `app/build.gradle.kts` faylında `versionCode` və `versionName` artırılır, yeniliklər `.github/release-notes.md` faylına yazılır (tətbiqdəki pəncərədə göstərilir).
-2. Dəyişiklik `main`-də olanda GitHub-da **Actions → Release → Run workflow** basılır. APK-lar yığılır, imzalanır və relizlə birlikdə dərc olunur.
+2. Dəyişiklik `main`-də olanda GitHub-da **Actions → Release → Run workflow** basılır. APK-lar yığılır, ayrıca maşında imzalanır (yığan maşın açarı görmür) və relizlə birlikdə dərc olunur.
 
 İmza açarı `FDP_SIGNING_KEY` adlı Actions sirrindədir (keystore faylının base64 mətni). İçində iki açar var: köhnə (`androiddebugkey`) və yeni (`fdp`). `.github/sign.sh` yeni açarla imzalayır və köhnə açarın təsdiqini (`.github/signing-lineage`, gizli deyil) əlavə edir; Android yeniləməni buna görə qəbul edir. Bu fayl itməməlidir: onsuz yeniləmə buraxmaq mümkün deyil.
 
@@ -115,6 +115,6 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 ## English
 
-FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them, which can be switched off. No other address is trusted, and the Word editor has no network access at all.
+FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the Word editor has no network access at all.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

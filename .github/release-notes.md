@@ -12,15 +12,25 @@ Both ways of editing got better.
 - A pause in the middle of a word no longer makes the word appear twice.
 - A tap somewhere else right after a word moves the caret there. Before, the next word replaced the last one.
 - Bold chosen in one place no longer goes along to where you tap next.
+- A word written over a bold one stays bold. The same goes for colour, size and the rest.
 - The first letter is no longer doubled after switching to bold or italic, next to formulas and tabs, and when writing over selected text.
 - Some Word files that could not be saved can now be saved. If saving fails, the app says so.
+- When the phone ends the editor for lack of memory, your work stays and can be opened again or saved.
 
 **Edit text in a PDF**
 
 - After undo, text, pictures, signatures and stamps can be added again. Before, editing the same text again failed and pictures stayed invisible.
-- A line that gets longer goes on in the line below instead of running off the page.
-- A heading that grows no longer covers the text below it.
+- A line that gets longer goes on in the line below instead of running off the page. Lines of an address or a list stay on their own.
+- Text that grows no longer covers what stands next to it. If there is no room for it, the app says so and keeps what you wrote.
 - Text notes close to the right edge get a sensible width.
+- A picture that was added and undone is no longer hidden in the file when a signed PDF is saved.
+
+**Unsaved work**
+
+- Marks on a PDF and changes in its Word copy are both restored if the phone ends the app.
+- Opening another file no longer throws away work that waits to be restored.
+- Turning the phone while choosing where to save, or while pictures are added to a scan, loses nothing.
+- Editing a Word document with marks on it: “Discard” and “Save” now do what they say.
 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone
