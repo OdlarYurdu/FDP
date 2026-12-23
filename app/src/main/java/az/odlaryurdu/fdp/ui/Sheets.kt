@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.Slideshow
@@ -55,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,10 +71,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import az.odlaryurdu.fdp.AppModel
@@ -90,11 +96,11 @@ import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.STAMP_NAMES
 import az.odlaryurdu.fdp.reader.TextEdit
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
-import kotlin.math.roundToInt
 
 @Composable
 private fun <T> Choice(options: List<Pair<T, Int>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
@@ -166,7 +172,7 @@ fun ViewSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stri
 
 // ---- Tools ------------------------------------------------------------------------------------
 
-enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, READ_ALOUD, PRESENTATION, COPY_AREA, REDACT, APPLY_REDACTIONS, FLATTEN }
+enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, FORMULA, READ_ALOUD, PRESENTATION, COPY_AREA, REDACT, APPLY_REDACTIONS, FLATTEN }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -191,6 +197,7 @@ fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction)
         tile(Icons.Rounded.AutoStories, R.string.tool_pages, ToolAction.PAGES, model.canEdit)
         tile(Icons.Rounded.Draw, R.string.signature, ToolAction.SIGNATURE, model.canAnnotate)
         tile(Icons.Rounded.AddPhotoAlternate, R.string.tool_image, ToolAction.IMAGE, model.canAnnotate)
+        tile(Icons.Rounded.Functions, R.string.formula, ToolAction.FORMULA, model.canAnnotate)
         tile(Icons.Rounded.DocumentScanner, R.string.tool_ocr, ToolAction.OCR, model.canEdit)
         tile(Icons.AutoMirrored.Rounded.VolumeUp, R.string.read_aloud, ToolAction.READ_ALOUD)
         tile(Icons.Rounded.Slideshow, R.string.presentation, ToolAction.PRESENTATION)
@@ -246,7 +253,9 @@ fun OcrSheet(app: AppModel, model: ReaderModel, onDismiss: () -> Unit) = Sheet(o
 fun TextEditSheet(model: ReaderModel, edit: TextEdit) {
     var whole by remember(edit) { mutableStateOf(true) }
     val target = if (whole) edit.paragraph else edit.line
-    var text by remember(edit, whole) { mutableStateOf(target.text.trimEnd()) }
+    var text by remember(edit, whole) { mutableStateOf(target.text.trimEnd().let { TextFieldValue(it, TextRange(it.length)) }) }
+    var symbols by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
     var style by remember(edit) { mutableStateOf(StyleOverride()) }
     val now = target.style
     Sheet({ model.textEdit = null }, stringResource(R.string.bar_edit_text)) {
@@ -261,15 +270,28 @@ fun TextEditSheet(model: ReaderModel, edit: TextEdit) {
                 text, { text = it }, Modifier.fillMaxWidth().heightIn(max = 260.dp).testTag("text-edit"),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-                    fontFamily = when (style.family ?: now.family) {
-                        FontFamily.SANS -> androidx.compose.ui.text.font.FontFamily.SansSerif
-                        FontFamily.SERIF -> androidx.compose.ui.text.font.FontFamily.Serif
-                        FontFamily.MONO -> androidx.compose.ui.text.font.FontFamily.Monospace
+                    fontFamily = (style.family ?: now.family).let { f ->
+                        remember(f) {
+                            textFont(
+                                context,
+                                when (f) {
+                                    FontFamily.SANS -> "Sans"
+                                    FontFamily.SERIF, FontFamily.MATH -> "Serif"
+                                    FontFamily.MONO -> "Mono"
+                                },
+                            )
+                        }
                     },
                 ),
                 supportingText = { Text(now.fontName.substringAfter('+') + " · " + points(now.size)) },
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (symbols) MathSymbols { sign ->
+                val at = text.selection
+                text = TextFieldValue(text.text.replaceRange(at.min, at.max, sign), TextRange(at.min + sign.length))
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                val name = stringResource(R.string.math_symbols)
+                FilterChip(symbols, { symbols = !symbols }, { Text("∑ 𝑥") }, Modifier.semantics { contentDescription = name })
                 IconToggleButton(bold, { style = style.copy(bold = it.takeIf { v -> v != now.bold }) }) { Icon(Icons.Rounded.FormatBold, stringResource(R.string.bold)) }
                 IconToggleButton(italic, { style = style.copy(italic = it.takeIf { v -> v != now.italic }) }) { Icon(Icons.Rounded.FormatItalic, stringResource(R.string.italic)) }
                 listOf(FontFamily.SANS to R.string.font_sans, FontFamily.SERIF to R.string.font_serif, FontFamily.MONO to R.string.font_mono).forEach { (f, name) ->
@@ -283,7 +305,7 @@ fun TextEditSheet(model: ReaderModel, edit: TextEdit) {
             Row(Modifier.fillMaxWidth(), Arrangement.End) {
                 TextButton({ model.replaceText(target, "", StyleOverride()) }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
                 TextButton({ model.textEdit = null }) { Text(stringResource(R.string.cancel)) }
-                Button({ model.replaceText(target, text, style) }) { Text(stringResource(R.string.apply)) }
+                Button({ model.replaceText(target, text.text, style) }) { Text(stringResource(R.string.apply)) }
             }
         }
     }

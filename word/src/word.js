@@ -87,8 +87,19 @@ window.addEventListener('resize', () => {
   width = window.innerWidth;
 });
 
+/** Drawing equations takes a large script, so only documents that have some load it. */
+let math = null;
+const loadMath = () => (math ??= new Promise((done, fail) => {
+  const script = document.createElement('script');
+  script.src = 'math.js';
+  script.onload = done;
+  script.onerror = () => fail(new Error('No equations'));
+  document.head.append(script);
+}));
+
 async function open(password) {
   try {
+    if (await (await fetch('has-math')).text() === '1') await loadMath();
     const answer = await fetch('document.docx');
     if (!answer.ok) throw new Error('No document');
     const data = new File([await answer.blob()], 'document.docx', { type: DOCX });
@@ -105,7 +116,7 @@ async function open(password) {
         ready = true;
         if (!printing) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
-          touch ??= installTouch({ doc: () => doc, post });
+          touch ??= installTouch({ doc: () => doc, post, onFormula: editFormula });
           toolbar.subscribe(postState);
           postState();
           fitText();
@@ -128,6 +139,33 @@ async function open(password) {
   } catch (e) {
     report(e);
   }
+}
+
+// ---- Equations, in the form in which SuperDoc keeps XML ----------------------------------------
+
+const element = (name, elements = [], attributes = {}) => ({ type: 'element', name, attributes, elements });
+const toJson = (n) => (n.nodeType === Node.TEXT_NODE ? { type: 'text', text: n.data }
+  : element(n.nodeName, [...n.childNodes].map(toJson), Object.fromEntries([...n.attributes].map((a) => [a.name, a.value]))));
+const letters = (e) => (e.type === 'text' ? e.text : (e.elements ?? []).map(letters).join(''));
+const hasAtom = (node) => { let found = false; node.descendants((n) => { if (n.isAtom && !n.isText) found = true; }); return found; };
+
+function firstSize(e) {
+  if (e?.name === 'w:sz') return parseFloat(e.attributes?.['w:val']);
+  for (const c of e?.elements ?? []) { const v = firstSize(c); if (v) return v; }
+  return 0;
+}
+
+function setSize(e, half) {
+  if (e.name === 'w:rPr') e.elements.push(element('w:sz', [], { 'w:val': String(Math.round(half)) }), element('w:szCs', [], { 'w:val': String(Math.round(half)) }));
+  else for (const c of e.elements ?? []) setSize(c, half);
+}
+
+/** Opens the equation under the finger. */
+async function editFormula(at) {
+  const node = touch.editor.state.doc.nodeAt(at);
+  if (!/^math/.test(node?.type.name)) return;
+  await loadMath();
+  post('formula', { at, latex: window.fdpMath.toLatex(node.attrs.originalXml) });
 }
 
 const CHUNK = 1 << 20;
@@ -191,6 +229,52 @@ window.fdp = {
     };
     img.onerror = () => post('error', 'Unknown picture');
     img.src = src;
+  },
+  /**
+   * Puts an equation at the caret, or in the place of the one at the position [at], which is removed when there is no
+   * new one. In an empty paragraph it stands by itself and is drawn large, as Word does.
+   */
+  async addFormula(xml, at) {
+    try {
+      await loadMath();
+      const { view } = touch.editor;
+      const { state } = view;
+      const old = at == null ? null : state.doc.nodeAt(at);
+      if (at != null && !/^math/.test(old?.type.name)) throw new Error('The equation is gone');
+      const tr = state.tr;
+      if (!xml) {
+        view.dispatch(tr.delete(at, at + old.nodeSize));
+        return;
+      }
+      const math = toJson(new DOMParser().parseFromString(xml, 'application/xml').documentElement);
+      const size = old ? firstSize(old.attrs.originalXml) : parseFloat(toolbar.getSnapshot().commands['font-size']?.value) * 2;
+      if (size > 0) setSize(math, size);
+      const attrs = (whole) => ({ originalXml: whole, textContent: letters(math) });
+      if (old) {
+        const para = old.attrs.originalXml;
+        view.dispatch(tr.setNodeMarkup(at, null, { ...old.attrs, ...attrs(para.name === 'm:oMathPara' ? { ...para, elements: [...para.elements.filter((e) => e.name !== 'm:oMath'), math] } : math) }));
+        return;
+      }
+      tr.deleteSelection();
+      let { $from } = tr.selection;
+      const paragraph = $from.node($from.depth - ($from.parent.type.name === 'run' ? 1 : 0));
+      const alone = paragraph.textContent === '' && !hasAtom(paragraph);
+      let pos = $from.pos;
+      if ($from.parent.type.name === 'run') {
+        // Equations stand between the runs of a paragraph, not in them.
+        if ($from.parentOffset === 0) pos = $from.before();
+        else if ($from.parentOffset === $from.parent.content.size) pos = $from.after();
+        else { tr.split(pos, 1); pos += 1; }
+      }
+      const side = { center: 'center', right: 'right' }[toolbar.getSnapshot().commands['text-align']?.value] ?? 'left';
+      const whole = alone ? element('m:oMathPara', [element('m:oMathParaPr', [element('m:jc', [], { 'm:val': side })]), math], { 'xmlns:m': math.attributes['xmlns:m'] }) : math;
+      tr.insert(pos, state.schema.nodes.mathInline.create(attrs(whole)));
+      tr.setSelection(state.selection.constructor.near(tr.doc.resolve(pos + 1), 1));
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+    } catch (e) {
+      post('error', String(e?.message ?? e));
+    }
   },
   selectAll() { touch.editor.commands.selectAll(); touch.update(); },
   get touch() { return touch; },

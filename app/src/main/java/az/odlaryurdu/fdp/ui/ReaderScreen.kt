@@ -105,6 +105,7 @@ import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
+import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -300,6 +301,12 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     // ---- Overlays -----------------------------------------------------------------------------
 
     val close = { overlay = Overlay.NONE }
+    model.formula?.let { draft ->
+        FormulaScreen(draft, { model.formula = null }) { written ->
+            model.formula = null
+            if (written != null) model.setFormula(written.drawing, draft.place) else draft.place?.let(model::deleteAnnot)
+        }
+    }
     when (overlay) {
         Overlay.NONE -> Unit
         Overlay.EDIT -> Sheet(close, stringResource(R.string.bar_edit_text)) {
@@ -314,6 +321,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 ToolAction.OCR -> overlay = Overlay.OCR
                 ToolAction.SIGNATURE -> overlay = Overlay.SIGNATURE
                 ToolAction.IMAGE -> pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                ToolAction.FORMULA -> model.formula = FormulaDraft()
                 ToolAction.READ_ALOUD -> readAloud(app.speech, model)
                 ToolAction.PRESENTATION -> overlay = Overlay.PRESENTATION
                 ToolAction.COPY_AREA -> model.choose(Tool.AREA)

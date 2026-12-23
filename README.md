@@ -21,6 +21,10 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Word kimi redaktə: stillər, şrift ölçüsü, rəng, düzləndirmə, siyahılar, cədvəllər, şəkillər, keçidlər; DOCX və ya PDF kimi saxlamaq
 - PDF → Word: abzaslar, başlıqlar, siyahılar, cədvəllər, sütunlar, kolontitullar və şəkillər; PDF-in özü dəyişmir
 
+**Düsturlar**
+- LibreOffice Math-dakı elementlərlə düstur redaktoru: inteqral, cəm, limit, kəsr, matris, yunan hərfləri və s. (370-dən çox element); PDF-də kəskin çizgi kimi, Word-də əsl Word düsturu kimi saxlanılır və sonra dəyişdirilə bilir
+- PDF mətnini dəyişəndə riyazi işarələr paneli (𝑥, ∫, ∑, ≤ …)
+
 **Redaktə (PDF)**
 - Çap olunmuş mətni dəyişmək: sətir və ya bütün abzas; şrift, ölçü, rəng, düzləndirmə saxlanılır, abzas yenidən axıdılır
 - Vurğulama, altdan və üstdən xətt, qələm, pozan, mətn qutusu, qeyd, ox, fiqurlar, möhürlər
@@ -77,7 +81,7 @@ Tətbiq açılanda GitHub-dakı son relizə baxır və yenisi varsa, istifadəç
 1. `app/build.gradle.kts` faylında `versionCode` və `versionName` artırılır, yeniliklər `.github/release-notes.md` faylına yazılır (tətbiqdəki pəncərədə göstərilir).
 2. Dəyişiklik `main`-də olanda GitHub-da **Actions → Release → Run workflow** basılır. APK-lar yığılır, imzalanır və relizlə birlikdə dərc olunur.
 
-İmza açarı `FDP_SIGNING_KEY` adlı Actions sirrindədir (keystore faylının base64 mətni). Açar heç vaxt dəyişməməlidir, əks halda Android yeniləməni qəbul etmir.
+İmza açarı `FDP_SIGNING_KEY` adlı Actions sirrindədir (keystore faylının base64 mətni). İçində iki açar var: köhnə (`androiddebugkey`) və yeni (`fdp`). `.github/sign.sh` yeni açarla imzalayır və köhnə açarın təsdiqini (`.github/signing-lineage`, gizli deyil) əlavə edir; Android yeniləməni buna görə qəbul edir. Bu fayl itməməlidir: onsuz yeniləmə buraxmaq mümkün deyil.
 
 Testlər:
 
@@ -92,11 +96,12 @@ Testlər:
 | `engine` | MuPDF üzərində PDF işi: mətn redaktəsi, qeydlər, formalar, səhifələr, saxlama. Android ekranından asılı deyil |
 | `engine/word` | PDF səhifəsindən Word sənədi: abzas, cədvəl və sütunların tapılması, DOCX yazılması. Saf Kotlin |
 | `word` | Word redaktorunun ekrana və PDF-ə bağlanması |
+| `web` | Şəbəkədən ayrılmış veb səhifə (Word və düstur redaktoru bunun üzərindədir) |
 | `reader` | Açıq sənədin vəziyyəti, səhifə düzülüşü, çəkim, OCR, səsli oxu, şəkil emalı |
 | `data` | Ayarlar, son fayllar, faylların oxunub-yazılması |
 | `ui` | Jetpack Compose ekranları |
 
-Redaktorun veb hissəsi (`word/` qovluğu, [SuperDoc](https://github.com/superdoc-dev/superdoc)) hazır şəkildə `assets/word`-dədir. Dəyişəndə yenidən yığılır:
+Word və düstur redaktorlarının veb hissəsi (`word/` qovluğu; [SuperDoc](https://github.com/superdoc-dev/superdoc), [MathLive](https://github.com/arnog/mathlive), [MathJax](https://github.com/mathjax/MathJax)) hazır şəkildə `assets/word` və `assets/formula`-dadır. Dəyişəndə yenidən yığılır:
 
 ```bash
 cd word && npm ci && node build.mjs
@@ -110,6 +115,6 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 ## English
 
-FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them, which can be switched off. No other address is trusted, and the Word editor has no network access at all.
+FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them, which can be switched off. No other address is trusted, and the Word editor has no network access at all.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

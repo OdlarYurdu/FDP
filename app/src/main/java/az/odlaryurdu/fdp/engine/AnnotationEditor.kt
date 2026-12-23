@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.engine
 
+import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Image
 import com.artifex.mupdf.fitz.PDFAnnotation
@@ -130,6 +131,46 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             a.setStampImage(image)
         }
 
+    /** A formula with its lower left corner measured from the middle at [center]; [size] is the size of its letters. */
+    fun addFormula(page: Int, formula: Formula, center: PPoint, size: Float, color: Int): AnnotId = create(page, AnnotKind.STAMP) { a ->
+        val bounds = session.page(page).bounds.toPRect()
+        // Long ones are made smaller rather than cut off.
+        val k = minOf(size / 1000, bounds.width * 0.94f / formula.width, bounds.height * 0.94f / formula.height)
+        val w = formula.width * k
+        val h = formula.height * k
+        a.rect = PRect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2).coerceInside(bounds).toFitz()
+        draw(a, formula, color)
+    }
+
+    /** Puts [formula] in the place of the one at [id], with letters of the same size. */
+    fun changeFormula(id: AnnotId, formula: Formula) = change(id, "Edit formula") { a, info ->
+        val old = a.`object`.get(APPEARANCE).get("N").get("BBox")
+        val k = info.rect.height / max(1f, old.get(3).asFloat() - old.get(1).asFloat())
+        val bounds = session.page(id.page).bounds.toPRect()
+        a.rect = PRect(info.rect.x0, info.rect.y0, info.rect.x0 + formula.width * k, info.rect.y0 + formula.height * k).coerceInside(bounds).toFitz()
+        draw(a, formula, info.color ?: BLACK)
+    }
+
+    private fun draw(a: PDFAnnotation, f: Formula, color: Int) {
+        a.color = color.toRgbFloats()
+        a.contents = f.latex
+        a.`object`.put(FORMULA, session.pdf!!.newString(f.latex))
+        paint(a, Rect(f.x, f.bottom, f.x + f.width, f.bottom + f.height), f.drawing, color)
+    }
+
+    private fun paint(a: PDFAnnotation, box: Rect, drawing: String, color: Int) {
+        val c = color.toRgbFloats().joinToString(" ") { "%.3f".format(java.util.Locale.ROOT, it) }
+        a.setAppearance(box, session.pdf!!.newDictionary(), Buffer().apply { writeLine("$c rg $c RG"); writeLine(drawing) })
+    }
+
+    /** Must come last: MuPDF puts a rubber stamp in place of the drawing when anything about the annotation changes. */
+    private fun repaint(a: PDFAnnotation, color: Int) {
+        val shape = a.`object`.get(APPEARANCE).get("N")
+        val b = shape.get("BBox")
+        val drawing = String(shape.readStream(), Charsets.US_ASCII).substringAfter('\n')
+        paint(a, Rect(b.get(0).asFloat(), b.get(1).asFloat(), b.get(2).asFloat(), b.get(3).asFloat()), drawing, color)
+    }
+
     // ---- Change -------------------------------------------------------------------------------
 
     fun setContents(id: AnnotId, contents: String) = change(id, "Edit annotation") { a, info ->
@@ -146,10 +187,14 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
                 a.color = style.fillColor?.toRgbFloats() ?: FloatArray(0)
                 a.rect = freeTextRect(id.page, PPoint(info.rect.x0, info.rect.y0), info.contents, style.fontSize).toFitz()
             }
-            AnnotKind.STAMP, AnnotKind.REDACT -> Unit
+            AnnotKind.STAMP -> if (info.formula != null) {
+                a.color = style.color.toRgbFloats()
+                repaint(a, style.color)
+            }
+            AnnotKind.REDACT -> Unit
             else -> a.color = style.color.toRgbFloats()
         }
-        if (info.kind != AnnotKind.REDACT) a.opacity = style.opacity
+        if (info.kind != AnnotKind.REDACT && info.formula == null) a.opacity = style.opacity
         if (info.kind == AnnotKind.SQUARE || info.kind == AnnotKind.CIRCLE || info.kind == AnnotKind.POLYGON) {
             a.interiorColor = style.fillColor?.toRgbFloats() ?: FloatArray(0)
         }
@@ -180,7 +225,10 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
                 }
                 a.rect = target.toFitz()
             }
-            else -> a.rect = target.toFitz()
+            else -> {
+                a.rect = target.toFitz()
+                if (info.formula != null) repaint(a, info.color ?: BLACK)
+            }
         }
     }
 
@@ -260,8 +308,9 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         val info = get(id) ?: return
         session.edit(label) {
             val a = find(session.pdfPage(id.page), id) ?: return@edit
-            block(a, info)
+            // First, because after any change to a stamp MuPDF would draw it anew.
             a.modificationDate = Date()
+            block(a, info)
             a.update()
             session.pageChanged(id.page)
         }
@@ -315,6 +364,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             modifiedAt = a.modificationDate?.time ?: 0L,
             locked = flags and (PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY) != 0,
             points = points,
+            formula = if (kind == AnnotKind.STAMP) a.`object`.get(FORMULA)?.takeIf { it.isString }?.asString() else null,
         )
     }
 
@@ -345,6 +395,8 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
 
     private companion object {
         const val NOTE_SIZE = 20f
+        const val APPEARANCE = "AP"
+        const val FORMULA = "FDPFormula"
         const val BLACK = 0xFF000000.toInt()
     }
 }

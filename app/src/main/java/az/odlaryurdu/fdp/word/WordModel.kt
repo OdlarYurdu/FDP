@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.reader.Message
+import az.odlaryurdu.fdp.web.FormulaDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -113,6 +114,8 @@ class WordModel(
     /** Where the document was last saved, as a Word file or a PDF. */
     var savedAs: Uri? = null
         private set
+    /** The equation that is being written. */
+    var formula by mutableStateOf<FormulaDraft<Int>?>(null)
     /** Counts changes, so that a change made while saving is not taken for saved. */
     private var changes = 0
     /** The changes that [source] already has. */
@@ -134,6 +137,7 @@ class WordModel(
             }
             "styles" -> (value as? org.json.JSONArray)?.let { a -> styles = List(a.length()) { a.getString(it) } }
             "hold" -> clipboardMenu = true
+            "formula" -> (value as? JSONObject)?.let { formula = FormulaDraft(it.getInt("at"), it.getString("latex")) }
             "pages" -> pages = (value as? Int) ?: pages
             "changed" -> {
                 changes++
@@ -149,7 +153,7 @@ class WordModel(
             "gone" -> {
                 saved?.completeExceptionally(IOException("The Word page stopped"))
                 // A web view that ends before the page has even appeared is too old for it.
-                if (phase == Phase.Loading) phase = Phase.Failed(context.getString(R.string.word_webview_old)) else resume()
+                if (phase == Phase.Loading) phase = Phase.Failed(context.getString(R.string.webview_old)) else resume()
             }
         }
     }
@@ -210,6 +214,9 @@ class WordModel(
     }
 
     fun addImage(bytes: ByteArray, type: String) = page.call("addImage", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), type)
+
+    /** Puts an equation at the caret or in the place of the one at position [at]; none removes that one. */
+    fun setFormula(omml: String?, at: Int?) = page.call("addFormula", omml, at)
 
     // ---- Saving -------------------------------------------------------------------------------
 

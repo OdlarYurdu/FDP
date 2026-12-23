@@ -30,7 +30,7 @@ object WordToPdf {
                 "print" -> sizes.complete((value as JSONArray).let { a -> List(a.length()) { a.getJSONArray(it).let { p -> p.getInt(0) to p.getInt(1) } } })
                 "password" -> sizes.completeExceptionally(WordPasswordException())
                 "error" -> sizes.completeExceptionally(IOException(value.toString()))
-                "gone" -> sizes.completeExceptionally(IOException(context.getString(R.string.word_webview_old)))
+                "gone" -> sizes.completeExceptionally(IOException(context.getString(R.string.webview_old)))
             }
         }
         try {

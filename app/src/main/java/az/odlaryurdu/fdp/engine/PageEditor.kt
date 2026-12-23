@@ -102,7 +102,8 @@ class PageEditor internal constructor(private val session: PdfSession) {
 
     /** Adds recognised words as invisible text, which makes a scan searchable and selectable. */
     fun addTextLayer(layers: Map<Int, List<OcrWord>>) {
-        val font = Font(session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false))
+        val path = session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false)
+        val font = Font(path)
         session.edit("Recognise text") { pdf ->
             var shared: PDFObject? = null
             layers.forEach { (index, words) ->
@@ -110,7 +111,7 @@ class PageEditor internal constructor(private val session: PdfSession) {
                 val fontObject = shared ?: pdf.addFont(font).also { shared = it }
                 val page = session.pdfPage(index)
                 val writer = ContentWriter(pdf, page.`object`)
-                val name = checkNotNull(writer.tryFont(font, fontObject)) { "Bundled font could not be embedded" }
+                val name = checkNotNull(writer.tryFont(font, fontObject, called = File(path).nameWithoutExtension)) { "Bundled font could not be embedded" }
                 val toPdf = Affine.from(page.transform).inverted()
                 words.forEach { word ->
                     // A trailing space keeps words apart when the text is copied.

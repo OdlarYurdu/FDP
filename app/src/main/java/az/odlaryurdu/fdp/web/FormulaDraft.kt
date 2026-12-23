@@ -1,0 +1,15 @@
+package az.odlaryurdu.fdp.web
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import az.odlaryurdu.fdp.engine.Formula
+
+/** A formula that is being written. [place] says which one is changed; a new one has none. */
+class FormulaDraft<P : Any>(val place: P? = null, val original: String = "") {
+    /** What is in the editor now. It outlives the editor when the phone is turned. */
+    var latex by mutableStateOf(original)
+}
+
+/** A finished formula: as a drawing for a PDF page and as an equation for Word. */
+class WrittenFormula(val drawing: Formula, val omml: String)

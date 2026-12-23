@@ -14,6 +14,7 @@ class BundledFonts(private val context: Context) : FontProvider {
             FontFamily.SANS -> "Sans"
             FontFamily.SERIF -> "Serif"
             FontFamily.MONO -> "Mono"
+            FontFamily.MATH -> return context.extractAsset("fonts/STIXTwoMath-Regular.ttf").path
         }
         val style = when {
             bold && italic -> "BoldItalic"

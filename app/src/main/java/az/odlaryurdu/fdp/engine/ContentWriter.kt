@@ -11,22 +11,38 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
 
     private val ops = StringBuilder()
     private val fontNames = HashMap<Font, String>()
+    /** What the glyphs written with each font resource stand for. */
+    private val meanings = HashMap<String, HashMap<Int, Int>>()
 
     /**
      * Makes [font] available on the page and returns its resource name.
      * Returns null when the font program cannot be embedded in a form other readers accept.
+     * @param letters letters by glyph, so that the text can be found and copied even if the font cannot tell
+     * @param called name of a bundled font; MuPDF would write the first letters of its path into the document
      */
-    fun tryFont(font: Font, sharedObject: PDFObject? = null): String? {
+    fun tryFont(font: Font, sharedObject: PDFObject? = null, letters: Map<Int, Int> = emptyMap(), called: String? = null): String? {
         fontNames[font]?.let { return it }
         val fonts = resourceDictionary("Font")
         val ref = sharedObject ?: runCatching { pdf.addFont(font) }.getOrNull() ?: return null
         val descriptor = ref.get("DescendantFonts").get(0).get("FontDescriptor")
+        if (called != null) {
+            val plain = pdf.newName(called)
+            ref.put("BaseFont", plain)
+            ref.get("DescendantFonts").get(0).put("BaseFont", plain)
+            descriptor.put("FontName", plain)
+        }
         // A Type 1 program inside a CID font is not valid PDF.
         if (descriptor.get("FontFile2").isNull && descriptor.get("FontFile3").isNull) return null
         val name = generateSequence(1) { it + 1 }.map { "FDP$it" }.first { fonts.get(it).isNull }
         fonts.put(name, ref)
         fontNames[font] = name
+        if (letters.isNotEmpty()) meanings[name] = HashMap(letters)
         return name
+    }
+
+    /** Notes that [glyph] of the font [name] was written for the letter [c]. */
+    fun means(name: String, glyph: Int, c: Int) {
+        meanings.getOrPut(name) { HashMap() }[glyph] = c
     }
 
     /**
@@ -57,6 +73,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
     /** Puts everything written so far at [slot] of the page's single content stream. */
     fun commitAt(slot: ContentStream.Slot, stream: ByteArray) {
         if (ops.isEmpty()) return
+        explainFonts()
         val body = StringBuilder()
         if (slot.resume != null) {
             // Leave the running text object, draw, and enter a new one where the old one stood.
@@ -77,6 +94,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
     /** Appends everything written so far to the page. */
     fun commit() {
         if (ops.isEmpty()) return
+        explainFonts()
         val old = pageObject.get("Contents")
         val contents = pdf.newArray()
         // Old content may leave its graphics state changed; q/Q shields what is added after it.
@@ -88,6 +106,26 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         contents.append(pdf.addStream("\nQ\n$ops"))
         pageObject.put("Contents", contents)
         ops.clear()
+    }
+
+    /**
+     * Completes the table that turns glyphs back into letters. MuPDF takes it from the font program, which may
+     * not have one, and cuts off the codes of letters above U+FFFF, which is where the letters of formulas are.
+     */
+    private fun explainFonts() {
+        val fonts = resourceDictionary("Font")
+        for ((name, letters) in meanings) {
+            val old = fonts.get(name)
+            val text = old.get("ToUnicode").let { if (it.isStream) String(it.readStream(), Charsets.ISO_8859_1) else "" }
+            val table = UnicodeTable.read(text)
+            if (UnicodeTable.isSound(text) && letters.all { (glyph, c) -> table[glyph] == c }) continue
+            // A new object, because MuPDF goes on using what it has read from the old one.
+            val font = pdf.newDictionary()
+            listOf("Type", "Subtype", "BaseFont", "Encoding", "DescendantFonts").forEach { font.put(it, old.get(it)) }
+            font.put("ToUnicode", pdf.addStream(UnicodeTable.write(table + letters)))
+            fonts.put(name, pdf.addIndirect(font))
+        }
+        meanings.clear()
     }
 
     private fun resourceDictionary(kind: String): PDFObject {
@@ -104,6 +142,57 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
     private fun StringBuilder.num(v: Float): StringBuilder {
         val s = String.format(Locale.ROOT, "%.4f", v).trimEnd('0').trimEnd('.')
         return append(if (s == "-0" || s.isEmpty()) "0" else s).append(' ')
+    }
+}
+
+/** The ToUnicode table of a font that is written with glyph numbers. */
+internal object UnicodeTable {
+    private val RANGE = Regex("""<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>""")
+    private val SINGLE = Regex("""<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>""")
+    private val BLOCK = Regex("""beginbf(char|range)(.*?)endbf""", RegexOption.DOT_MATCHES_ALL)
+
+    /** False when letters are written the way only MuPDF does, which other readers take for something else. */
+    fun isSound(table: String) = !Regex("<[0-9a-fA-F]{5}>").containsMatchIn(table)
+
+    /** Reads what MuPDF and [write] produce; letters by glyph. */
+    fun read(table: String): Map<Int, Int> {
+        val result = HashMap<Int, Int>()
+        for (block in BLOCK.findAll(table)) {
+            val body = block.groupValues[2]
+            if (block.groupValues[1] == "char") {
+                SINGLE.findAll(body).forEach { m -> letter(m.groupValues[2])?.let { result[m.groupValues[1].toInt(16)] = it } }
+            } else {
+                RANGE.findAll(body).forEach { m ->
+                    val first = m.groupValues[1].toInt(16)
+                    val c = letter(m.groupValues[3]) ?: return@forEach
+                    for (glyph in first..m.groupValues[2].toInt(16)) result[glyph] = c + glyph - first
+                }
+            }
+        }
+        return result
+    }
+
+    /** MuPDF writes letters above U+FFFF with five digits, the standard wants two times four. */
+    private fun letter(hex: String): Int? = when {
+        hex.length <= 5 -> hex.toInt(16)
+        hex.length == 8 -> Character.toCodePoint(hex.take(4).toInt(16).toChar(), hex.drop(4).toInt(16).toChar()).takeIf(Character::isValidCodePoint)
+        else -> null
+    }
+
+    fun write(letters: Map<Int, Int>): String = buildString {
+        append("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
+        append("/CIDSystemInfo <</Registry(Adobe)/Ordering(UCS)/Supplement 0>> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n")
+        append("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
+        letters.entries.filter { it.key in 0..0xFFFF && it.value > 0 }.sortedBy { it.key }.chunked(100).forEach { part ->
+            append(part.size).append(" beginbfchar\n")
+            for ((glyph, c) in part) {
+                append(String.format(Locale.ROOT, "<%04X> <", glyph))
+                Character.toChars(c).forEach { append(String.format(Locale.ROOT, "%04X", it.code)) }
+                append(">\n")
+            }
+            append("endbfchar\n")
+        }
+        append("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
     }
 }
 

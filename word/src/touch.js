@@ -4,7 +4,7 @@
 const SLOP = 10;
 const LONG_PRESS = 420;
 
-export function installTouch({ doc, post }) {
+export function installTouch({ doc, post, onFormula }) {
   const view = () => doc()?.activeEditor?.presentationEditor ?? doc()?.config.documents[0]?.getPresentationEditor?.();
   const editor = () => view()?.getActiveEditor() ?? doc()?.activeEditor;
   const root = document.getElementById('editor');
@@ -108,6 +108,8 @@ export function installTouch({ doc, post }) {
     e.preventDefault();
     holdColumn();
     if (t.held) { post('keyboard'); return; }
+    const formula = t.target.closest?.('.sd-math')?.dataset.pmStart;
+    if (formula) { onFormula(Number(formula)); return; }
     const again = performance.now() - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 24;
     lastTap = { at: again ? 0 : performance.now(), x: t.x, y: t.y };
     if (again) selectWord(t.x, t.y);

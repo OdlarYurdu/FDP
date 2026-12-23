@@ -194,6 +194,37 @@ class EngineTest {
         assertNotNull(s.annotations.get(box))
     }
 
+    @Test fun formulasStaySharpAndCanBeChanged() {
+        val square = Formula("\\square", 0f, -200f, 1000f, 1000f, "100 -100 m 900 -100 l 900 700 l 100 700 l h f")
+        val s = session(textPdf(listOf("x")))
+        val id = s.annotations.addFormula(0, square, PPoint(300f, 400f), 40f, 0xFF0000FF.toInt())
+        fun PdfSession.at(x: Float, y: Float) = pixels(0)[y.toInt() * page(0).bounds.toPRect().width.toInt() + x.toInt()]
+        val made = s.savedCopy()
+        val info = made.annotations.list(0).single()
+        assertEquals("\\square", info.formula)
+        assertEquals(PRect(280f, 380f, 320f, 420f), info.rect)
+        assertEquals(0xFF0000FF.toInt(), made.at(300f, 400f))
+        assertEquals(0, made.at(330f, 400f))
+
+        // Moved and made larger, then in another colour, and at last another formula.
+        s.annotations.setRect(id, PRect(100f, 300f, 180f, 380f))
+        assertEquals(0xFF0000FF.toInt(), s.at(140f, 340f))
+        assertEquals(0, s.at(300f, 400f))
+        s.annotations.setStyle(id, AnnotStyle(0xFFFF0000.toInt()))
+        assertEquals(0xFFFF0000.toInt(), s.savedCopy().at(140f, 340f))
+        s.annotations.changeFormula(id, Formula("ab", 0f, -200f, 2000f, 1000f, "1200 -100 m 1900 -100 l 1900 700 l 1200 700 l h f"))
+        val last = s.savedCopy()
+        assertEquals("ab", last.annotations.list(0).single().formula)
+        assertEquals(0xFFFF0000.toInt(), last.at(220f, 340f))
+        assertEquals(0, last.at(140f, 340f))
+        s.undo()
+        assertEquals("\\square", s.annotations.get(id)!!.formula)
+    }
+
+    @Test fun formulasHoldNothingButShapes() {
+        for (bad in listOf("", "/X Do", "1 0 m BT (x) Tj", "1 0 0 rg 0 0 m")) assertThrows(IllegalArgumentException::class.java) { Formula("x", 0f, 0f, 1f, 1f, bad) }
+    }
+
     @Test fun eraserRemovesOnlyTouchedStrokes() {
         val s = session(textPdf(listOf("x")))
         s.annotations.addInk(0, listOf(listOf(PPoint(10f, 10f), PPoint(100f, 10f)), listOf(PPoint(10f, 60f), PPoint(100f, 60f))), style)
@@ -401,13 +432,65 @@ class EngineTest {
         assertFalse(s.isDirty)
     }
 
+    /** Printed by a browser: Times with letters of formulas (above U+FFFF), raised and lowered numbers. */
+    private fun PdfSession.editParagraph(find: String, change: (String) -> String, o: StyleOverride = StyleOverride()) {
+        val p = text.paragraph(text.lines(0).first { find in it.text })
+        text.replace(p, change(p.text), o)
+    }
+
+    @Test fun editsTextAroundFormulaLetters() {
+        val s = session(TestEnv.sample("formula.pdf"))
+        // Read letter by letter: a desktop Java garbles such letters in whole strings from native code.
+        fun PdfSession.printed() = text.lines(0).joinToString(" ") { it.text.trim() }
+        val font = s.text.lines(0).first().style.fontName
+        s.editParagraph("vector", { it.replace("field through", "flow through") })
+        assertTrue(s.printed(), s.printed().contains("surface 𝑥𝑦 plane"))
+        // The second edit reads what the first one wrote.
+        s.editParagraph("vector", { it.replace("smooth", "very smooth ∫∑√∞≤≠→∂∇ 𝑎𝑏𝜋 ℝ") })
+        val out = s.savedCopy()
+        val text = out.printed()
+        assertTrue(text, text.contains("where 𝑥2 + 𝑦2 = 𝑟2 bounds") && text.contains("very smooth ∫∑√∞≤≠→∂∇ 𝑎𝑏𝜋 ℝ everywhere"))
+        assertEquals(1, out.search(0, "∑√∞", SearchOptions()).size)
+        // Letters the document has already are not swapped for similar ones.
+        assertEquals(font, out.text.lines(0).first().style.fontName)
+        out.editParagraph("vector", { it.replace("𝑥𝑦", "𝑥𝑧") })
+        out.savedCopy().printed().let { assertTrue(it, it.contains("surface 𝑥𝑧 plane")) }
+    }
+
+    @Test fun keepsRaisedAndLoweredLetters() {
+        fun PdfSession.ink(find: String): Pair<Float, Float> {
+            val r = search(0, find, SearchOptions(matchCase = true)).first().quads.first().bounds
+            val image = pdfPage(0).toPixmap(com.artifex.mupdf.fitz.Matrix(4f, 4f), com.artifex.mupdf.fitz.ColorSpace.DeviceGray, false)
+            val samples = image.samples
+            val dark = (r.y0.toInt() * 4 - 20 until r.y1.toInt() * 4 + 30).filter { y -> ((r.x0 * 4).toInt()..(r.x1 * 4).toInt()).any { x -> samples[y * image.stride + x].toInt() and 255 < 100 } }
+            return dark.first() / 4f to dark.last() / 4f
+        }
+        val s = session(TestEnv.sample("formula.pdf"))
+        val before = s.ink("2O")
+        s.editLine("Water", { it.replace("Water", "Clean water") })
+        val after = s.ink("2O")
+        assertEquals(before.first, after.first, 0.3f)
+        assertEquals(before.second, after.second, 0.3f)
+        // What is written behind a raised number stands on the line again, and a changed one stays up.
+        s.editLine("Clean", { it.replace("m2 in total", "m3 of land in total") })
+        val line = s.savedCopy().text.lines(0).single { "Clean" in it.text }
+        assertEquals("Clean water is H2O and the area is 5 m3 of land in total.", line.text.trim())
+        val quads = s.search(0, "of land", SearchOptions()).first().quads.first().bounds
+        val level = s.search(0, "5 m", SearchOptions()).first().quads.first().bounds
+        assertEquals(level.y0, quads.y0, 0.5f)
+        assertEquals(level.y1, quads.y1, 0.5f)
+    }
+
     @Test fun editingTwiceAfterSaveStillWorks() {
         // The first save trims embedded fonts to the letters used so far.
         val first = session(textPdf(listOf("Alpha")))
         first.editLine("Alpha", { "Beta ə" })
         val second = first.savedCopy()
         second.editLine("Beta", { "Qrafika üçün şrift" })
-        assertTrue(second.savedCopy().plainText(0).contains("Qrafika üçün şrift"))
+        val third = second.savedCopy()
+        assertTrue(third.plainText(0).contains("Qrafika üçün şrift"))
+        // The font goes by its name, not by the path of a file on this phone.
+        assertEquals("LiberationSans-Regular", third.text.lines(0).first().style.fontName.substringAfter('+'))
     }
 
     // ---- Pages --------------------------------------------------------------------------------

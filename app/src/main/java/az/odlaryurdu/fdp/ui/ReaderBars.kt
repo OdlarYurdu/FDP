@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.FormatStrikethrough
 import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -98,9 +99,10 @@ import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
+import az.odlaryurdu.fdp.web.FormulaDraft
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 // ---- Search -----------------------------------------------------------------------------------
 
@@ -221,16 +223,17 @@ fun BoxScope.AnnotationActions(model: ReaderModel) {
     val vp = model.viewport
     var styling by remember(a.id) { mutableStateOf(false) }
     var writing by remember(a.id) { mutableStateOf(false) }
-    val canStyle = a.kind != AnnotKind.STAMP && a.kind != AnnotKind.REDACT && a.kind != AnnotKind.FILE
+    val canStyle = (a.kind != AnnotKind.STAMP || a.formula != null) && a.kind != AnnotKind.REDACT && a.kind != AnnotKind.FILE
     Floating({ vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
         Column(Modifier.widthIn(max = 360.dp)) {
-            if (a.contents.isNotBlank() && a.kind != AnnotKind.FREE_TEXT) {
+            if (a.contents.isNotBlank() && a.kind != AnnotKind.FREE_TEXT && a.formula == null) {
                 Text(a.contents, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 8)
                 if (a.author.isNotBlank()) Text(a.author, Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (canStyle && !a.locked) IconAction(Icons.Rounded.Palette, R.string.style) { styling = true }
-                if (!a.locked) IconAction(Icons.Rounded.Edit, if (a.kind == AnnotKind.FREE_TEXT) R.string.edit_text else R.string.comment) { writing = true }
+                if (!a.locked && a.formula != null) IconAction(Icons.Rounded.Edit, R.string.formula) { model.formula = FormulaDraft(a.id, a.formula) }
+                else if (!a.locked) IconAction(Icons.Rounded.Edit, if (a.kind == AnnotKind.FREE_TEXT) R.string.edit_text else R.string.comment) { writing = true }
                 if (!a.locked) IconAction(Icons.Rounded.Delete, R.string.delete) { model.deleteAnnot(a.id) }
                 IconAction(Icons.Rounded.Close, R.string.close, onClick = model::deselect)
             }
@@ -245,7 +248,7 @@ fun BoxScope.AnnotationActions(model: ReaderModel) {
         Sheet({ styling = false }, stringResource(R.string.style)) {
             StyleControls(
                 style, hasWidth = a.borderWidth != null && a.kind in WIDTH_KINDS, hasFill = a.kind in FILL_KINDS, hasSize = a.kind == AnnotKind.FREE_TEXT,
-                hasOpacity = a.kind != AnnotKind.TEXT, onChange = model::restyleSelected,
+                hasOpacity = a.kind != AnnotKind.TEXT && a.formula == null, onChange = model::restyleSelected,
             )
         }
     }
@@ -339,6 +342,7 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                         Icon(t.icon, null, tint = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
                     }
                 }
+                IconAction(Icons.Rounded.Functions, R.string.formula, tint = MaterialTheme.colorScheme.onSurfaceVariant) { model.formula = FormulaDraft() }
             }
             IconAction(Icons.Rounded.Close, R.string.done, onClick = onClose)
         }

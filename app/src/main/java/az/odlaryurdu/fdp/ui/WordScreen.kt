@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.FormatStrikethrough
 import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -91,6 +92,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.Images
+import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.WordModel
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +170,13 @@ private fun Editor(app: AppModel, model: WordModel) {
             if (model.clipboardMenu) ClipboardMenu(model, Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
-            Tools(model, onImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onLink = { linking = true })
+            Tools(model, onImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onLink = { linking = true }, onFormula = { model.formula = FormulaDraft() })
+        }
+    }
+    model.formula?.let { draft ->
+        FormulaScreen(draft, { model.formula = null }) { written ->
+            model.formula = null
+            model.setFormula(written?.omml, draft.place)
         }
     }
 
@@ -243,7 +251,7 @@ private val STYLE_NAMES = mapOf(
 private val SIZES = listOf(8f, 9f, 10f, 11f, 12f, 14f, 16f, 18f, 20f, 24f, 28f, 32f, 36f, 48f, 72f)
 
 @Composable
-private fun Tools(model: WordModel, onImage: () -> Unit, onLink: () -> Unit) {
+private fun Tools(model: WordModel, onImage: () -> Unit, onLink: () -> Unit, onFormula: () -> Unit) {
     val s = model.state
     val ready = model.phase == WordModel.Phase.Ready
     Row(Modifier.navigationBarsPadding().height(BAR_HEIGHT).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
@@ -280,6 +288,7 @@ private fun Tools(model: WordModel, onImage: () -> Unit, onLink: () -> Unit) {
             ).forEach { (name, command) -> DropdownMenuItem({ Text(stringResource(name)) }, { close(); model.run(command) }) }
         }
         IconAction(Icons.Rounded.AddPhotoAlternate, R.string.tool_image, ready, onClick = onImage)
+        IconAction(Icons.Rounded.Functions, R.string.formula, ready, onClick = onFormula)
         IconAction(Icons.Rounded.Link, R.string.word_link, ready && (s.selected || s.link != null), onClick = onLink)
         IconAction(Icons.Rounded.FormatClear, R.string.word_clear, ready) { model.run("clear-formatting") }
         IconAction(Icons.Rounded.ContentPaste, R.string.paste, ready, onClick = model::paste)

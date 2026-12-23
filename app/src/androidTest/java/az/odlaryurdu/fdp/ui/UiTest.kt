@@ -147,6 +147,21 @@ class UiTest {
 
     private fun tap(id: Int) = click(By.text(s(id)))
     private fun press(id: Int) = click(By.desc(s(id)))
+
+    /** A key of the formula editor. Web views name their buttons in the text or in the description. */
+    private fun webKey(label: String, press: Boolean = true) {
+        val end = System.currentTimeMillis() + SLOW
+        while (true) {
+            val key = device.findObject(By.text(label)) ?: device.findObject(By.desc(label))
+            if (key != null) return if (press) settled(key).click() else Unit
+            if (System.currentTimeMillis() > end) {
+                shot("missing")
+                throw AssertionError("No key $label")
+            }
+            Thread.sleep(200)
+        }
+    }
+
     private fun shot(name: String) {
         // Panels and sheets slide in, and thumbnails are drawn a moment later.
         Thread.sleep(900)
@@ -564,6 +579,10 @@ class UiTest {
         device.click(p.x, p.y)
         val field = find(By.clazz("android.widget.EditText"))
         shot("20-edit-sheet")
+        press(R.string.math_symbols)
+        find(By.res("symbols"))
+        shot("20-edit-symbols")
+        press(R.string.math_symbols)
         assertTrue(field.text, field.text.startsWith("Təyyarənin qanadı") || field.text.startsWith("Müasir"))
         field.click()
         shot("21-edit-keyboard")
@@ -575,6 +594,40 @@ class UiTest {
         assertTrue(text, "yeddi müstəqil və etibarlı mənbədən" in text)
         shot("22-edited")
         tap(R.string.done)
+        press(R.string.save)
+        until("saved") { !model.isDirty }
+    }
+
+    /** The formula editor on a PDF page: write, put in place, change. */
+    @Test fun writesFormulas() {
+        open(demoFile())
+        goTo(1)
+        tap(R.string.bar_tools)
+        tap(R.string.formula)
+        webKey("7", press = false)
+        shot("23-formula-empty")
+        webKey(s(R.string.math_operators))
+        webKey("\\int_{□}^{□}□")
+        shot("24-formula-integral")
+        webKey(s(R.string.math_numbers))
+        webKey("0")
+        webKey(s(R.string.key_next))
+        webKey("7")
+        webKey(s(R.string.key_next))
+        webKey("x")
+        shot("25-formula-written")
+        until("written") { model.formula?.latex?.contains("x") == true }
+        tap(R.string.insert)
+        until("formula", SLOW) { model.selectedAnnot?.formula != null }
+        val made = annotations(1).single { it.formula != null }
+        assertTrue(made.formula!!, Regex("\\\\int_\\{?0\\}?\\^\\{?7\\}?x").matches(made.formula!!.replace(" ", "")))
+        shot("26-formula-placed")
+        press(R.string.formula)
+        webKey("8")
+        until("changed") { model.formula?.latex != made.formula }
+        tap(R.string.apply)
+        until("new formula", SLOW) { model.formula == null && model.selectedAnnot?.formula?.contains("8") == true }
+        shot("27-formula-changed")
         press(R.string.save)
         until("saved") { !model.isDirty }
     }
@@ -825,6 +878,18 @@ class UiTest {
         until("undone") { app.word!!.state.canRedo }
         press(R.string.redo)
         until("redone") { !app.word!!.state.canRedo }
+        val bar = find(By.desc(s(R.string.word_bold))).visibleCenter
+        repeat(4) { if (!device.hasObject(By.desc(s(R.string.formula)))) device.swipe(device.displayWidth * 4 / 5, bar.y, device.displayWidth / 5, bar.y, 30) }
+        press(R.string.formula)
+        webKey(s(R.string.math_operators))
+        webKey("\\int_{□}^{□}□")
+        webKey(s(R.string.math_numbers))
+        webKey("7")
+        until("written") { app.word!!.formula?.latex?.contains("7") == true }
+        tap(R.string.insert)
+        until("equation", SLOW) { app.word!!.formula == null }
+        shot("63-word-formula")
+        assertTrue("<m:nary>" in wordText())
         // The system ends the web view when memory is short; what was written stays.
         val page = onMain { app.word!!.page.also { it.loadUrl("chrome://crash") } }
         until("restarted", SLOW) { app.word!!.page !== page && app.word!!.phase == WordModel.Phase.Ready }

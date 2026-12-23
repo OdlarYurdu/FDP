@@ -10,6 +10,7 @@ import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Quad
 import com.artifex.mupdf.fitz.Rect
 import com.artifex.mupdf.fitz.StructuredTextWalker
+import java.io.File
 import kotlin.math.abs
 
 /**
@@ -25,6 +26,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val c: Int, val origin: PPoint, val quad: PQuad, val font: Font, val size: Float, val color: Int,
         val flags: Int,
     ) {
+        /** How far the letter stands above the line it is in; negative for lowered ones. */
+        var rise = 0f
         /** False for spaces MuPDF made up from a gap between words. */
         val isReal get() = flags and SYNTHETIC == 0
     }
@@ -36,15 +39,23 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
         private val visible = glyphs.filter { it.c > 32 }
         val size = visible.groupingBy { it.size }.eachCount().maxByOrNull { it.value }?.key ?: 0f
+        /** Where the letters stand that are neither raised nor lowered. */
+        private val level = visible.filter { it.size == size }.map { height(it.origin) }.let { all -> all.maxByOrNull { h -> all.count { abs(it - h) < size * 0.05f } } } ?: 0f
         val left = visible.firstOrNull()?.origin?.x ?: rect.x0
         val right = visible.lastOrNull()?.quad?.ur?.x ?: rect.x1
-        val baseline = visible.firstOrNull()?.origin?.y ?: rect.y1
+        val baseline = if (visible.isEmpty()) rect.y1 else -level
         val firstWordWidth = visible.firstOrNull()?.let { first ->
             glyphs.dropWhile { it.c <= 32 }.takeWhile { it.c > 32 }.last().quad.ur.x - first.origin.x
         } ?: 0f
         /** The colour and weight shared by the whole line, or null when it is mixed. */
         val uniformLook = visible.map { it.color to it.font.isBold }.distinct().singleOrNull()
         val startsListItem = LIST_ITEM.containsMatchIn(text)
+
+        init {
+            glyphs.forEach { g -> g.rise = (height(g.origin) - level).takeIf { it != 0f && abs(it) > size * 0.02f } ?: 0f }
+        }
+
+        private fun height(p: PPoint) = p.x * direction.y - p.y * direction.x
     }
 
     private enum class Align { LEFT, CENTER, RIGHT, JUSTIFY }
@@ -63,10 +74,15 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     private data class RunStyle(val font: Font, val style: TextStyle)
 
-    /** A letter to draw, with the look it takes from the text it replaces. */
-    private class StyledChar(val c: Int, val look: RunStyle)
+    /** A letter to draw, with the look and the height it takes from the text it replaces. */
+    private class StyledChar(val c: Int, val look: RunStyle, val rise: Float)
 
-    private class ResolvedFont(val font: Font, val resource: String)
+    /** A glyph to draw a letter with; number 0 when the font has none. */
+    private class Shape(val font: Font, val resource: String, val glyph: Int)
+
+    private class Shapes(private val fonts: Map<TextStyle, (Int) -> Shape>) {
+        operator fun get(ch: StyledChar) = fonts.getValue(ch.look.style)(ch.c)
+    }
 
     /** Everything that can be edited on a page: its lines of text. */
     fun lines(page: Int): List<EditableText> = paragraphs(page).flatMapIndexed { b, block ->
@@ -107,7 +123,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val prefix = if (override.isEmpty) commonPrefix(old, new) else 0
         if (override.isEmpty && prefix == old.size && prefix == new.size) return
         val chars = restyle(old, new, override).drop(prefix)
-        val start = if (prefix < old.size) old[prefix].origin else endOf(old.last(), line.direction)
+        val start = if (prefix < old.size) onLine(old[prefix], line.direction) else endOf(old.last(), line.direction)
         rewrite(page, line.glyphs.drop(prefix), old, old.getOrNull(prefix - 1), chars) { fonts ->
             // In a justified paragraph the line keeps ending at the margin.
             val spaces = chars.count { it.c == 32 }
@@ -290,8 +306,12 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     private fun endOf(g: Glyph, dir: PPoint): PPoint {
         val width = g.quad.ul.distanceTo(g.quad.ur)
-        return PPoint(g.origin.x + dir.x * width, g.origin.y + dir.y * width)
+        val at = onLine(g, dir)
+        return PPoint(at.x + dir.x * width, at.y + dir.y * width)
     }
+
+    /** Where [g] would stand if it were neither raised nor lowered. */
+    private fun onLine(g: Glyph, dir: PPoint) = PPoint(g.origin.x - dir.y * g.rise, g.origin.y + dir.x * g.rise)
 
     private fun lookOf(g: Glyph): RunStyle {
         val name = g.font.name.orEmpty()
@@ -314,21 +334,37 @@ class TextEditor internal constructor(private val session: PdfSession) {
     // ---- Styling and layout -------------------------------------------------------------------
 
     /**
-     * Gives every letter of the new text a look: letters kept from the old text keep theirs, and
-     * inserted ones look like the letter before them.
+     * Gives every letter of the new text a look: letters kept from the old text keep theirs, new ones look
+     * like the letters they replace, and inserted ones like the letter before them.
      */
     private fun restyle(old: List<Glyph>, new: IntArray, override: StyleOverride): List<StyledChar> {
         val limit = minOf(old.size, new.size)
         val prefix = (0 until limit).takeWhile { old[it].c == new[it] }.size
         val suffix = (0 until limit - prefix).takeWhile { old[old.size - 1 - it].c == new[new.size - 1 - it] }.size
+        val replaced = old.subList(prefix, old.size - suffix).filter { it.c > 32 }
+        val before = old[(prefix - 1).coerceAtLeast(0)]
+        val flat = old.take(prefix).lastOrNull { it.rise == 0f && it.c > 32 } ?: old.drop(prefix).firstOrNull { it.rise == 0f && it.c > 32 } ?: before
+        val model = when {
+            replaced.isNotEmpty() -> replaced.first()
+            // Text written behind a square metre does not go on up there.
+            before.rise != 0f && old.getOrNull(prefix)?.rise != before.rise -> flat
+            else -> before
+        }
+        // A raised number may become another one, but not a whole sentence.
+        val space = (prefix until new.size - suffix).firstOrNull { new[it] <= 32 } ?: new.size
+        val size = dominant(old).style.size
         return new.mapIndexed { i, c ->
             val source = when {
                 i < prefix -> old[i]
                 i >= new.size - suffix -> old[old.size - (new.size - i)]
-                else -> old[(prefix - 1).coerceAtLeast(0)]
+                model.rise != 0f && i >= space -> flat
+                else -> model
             }
             val look = lookOf(source)
-            StyledChar(c, if (override.isEmpty) look else look.copy(style = look.style.with(override)))
+            if (override.isEmpty) return@mapIndexed StyledChar(c, look, source.rise)
+            val scale = (override.size ?: size) / size
+            val own = if (source.rise != 0f && override.size != null) override.copy(size = look.style.size * scale) else override
+            StyledChar(c, look.copy(style = look.style.with(own)), source.rise * scale)
         }
     }
 
@@ -340,7 +376,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
     )
 
     private fun wrap(
-        chars: List<StyledChar>, fonts: Map<TextStyle, ResolvedFont>, firstWidth: Float, width: Float,
+        chars: List<StyledChar>, fonts: Shapes, firstWidth: Float, width: Float,
     ): List<Row> {
         val rows = ArrayList<Row>()
         var row = ArrayList<StyledChar>()
@@ -377,46 +413,48 @@ class TextEditor internal constructor(private val session: PdfSession) {
         return rows
     }
 
-    private fun advance(ch: StyledChar, fonts: Map<TextStyle, ResolvedFont>): Float {
-        val font = fonts.getValue(ch.look.style).font
-        val glyph = font.encodeCharacter(ch.c)
-        return (if (glyph == 0) SPACE else font.advanceGlyph(glyph)) * ch.look.style.size
+    private fun advance(ch: StyledChar, fonts: Shapes): Float {
+        val shape = fonts[ch]
+        return (if (shape.glyph == 0) SPACE else shape.font.advanceGlyph(shape.glyph)) * ch.look.style.size
     }
 
     /** Lays out one row from [start]; [gap] is added to the width of every space. */
     private fun place(
-        fonts: Map<TextStyle, ResolvedFont>, chars: List<StyledChar>, start: PPoint, dir: PPoint, gap: Float = 0f,
+        fonts: Shapes, chars: List<StyledChar>, start: PPoint, dir: PPoint, gap: Float = 0f,
     ): List<Placement> {
         val result = ArrayList<Placement>()
         var pen = start
-        var i = 0
-        while (i < chars.size) {
-            val style = chars[i].look.style
-            var end = i
-            while (end < chars.size && chars[end].look.style == style) end++
-            val resolved = fonts.getValue(style)
-            var at = pen
-            val glyphs = ArrayList<Int>()
-            fun emit() {
-                if (glyphs.isNotEmpty()) {
-                    result += Placement(resolved.resource, glyphs.toIntArray(), style.size, at, dir, style.color, at.distanceTo(pen))
-                }
-                glyphs.clear()
-                at = pen
+        var at = pen
+        val glyphs = ArrayList<Int>()
+        var first: StyledChar? = null
+        fun emit() {
+            val ch = first
+            if (ch != null && glyphs.isNotEmpty()) {
+                val style = ch.look.style
+                val origin = PPoint(at.x + dir.y * ch.rise, at.y - dir.x * ch.rise)
+                result += Placement(fonts[ch].resource, glyphs.toIntArray(), style.size, origin, dir, style.color, at.distanceTo(pen))
             }
-            for (ch in chars.subList(i, end)) {
-                val glyph = resolved.font.encodeCharacter(ch.c)
-                // Fonts without a space glyph get a gap instead.
-                if (glyph == 0) emit()
-                val isSpace = ch.c == 32
-                val step = advance(ch, fonts) + if (isSpace) gap else 0f
-                pen = PPoint(pen.x + dir.x * step, pen.y + dir.y * step)
-                if (glyph == 0) at = pen else glyphs.add(glyph)
-                if (isSpace && gap != 0f) emit()
-            }
-            emit()
-            i = end
+            glyphs.clear()
+            at = pen
         }
+        for (ch in chars) {
+            val shape = fonts[ch]
+            val run = first
+            if (run != null && (run.look.style != ch.look.style || run.rise != ch.rise || shape.glyph != 0 && fonts[run].resource != shape.resource)) emit()
+            // Fonts without a space glyph get a gap instead.
+            if (shape.glyph == 0) emit()
+            val isSpace = ch.c == 32
+            val step = advance(ch, fonts) + if (isSpace) gap else 0f
+            pen = PPoint(pen.x + dir.x * step, pen.y + dir.y * step)
+            if (shape.glyph == 0) {
+                at = pen
+            } else {
+                if (glyphs.isEmpty()) first = ch
+                glyphs.add(shape.glyph)
+            }
+            if (isSpace && gap != 0f) emit()
+        }
+        emit()
         return result
     }
 
@@ -428,15 +466,22 @@ class TextEditor internal constructor(private val session: PdfSession) {
      */
     private fun rewrite(
         page: Int, remove: List<Glyph>, sample: List<Glyph>, kept: Glyph?, chars: List<StyledChar>,
-        layout: (Map<TextStyle, ResolvedFont>) -> List<Placement>,
+        layout: (Shapes) -> List<Placement>,
     ) {
-        val needed = chars.groupBy { it.look.style }
-        val missing = LinkedHashSet<Int>()
-        // Check before touching the document, so a missing letter never costs the user their text.
-        needed.values.forEach { group ->
-            val fallback = bundled(group.first().look.style)
-            if (!canReuse(group, sample)) missing += group.map { it.c }.filter { it > 32 && fallback.encodeCharacter(it) == 0 }
+        val needed = chars.groupBy { it.look.style }.mapValues { (_, group) -> group.filter { it.c > 32 }.map { it.c }.toSet() }
+        val looks = chars.associate { it.look.style to it.look }
+        val printed = PrintedGlyphs()
+        if (chars.isNotEmpty()) {
+            try {
+                session.pdfPage(page).runPageContents(printed, Matrix(), null)
+                printed.close()
+            } finally {
+                printed.destroy()
+            }
         }
+        val own = looks.mapNotNull { (style, look) -> OwnFont.of(look, sample, printed)?.let { style to it } }.toMap()
+        // Check before touching the document, so a missing letter never costs the user their text.
+        val missing = needed.flatMap { (style, letters) -> letters.filter { chooser(style, letters, own[style])(it).glyph == 0 } }.distinct()
         if (missing.isNotEmpty()) throw UnsupportedGlyphException(missing.joinToString("") { String(Character.toChars(it)) })
 
         session.edit("Edit text") { pdf ->
@@ -446,15 +491,20 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 val pdfPage = session.pdfPage(page)
                 val writer = ContentWriter(pdf, pdfPage.`object`)
                 val toPdf = Affine.from(pdfPage.transform).inverted()
-                val fonts = needed.mapValues { (style, group) ->
-                    val original = group.first().look.font.takeIf { canReuse(group, sample) }
-                    original?.let { f -> writer.tryFont(f)?.let { ResolvedFont(f, it) } } ?: bundled(style).let { f ->
-                        group.map { it.c }.filter { it > 32 && f.encodeCharacter(it) == 0 }.takeIf { it.isNotEmpty() }?.let { bad ->
-                            throw UnsupportedGlyphException(bad.distinct().joinToString("") { String(Character.toChars(it)) })
+                val fonts = Shapes(needed.mapValues { (style, letters) ->
+                    val font = own[style]?.takeIf { f -> writer.tryFont(f.font, letters = f.letters) != null }
+                    val choose = chooser(style, letters, font)
+                    val shapes = HashMap<Int, Shape>()
+                    return@mapValues { c: Int ->
+                        shapes.getOrPut(c) {
+                            val (f, glyph) = choose(c)
+                            if (glyph == 0 && c > 32) throw UnsupportedGlyphException(String(Character.toChars(c)))
+                            val name = checkNotNull(writer.tryFont(f, called = names[f])) { "Bundled font could not be embedded" }
+                            if (glyph != 0) writer.means(name, glyph, c)
+                            Shape(f, name, glyph)
                         }
-                        ResolvedFont(f, checkNotNull(writer.tryFont(f)) { "Bundled font could not be embedded" })
                     }
-                }
+                })
                 val placed = layout(fonts)
                 val slot = findSlot(pdfPage, before?.let(toPdf::apply), placed.flatMap { it.corners }.map(toPdf::apply))
                 val transform = if (slot == null) toPdf else toPdf.then(slot.first.ctm.inverted())
@@ -486,24 +536,55 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     private val bundledFonts = HashMap<String, Font>()
+    private val names = HashMap<Font, String>()
 
-    private fun bundled(style: TextStyle): Font =
-        session.fonts.fontPath(style.family, style.bold, style.italic).let { path -> bundledFonts.getOrPut(path) { Font(path) } }
+    private fun bundled(style: TextStyle): Font = session.fonts.fontPath(style.family, style.bold, style.italic).let { path ->
+        bundledFonts.getOrPut(path) { Font(path).also { names[it] = File(path).nameWithoutExtension } }
+    }
+
+    private data class Choice(val font: Font, val glyph: Int)
 
     /**
-     * True when the document's own font has every needed letter. Its character map is checked against
-     * the widths of letters already on the page, because subset fonts sometimes carry a wrong map.
+     * Decides which font draws which of the [letters] of one look. Words keep to one font: the document's own
+     * if it has them all, else a bundled one. Signs that ordinary fonts do not have are looked for on their own.
      */
-    private fun canReuse(group: List<StyledChar>, sample: List<Glyph>): Boolean {
-        val look = group.first().look
-        if (look.style.fontName.isEmpty()) return false
-        val font = look.font
-        if (group.any { it.c > 32 && font.encodeCharacter(it.c) == 0 }) return false
-        val known = sample.filter { it.c > 32 && it.font.name == font.name }
-        if (known.isEmpty()) return false
-        return known.all { g ->
-            val glyph = font.encodeCharacter(g.c)
-            glyph != 0 && abs(font.advanceGlyph(glyph) * g.size - g.quad.ul.distanceTo(g.quad.ur)) < g.size * 0.05f
+    private fun chooser(style: TextStyle, letters: Set<Int>, own: OwnFont?): (Int) -> Choice {
+        val bundled = bundled(style)
+        val (words, signs) = letters.partition { bundled.encodeCharacter(it) != 0 }
+        val main = own?.takeIf { f -> words.all { f.glyph(it) != 0 } }
+        return { c ->
+            if (c in signs) {
+                val glyph = own?.glyph(c) ?: 0
+                if (glyph != 0) Choice(own!!.font, glyph) else bundled(style.copy(family = FontFamily.MATH)).let { Choice(it, it.encodeCharacter(c)) }
+            } else {
+                // Fonts of formulas often have no space.
+                val glyph = main?.glyph(c) ?: 0
+                if (glyph != 0) Choice(main!!.font, glyph) else Choice(bundled, bundled.encodeCharacter(c))
+            }
+        }
+    }
+
+    /** A font of the document that can draw more text. */
+    private class OwnFont(val font: Font, private val printed: Map<Int, Int>, private val hasTable: Boolean) {
+        val letters get() = printed.entries.associate { (c, glyph) -> glyph to c }
+
+        fun glyph(c: Int) = printed[c] ?: if (hasTable) font.encodeCharacter(c) else 0
+
+        companion object {
+            /**
+             * Null when the font cannot be used again. What it says is checked against the widths of letters
+             * already on the page, because fonts cut down to a few letters sometimes carry a wrong table.
+             */
+            fun of(look: RunStyle, sample: List<Glyph>, printed: PrintedGlyphs): OwnFont? {
+                if (look.style.fontName.isEmpty()) return null
+                val font = look.font
+                val known = sample.filter { it.c > 32 && it.font.name == font.name }
+                if (known.isEmpty()) return null
+                fun fits(g: Glyph, glyph: Int) = glyph != 0 && abs(font.advanceGlyph(glyph) * g.size - g.quad.ul.distanceTo(g.quad.ur)) < g.size * 0.05f
+                val seen = printed.of(font.name.orEmpty()).takeIf { all -> known.all { g -> all[g.c]?.let { fits(g, it) } != false } }.orEmpty()
+                val hasTable = known.all { fits(it, font.encodeCharacter(it.c)) }
+                return if (hasTable || seen.isNotEmpty()) OwnFont(font, seen, hasTable) else null
+            }
         }
     }
 
@@ -548,7 +629,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             "sans", "arial", "helvetica", "inter", "roboto", "calibri", "verdana", "tahoma", "trebuchet", "segoe", "lato",
             "montserrat", "poppins", "ubuntu", "raleway", "oswald", "futura", "gotham", "carlito", "myriad", "aptos", "cmss",
         )
-        val SERIF_NAMES = listOf("times", "serif", "roman", "georgia", "garamond", "cambria", "cmr", "minion", "palatino", "book", "caladea")
+        val SERIF_NAMES = listOf("times", "serif", "roman", "georgia", "garamond", "cambria", "cmr", "minion", "palatino", "book", "caladea", "math", "stix")
         /** FZ_STEXT_SYNTHETIC: not in the file, added by MuPDF. */
         const val SYNTHETIC = 4
         val LIST_ITEM = Regex("""^\s*([•◦‣▪■●○–—*-]|\(?(\d{1,3}|\p{L})[.)])\s""")

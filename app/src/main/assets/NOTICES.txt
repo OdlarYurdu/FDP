@@ -37,6 +37,27 @@ Caladea
   (https://github.com/huertatipografica/Caladea)
   SIL Open Font License 1.1
 
+STIX Two Math
+  Copyright 2001-2021 The STIX Fonts Project Authors
+  (https://github.com/stipub/stixfonts),
+  with Reserved Font Name "TM Math".
+  STIX Fonts is a trademark of The Institute of Electrical and
+  Electronics Engineers, Inc.
+  SIL Open Font License 1.1
+
+MathLive 0.111.4 - formula editor
+  Copyright (c) 2017 - present Arno Gourdol. All rights reserved.
+  MIT License (text below)
+  With the KaTeX fonts, Copyright (c) 2013-2020 Khan Academy and other
+  contributors, SIL Open Font License 1.1
+
+MathJax 4.1.3 with its STIX2 fonts - formulas on pages
+  Copyright (c) The MathJax Consortium
+  Apache License 2.0; the fonts: SIL Open Font License 1.1
+
+The formula editor offers the elements that LibreOffice Math offers.
+No code or artwork of LibreOffice is included.
+
 SuperDoc 1.47.7 - editor for Word documents
   Copyright (C) Harbour Enterprises, Inc.
   GNU Affero General Public License 3.0

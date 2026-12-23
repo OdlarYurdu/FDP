@@ -27,6 +27,7 @@ import az.odlaryurdu.fdp.engine.EditableText
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
 import az.odlaryurdu.fdp.engine.FormField
+import az.odlaryurdu.fdp.engine.Formula
 import az.odlaryurdu.fdp.engine.LayerInfo
 import az.odlaryurdu.fdp.engine.LinkTarget
 import az.odlaryurdu.fdp.engine.OcrWord
@@ -43,6 +44,7 @@ import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.StyleOverride
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
 import az.odlaryurdu.fdp.engine.WordExport
+import az.odlaryurdu.fdp.web.FormulaDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -548,10 +550,7 @@ class ReaderModel(
     /** Puts an image, such as a signature, in the middle of the screen or into [field]. */
     fun addImage(encoded: ByteArray, widthFraction: Float, field: FormField? = null) {
         val page = field?.page ?: currentPage
-        val size = pageSizes.getOrNull(page) ?: return
-        val center = field?.rect?.let { PPoint(it.centerX, it.centerY) }
-            ?: viewport.visibleBoxes().firstOrNull { it.page == page }?.let(viewport::visiblePart)?.let { PPoint(it.centerX, it.centerY) }
-            ?: PPoint(size.centerX, size.centerY)
+        val center = field?.rect?.let { PPoint(it.centerX, it.centerY) } ?: middleOf(page) ?: return
         choose(Tool.VIEW)
         edit(page, after = ::select) {
             val id = annotations.addImage(page, encoded, center, widthFraction)
@@ -565,6 +564,25 @@ class ReaderModel(
             }
             id
         }
+    }
+
+    /** The middle of what is on the screen of [page]. */
+    private fun middleOf(page: Int): PPoint? = (viewport.visibleBoxes().firstOrNull { it.page == page }?.let(viewport::visiblePart) ?: pageSizes.getOrNull(page))
+        ?.let { PPoint(it.centerX, it.centerY) }
+
+    /** The formula that is being written. */
+    var formula by mutableStateOf<FormulaDraft<AnnotId>?>(null)
+
+    /** Puts a new formula in the middle of the screen, or in the place of the one at [id]. */
+    fun setFormula(drawing: Formula, id: AnnotId?) {
+        if (id != null) {
+            edit(id.page, after = { _: Unit -> select(id) }) { annotations.changeFormula(id, drawing) }
+            return
+        }
+        val page = currentPage
+        val center = middleOf(page) ?: return
+        choose(Tool.VIEW)
+        edit(page, after = ::select) { annotations.addFormula(page, drawing, center, FORMULA_SIZE, 0xFF000000.toInt()) }
     }
 
     // ---- Existing annotations -----------------------------------------------------------------
@@ -1035,5 +1053,7 @@ class ReaderModel(
 
     private companion object {
         const val THUMB_WIDTH = 360
+        /** Letters of a new formula, in points. */
+        const val FORMULA_SIZE = 16f
     }
 }

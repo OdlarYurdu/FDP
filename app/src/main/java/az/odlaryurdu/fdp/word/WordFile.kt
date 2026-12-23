@@ -27,6 +27,26 @@ object WordFile {
     fun isEncrypted(file: File, title: String): Boolean =
         title.endsWith(".docx", ignoreCase = true) && file.inputStream().use { i -> ByteArray(4).also { i.read(it) } }.contentEquals(COMPOUND)
 
+    /** Whether anything in the document is an equation. One that cannot be looked into may have some. */
+    fun hasEquations(file: File): Boolean = try {
+        val mark = "<m:oMath".toByteArray()
+        ZipFile(file).use { zip ->
+            zip.entries().asSequence().filter { it.name.startsWith("word/") && it.name.endsWith(".xml") }.any { entry ->
+                zip.getInputStream(entry).buffered(1 shl 16).use { input ->
+                    var matched = 0
+                    while (matched < mark.size) {
+                        val b = input.read()
+                        if (b < 0) break
+                        matched = if (b == mark[matched].toInt()) matched + 1 else if (b == mark[0].toInt()) 1 else 0
+                    }
+                    matched == mark.size
+                }
+            }
+        }
+    } catch (_: IOException) {
+        true
+    }
+
     /** Refuses files made to fill up the memory. The real sizes count, not the ones the file claims. */
     @Throws(IOException::class)
     fun check(file: File) {

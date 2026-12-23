@@ -55,6 +55,18 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build the test APKs
         run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Sign the app with an old and a new key, like a release after the change of keys
+        run: |
+          key() { keytool -genkeypair -keystore keys/both -storetype PKCS12 -storepass android -alias "$1" -keyalg RSA -keysize 2048 -validity 100 -dname "CN=$1"; }
+          mkdir keys && key androiddebugkey
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          cp app/build/outputs/apk/debug/app-x86_64-debug.apk keys/old.apk
+          "$signer" sign --ks keys/both --ks-pass pass:android --ks-key-alias androiddebugkey keys/old.apk
+          key fdp
+          "$signer" rotate --out keys/lineage --old-signer --ks keys/both --ks-pass pass:android --ks-key-alias androiddebugkey --new-signer --ks keys/both --ks-pass pass:android --ks-key-alias fdp
+          cp app/build/outputs/apk/debug/app-x86_64-debug.apk keys/new.apk
+          .github/sign.sh keys/both keys/lineage keys/new.apk
+          "$signer" verify --min-sdk-version 31 --print-certs keys/new.apk | grep "CN=fdp"
       - name: Engine and user interface tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -69,6 +81,8 @@ jobs:
           # A slow emulator's own programs show "isn't responding" over the app; a crash of FDP still fails its test.
           script: |
             adb shell settings put global hide_error_dialogs 1
+            adb install keys/old.apk && adb install -r keys/new.apk && adb install -r keys/new.apk
+            adb uninstall "$(sed -nE 's/^ *applicationId = "(.*)"/\1/p' app/build.gradle.kts)"
             ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.locale=${{ matrix.locale }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

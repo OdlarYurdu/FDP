@@ -68,9 +68,28 @@ data class AnnotInfo(
     val locked: Boolean,
     /** End points for a line, vertices for polygons; empty for the rest. */
     val points: List<PPoint> = emptyList(),
+    /** What was typed, when this is a formula made in this app. */
+    val formula: String? = null,
 ) {
     val canMove get() = !locked && !kind.isTextMarkup && kind != AnnotKind.OTHER
     val canResize get() = canMove && kind != AnnotKind.TEXT && kind != AnnotKind.FILE && kind != AnnotKind.CARET
+}
+
+/**
+ * A formula as lines and areas. [drawing] holds PDF operators with 1000 units to the size of the letters and y
+ * going up from the line of writing; the box around it starts at [x] and [bottom].
+ */
+class Formula(val latex: String, val x: Float, val bottom: Float, val width: Float, val height: Float, val drawing: String) {
+    init {
+        require(width > 0 && height > 0 && width < 1e6f && height < 1e6f) { "Empty formula" }
+        // It comes from a web page: nothing but shapes gets into a document.
+        require(drawing.isNotBlank() && drawing.splitToSequence(' ', '\n').all { it in SHAPES || NUMBER.matches(it) }) { "Not a drawing" }
+    }
+
+    private companion object {
+        val SHAPES = setOf("m", "l", "c", "h", "f", "S", "w", "q", "Q", "W", "n")
+        val NUMBER = Regex("-?\\d{1,7}(\\.\\d{1,4})?")
+    }
 }
 
 /** Colours are ARGB ints; opacity is separate because PDF stores it separately. */
@@ -121,7 +140,8 @@ data class DocumentInfo(
     val heightPt: Float,
 )
 
-enum class FontFamily { SANS, SERIF, MONO }
+/** [MATH] is never chosen by hand: it steps in for signs that the other fonts do not have. */
+enum class FontFamily { SANS, SERIF, MONO, MATH }
 
 data class TextStyle(
     val fontName: String,
