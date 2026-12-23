@@ -92,7 +92,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.Images
-import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.WordModel
 import kotlinx.coroutines.Dispatchers
@@ -170,7 +169,7 @@ private fun Editor(app: AppModel, model: WordModel) {
             if (model.clipboardMenu) ClipboardMenu(model, Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
-            Tools(model, onImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onLink = { linking = true }, onFormula = { model.formula = FormulaDraft() })
+            Tools(model, onImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onLink = { linking = true }, onFormula = model::writeFormula)
         }
     }
     model.formula?.let { draft ->

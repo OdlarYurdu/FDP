@@ -900,6 +900,11 @@ class UiTest {
         until("written") { app.word!!.formula?.latex?.contains("7") == true }
         tap(R.string.insert)
         until("equation", SLOW) { app.word!!.formula == null }
+        var drawn = false
+        until("equation on the page", SLOW) {
+            app.word!!.page.evaluateJavascript("!!document.querySelector('.sd-math svg')") { drawn = it == "true" }
+            drawn
+        }
         shot("63-word-formula")
         assertTrue("<m:nary>" in wordText())
         // The system ends the web view when memory is short; what was written stays.

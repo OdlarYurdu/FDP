@@ -172,6 +172,8 @@ const CHUNK = 1 << 20;
 
 window.fdp = {
   open,
+  /** Called when the formula editor opens, so that the finished equation appears at once. */
+  prepareMath: () => void loadMath().catch(() => {}),
   run: (id, value) => toolbar.execute(id, value ?? undefined),
   fitText,
   getZoom: () => doc.getZoom(),

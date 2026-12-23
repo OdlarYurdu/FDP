@@ -215,6 +215,11 @@ class WordModel(
 
     fun addImage(bytes: ByteArray, type: String) = page.call("addImage", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), type)
 
+    fun writeFormula() {
+        formula = FormulaDraft()
+        page.call("prepareMath")
+    }
+
     /** Puts an equation at the caret or in the place of the one at position [at]; none removes that one. */
     fun setFormula(omml: String?, at: Int?) = page.call("addFormula", omml, at)
 
