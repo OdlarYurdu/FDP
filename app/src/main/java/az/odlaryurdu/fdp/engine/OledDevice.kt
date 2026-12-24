@@ -28,8 +28,9 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
     /**
      * What has to be known about a page before it is drawn, and does not change until the page does.
      * @property lights where light letters stand, in points; what is behind those stays dark
+     * @property written how much of the page real letters take up, in square points: hardly any in a scan
      */
-    class Known(val lights: List<PRect>) {
+    class Known(val lights: List<PRect>, val written: Float) {
         /** What the pictures are, by their number on the page. */
         val pictures = HashMap<Int, Picture>()
         /** The colour of shades that only have one. */
@@ -46,10 +47,13 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
     /** Finds the light letters of a page. */
     class Lights : QuietDevice() {
         val found = ArrayList<PRect>()
+        var written = 0f
+            private set
         private val colors = Colors()
         override fun fillText(text: Text?, ctm: Matrix?, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
-            if (text == null || ctm == null || found.size >= MOST) return
-            if (OledColors.isLight(colors.of(cs, color, cp) ?: return)) found += text.getBounds(HAIR, ctm)?.toPRect() ?: return
+            val box = text?.getBounds(HAIR, ctm ?: return)?.toPRect() ?: return
+            written += box.width * box.height
+            if (found.size < MOST && OledColors.isLight(colors.of(cs, color, cp) ?: return)) found += box
         }
     }
 
@@ -107,13 +111,15 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
     override fun fillText(text: Text?, ctm: Matrix?, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) = recolor(cs, color, cp, OledColors::letter) { newCs, new ->
         // Dark letters were chosen for a light picture. That stays light, so the letters need an edge.
         if (new !== color && text != null && ctm != null) text.getBounds(HAIR, ctm)?.toPRect()?.let { box ->
-            if (grounds.lastOrNull { (g, _) -> g.intersects(box) }?.second == true) {
+            if (isPictureAt(box)) {
                 val edge = StrokeState(StrokeState.LINE_CAP_ROUND, StrokeState.LINE_JOIN_ROUND, sizeOf(text) * 0.12f, 4f)
                 to.strokeText(text, edge, ctm, ColorSpace.DeviceRGB, floats(0), alpha * 0.55f, cp)
             }
         }
         to.fillText(text, ctm, newCs, new, alpha, cp)
     }
+
+    private fun isPictureAt(box: PRect) = grounds.lastOrNull { (g, _) -> g.intersects(box) }?.second == true
 
     private fun sizeOf(text: Text): Float {
         var size = 0f
@@ -162,12 +168,13 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
             val whole = Matrix(SAMPLE.toFloat(), SAMPLE.toFloat())
             if (shape == null && !box.isMostOfPage) Picture.STAYS
             else Look(sample(SAMPLE) { if (shape != null) it.clipImageMask(shape, whole); it.fillImage(image, whole, 1f, cp); if (shape != null) it.popClip() }).let {
-                if (if (shape != null) it.isDarkOnNothing else it.isPrint) it.turns else if (shape != null && it.needsPaper) Picture.STAYS_ON_PAPER else Picture.STAYS
+                if (if (shape != null) it.isDarkOnNothing else it.isPaper(isScan = known.written * scale * scale < page.width * page.height * 0.03f)) it.turns else if (shape != null && it.needsPaper) Picture.STAYS_ON_PAPER else Picture.STAYS
             }
         }
         if (kind.turns) return turned(box, alpha, kind) { to.fillImage(image, ctm, 1f, cp) }
+        val isOnPicture = isPictureAt(box)
         grounds += box to true
-        if (kind == Picture.STAYS_ON_PAPER) screen.fillPath(square, false, ctm, ColorSpace.DeviceRGB, floats(0xFFFFFF), alpha, 0)
+        if (kind == Picture.STAYS_ON_PAPER && !isOnPicture) screen.fillPath(square, false, ctm, ColorSpace.DeviceRGB, floats(0xFFFFFF), alpha, 0)
         to.fillImage(image, ctm, alpha, cp)
     }
 
@@ -212,7 +219,6 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
     /** What a small picture of something shows. */
     private class Look(pixels: IntArray) {
         private var seen = 0
-        private var bright = 0
         private var dark = 0
         private var light = 0f
         private var colorful = 0
@@ -230,14 +236,22 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
                 if (hue > 70) colorful++
                 if (hue > 14) hued++
                 light += l
-                if (l > 0.6f) bright++ else if (OledColors.isDark(p)) dark++
+                if (OledColors.isDark(p)) dark++
             }
         }
         val isBright get() = light > seen * 0.3f
         val isStrong get() = colorful > seen * 0.35f
         val turns get() = if (hued > seen * 0.02f) Picture.TURNS_IN_COLOR else Picture.TURNS
-        /** Paper with print on it: a scan and no photo. */
-        val isPrint get() = bright > seen * 0.55f && bright + dark > seen * 0.72f && colorful < seen * 0.2f
+        private val lights = pixels.filter { it ushr 24 >= 128 }.map(OledColors::luminance).sorted()
+        /**
+         * Paper and no photo. Print on it is too small to be seen here and makes it darker, as [isScan] allows for.
+         * When the page has letters of its own, only a picture that is light everywhere is nothing but their paper.
+         */
+        fun isPaper(isScan: Boolean): Boolean {
+            val paper = lights.getOrElse(lights.size * 9 / 10) { 0f }
+            fun share(least: Float) = lights.count { it > paper * least } / lights.size.toFloat()
+            return paper > 0.3f && colorful < seen * 0.15f && if (isScan) share(0.8f) > 0.2f && share(0.35f) > 0.7f else share(0.7f) > 0.85f
+        }
         /** Dark lines or letters with nothing behind them. Shadows and pictures that fade out are not as thin. */
         val needsPaper: Boolean = run {
             fun isThere(x: Int, y: Int) = x in 0 until SAMPLE && y in 0 until SAMPLE && pixels[y * SAMPLE + x] ushr 24 > 20

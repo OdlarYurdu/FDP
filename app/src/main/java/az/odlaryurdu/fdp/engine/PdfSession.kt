@@ -202,7 +202,7 @@ class PdfSession private constructor(
 
     /** Lets [draw] use colours for black paper on [device]. */
     internal fun onBlack(index: Int, device: Device, scale: Float, draw: (Device) -> Unit) {
-        val known = oledCache.getOrPut(index) { OledDevice.Known(quietly(OledDevice.Lights()) { page(index).run(it, Matrix(), null); it.found }) }
+        val known = oledCache.getOrPut(index) { quietly(OledDevice.Lights()) { page(index).run(it, Matrix(), null); OledDevice.Known(it.found, it.written) } }
         val size = pageSize(index)
         quietly(OledDevice(device, known, PRect(size.x0 * scale, size.y0 * scale, size.x1 * scale, size.y1 * scale), scale), draw)
     }

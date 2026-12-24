@@ -1609,8 +1609,8 @@ class EngineTest {
         val res = pdf.newDictionary().apply { put("XObject", pdf.newDictionary().apply { put("Im0", pdf.addImage(com.artifex.mupdf.fitz.Image(scan))) }) }
         pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, "q 595 0 0 842 0 0 cm /Im0 Do Q"))
         val at = session(File(dir, "scan.pdf").also { pdf.save(it.path, ""); pdf.destroy() }).oled(0)
-        assertTrue(OledColors.luminance(at(20, 20)) < 0.01f)
-        assertTrue(OledColors.luminance(at(200, 103)) > 0.9f)
+        assertTrue("paper ${at(20, 20).toString(16)}", OledColors.luminance(at(20, 20)) < 0.01f)
+        assertTrue("print ${at(200, 103).toString(16)}", OledColors.luminance(at(200, 103)) > 0.9f)
     }
 
     private fun com.artifex.mupdf.fitz.Path.rect(x0: Int, y0: Int, x1: Int, y1: Int) {
