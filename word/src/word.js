@@ -2,7 +2,7 @@
 import './polyfills.js';
 import './memo.js';
 import './looks.js';
-import { nameAll, ordered } from './names.js';
+import { nameAll, ordered, whole } from './names.js';
 import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';
@@ -15,6 +15,7 @@ for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChan
 
 window.fdpNameAll = nameAll;
 window.fdpOrder = ordered;
+window.fdpWhole = whole;
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const app = window.app ?? { on: (name, value) => console.log(name, value) };
 const post = (name, value = null) => app.on(name, JSON.stringify(value));
@@ -64,6 +65,9 @@ function refuse(tell) {
   refused = true;
   tell();
 }
+/** SuperDoc shows an empty document in the place of one that it could not read, and says nothing. */
+let unread = null;
+window.fdpUnread = (error) => { unread = error ?? new Error('The document cannot be read'); };
 const PASSWORD = { DOCX_PASSWORD_REQUIRED: 'password-required', DOCX_PASSWORD_INVALID: 'password-invalid' };
 
 const LOOKS = ['bold', 'italic', 'underline', 'strikethrough', 'bullet-list', 'numbered-list'];
@@ -123,8 +127,24 @@ function fitText(tries = 60) {
   const whole = window.innerWidth / width * 100;
   const zoom = Math.floor(Math.min(100, Math.max(whole, (window.innerWidth - 2 * edge) / (width - margins.left - margins.right) * 100)));
   doc.setZoom(zoom);
-  const place = () => window.scrollTo(zoom > whole ? margins.left * zoom / 100 - edge : 0, window.scrollY);
+  // A narrow page stands in the middle of a wider one further on.
+  const start = () => (document.querySelector('.superdoc-page')?.getBoundingClientRect().left ?? 0) + window.scrollX;
+  const place = () => window.scrollTo(zoom > whole ? start() + margins.left * zoom / 100 - edge : 0, window.scrollY);
   requestAnimationFrame(() => { place(); requestAnimationFrame(place); });
+}
+
+/** How wide the text is where the table with the caret stands. */
+function roomForTable() {
+  const { $from } = touch.editor.state.selection;
+  let depth = $from.depth;
+  while (depth > 0 && $from.node(depth).type.name !== 'table') depth--;
+  if (!depth) return 0;
+  // A table in a cell of another one stays as it is.
+  for (let i = depth - 1; i > 0; i--) if ($from.node(i).type.name === 'table') return 0;
+  const from = $from.before(depth);
+  const near = (f) => Math.abs(f.pmStart - from);
+  const lines = touch.view.getPages().flatMap((p) => p.fragments ?? []).filter((f) => f.kind === 'para' && f.width > 0);
+  return lines.length ? lines.reduce((a, b) => (near(b) < near(a) ? b : a)).width : 0;
 }
 
 let width = window.innerWidth;
@@ -154,6 +174,7 @@ async function open(password) {
     const data = new File([await answer.blob()], 'document.docx', { type: DOCX });
     doc?.destroy();
     ready = false;
+    unread = null;
     let settle = 0;
     doc = new SuperDoc({
       selector: '#editor', document: data, documentMode: printing ? 'viewing' : 'editing', password: password ?? undefined,
@@ -164,6 +185,7 @@ async function open(password) {
       layoutEngineOptions: printing ? { virtualization: { enabled: false } } : undefined,
       onReady: () => {
         if (refused) return;
+        if (unread) return refuse(() => report(unread));
         ready = true;
         if (!printing) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
@@ -302,7 +324,7 @@ window.fdp = {
     if (toggleInWord(id)) return true;
     finishWord();
     const act = () => equations.command(() => toggleLook(touch.editor, id) || toolbar.execute(id, value ?? undefined));
-    return /^table-.*column/.test(id) ? tables.columns(act) : act();
+    return /^table-.*column/.test(id) ? tables.columns(act, roomForTable()) : act();
   },
   fitText,
   getZoom: () => doc.getZoom(),
@@ -360,8 +382,15 @@ window.fdp = {
       const margins = touch.view.getPages()[0]?.margins ?? { left: 96, right: 96 };
       // 816 px is a page of 8.5 inches, for the moment in which none is drawn.
       const page = (document.querySelector('.superdoc-page')?.getBoundingClientRect().width / doc.getZoom() * 100) || 816;
-      const k = Math.min(1, (page - margins.left - margins.right) / img.width, 600 / img.height);
       clearWide();
+      // In a table, not wider than its cell: the other columns would make room for it.
+      const { $from } = touch.editor.state.selection;
+      let cell = null;
+      for (let i = $from.depth; i > 0 && !cell; i--) if (/^table(Cell|Header)$/.test($from.node(i).type.name)) cell = $from.node(i);
+      const wide = cell?.attrs.colwidth?.every((w) => w > 0) ? Math.max(24, cell.attrs.colwidth.reduce((a, b) => a + b, 0) - 16)
+        // The width of the text here, which is less in columns and more on a page that lies.
+        : touch.view.getPages().flatMap((p) => p.fragments ?? []).find((f) => f.kind === 'para' && f.pmStart <= $from.pos && $from.pos <= f.pmEnd)?.width ?? page - margins.left - margins.right;
+      const k = Math.min(1, wide / img.width, 600 / img.height);
       touch.editor.commands.setImage({ src, alt: '', size: { width: Math.round(img.width * k), height: Math.round(img.height * k) } });
     };
     img.onerror = () => post('error', 'Unknown picture');

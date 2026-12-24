@@ -256,6 +256,15 @@ handlers$1.beforeinput = (view, _event) => {
 	}`],
   // A look chosen for the next letters stayed chosen after a tap somewhere else in the document.
   ['nextSelection.empty && editor.state.storedMarks) tr.setStoredMarks(', 'nextSelection.empty && editor.state.storedMarks && nextSelection.eq(editor.state.selection)) tr.setStoredMarks('],
+  // Parts of a file with nothing in them, and rows within controls, see names.js.
+  ['return JSON.parse(import_lib.xml2json(newXml, null, 2));', 'return window.fdpWhole(JSON.parse(import_lib.xml2json(newXml, null, 2)));'],
+  // A word that a keyboard is still writing was made a tracked change after each letter, which put the next one elsewhere.
+  ['const protectsExistingTrackedReviewState = transactionTouchesTrackedReviewState(prevState, transactionToApply);', 'const protectsExistingTrackedReviewState = !isCompositionTransaction(transactionToApply) && !this.view?.composing && transactionTouchesTrackedReviewState(prevState, transactionToApply);'],
+  // A paragraph taken out of a list that its style puts it into was back in it after saving.
+  ['const paragraphProperties = carbonCopy(attrs.paragraphProperties || {});\n\tif (params?.isFinalDoc', 'const paragraphProperties = carbonCopy(attrs.paragraphProperties || {});\n\tif (paragraphProperties.numberingProperties === null) paragraphProperties.numberingProperties = { numId: 0, ilvl: 0 };\n\tif (params?.isFinalDoc'],
+  // What could not be read was shown as an empty document, and saved as one.
+  ['const documentData = converter.getSchema(editor);', 'const documentData = converter.getSchema(editor);\n\tif (!documentData) window.fdpUnread(converter.fdpError);'],
+  ['result = createDocumentJson(this.convertedXml, this, editor);\n\t\t} catch (error) {', 'result = createDocumentJson(this.convertedXml, this, editor);\n\t\t} catch (error) {\n\t\t\tthis.fdpError = error;'],
   // Links are printed as they look on the page, without their address behind them.
   ['.superdoc-link::after {\n    content: " (" attr(href) ")";', '.superdoc-link::after {\n    content: none;'],
 ];

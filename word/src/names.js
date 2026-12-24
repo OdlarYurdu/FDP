@@ -77,10 +77,38 @@ const ORDER = {
   'w:tcMar': borders,
 };
 
-/** Word reads these parts only in one order. SuperDoc puts some of them at the end. */
+const holdsText = (e) => (e?.name === 'w:t' ? e.elements?.some((t) => /\S/.test(t.text ?? '')) : /^w:(r|hyperlink|ins)$/.test(e?.name) && e.elements?.some(holdsText)) ?? false;
+
+/**
+ * Word reads these parts only in one order. SuperDoc puts some of them at the end. An equation that stood alone in its
+ * line, and has got words beside it since, is one within the text.
+ */
 export function ordered(name, elements) {
+  if (name === 'w:p' && elements?.some((e) => e?.name === 'm:oMathPara') && elements.some(holdsText)) {
+    return elements.flatMap((e) => (e?.name === 'm:oMathPara' ? (e.elements ?? []).filter((m) => m.name === 'm:oMath') : [e]));
+  }
   const order = ORDER[name];
   if (!order || !(elements?.length > 1)) return elements;
   const place = (e) => order.get(e?.name) ?? 99;
   return elements.every((e, i) => !i || place(elements[i - 1]) <= place(e)) ? elements : [...elements].sort((a, b) => place(a) - place(b));
+}
+
+const HOLDS = /^w:(document|body|sectPr|sdtPr|sdtContent|tr|tc|styles|numbering|settings)$/;
+const AROUND = /^w:(sdt|customXml|smartTag)$/;
+/** What stands in a table or a row, also when controls or marks of other programs are around it. */
+const within = (e) => (e.name === 'w:sdt' ? e.elements?.find((c) => c.name === 'w:sdtContent')?.elements : e.elements) ?? [];
+const has = (e, name) => within(e).some((c) => c.name === name || AROUND.test(c.name) && has(c, name));
+/** A control right around a cell is known to SuperDoc and stays. */
+const isKnown = (e, name) => name === 'w:tc' && e.name === 'w:sdt' && within(e).every((c) => !AROUND.test(c.name));
+const inner = (list, name) => list.flatMap((e) => (AROUND.test(e.name) && has(e, name) && !isKnown(e, name) ? inner(within(e), name) : [e]));
+/** SuperDoc takes for granted that these parts of a file have something in them, and leaves out rows and cells within others. */
+export function whole(e) {
+  if (HOLDS.test(e.name)) e.elements ??= [];
+  if (e.name === 'w:tbl' && e.elements) e.elements = inner(e.elements, 'w:tr').filter((c) => c.name !== 'w:tr' || c.elements?.length);
+  if (e.name === 'w:tr') e.elements = inner(e.elements, 'w:tc');
+  if (e.name === 'w:tc' && !e.elements.some((c) => /^w:(p|tbl|sdt|customXml)$/.test(c.name))) e.elements.push({ type: 'element', name: 'w:p', elements: [] });
+  // Without a paragraph there is no page and no place to write.
+  if (e.name === 'w:body' && !e.elements.some((c) => /^w:(p|tbl|sdt|customXml)$/.test(c.name))) e.elements.unshift({ type: 'element', name: 'w:p', elements: [] });
+  e.elements?.forEach(whole);
+  return e;
 }

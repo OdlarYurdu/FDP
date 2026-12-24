@@ -106,7 +106,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 when {
                     withContext(Dispatchers.IO) { WordFile.isWord(work) } -> {
                         val pdf = files.newWorkFile("x.pdf")
-                        withContext(Dispatchers.IO) { WordFile.check(work) }
+                        withContext(Dispatchers.IO) { WordFile.check(work); WordFile.useUsualNames(work) }
                         WordToPdf.convert(getApplication(), work, pdf)
                         show(opened.uri, opened.title, pdf, unsaved = false, word = work)
                     }

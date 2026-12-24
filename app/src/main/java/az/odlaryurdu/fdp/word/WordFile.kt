@@ -4,7 +4,9 @@ import az.odlaryurdu.fdp.engine.word.DocxWriter
 import az.odlaryurdu.fdp.engine.word.WordDocument
 import java.io.File
 import java.io.IOException
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /** Looks at a Word file before anything opens it. */
 object WordFile {
@@ -12,6 +14,7 @@ object WordFile {
     private const val MAX_UNPACKED = 400L * 1024 * 1024
     private const val MAX_XML = 80L * 1024 * 1024
     private const val MAX_ENTRIES = 20_000
+    private const val MAIN = "word/document.xml"
 
     /** A document protected with a password is not a ZIP file but an old compound file. */
     private val COMPOUND = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte())
@@ -19,9 +22,50 @@ object WordFile {
     fun createBlank(file: File) = file.outputStream().use { DocxWriter(WordDocument.blank()).write(it) }
 
     fun isWord(file: File): Boolean = try {
-        ZipFile(file).use { it.getEntry("word/document.xml") != null }
+        ZipFile(file).use { mainPart(it) != null }
     } catch (_: IOException) {
         false
+    }
+
+    /** Where the text of the document is. Word on the web calls it "document2.xml" and the like. */
+    private fun mainPart(zip: ZipFile): String? {
+        if (zip.getEntry(MAIN) != null) return MAIN
+        val links = zip.getEntry("_rels/.rels") ?: return null
+        // The size a file claims to have means nothing.
+        val start = ByteArray(1 shl 16)
+        var size = 0
+        zip.getInputStream(links).use { input -> while (size < start.size) size += input.read(start, size, start.size - size).takeIf { it > 0 } ?: break }
+        val text = String(start, 0, size)
+        val link = Regex("""<Relationship\s[^>]*>""").findAll(text).map { it.value }.firstOrNull { it.contains("/relationships/officeDocument\"") } ?: return null
+        val name = Regex("""\sTarget="/?(word/[^"/]+\.xml)"""").find(link)?.groupValues?.get(1)
+        return name?.takeIf { zip.getEntry(it) != null }
+    }
+
+    /** Gives the main part its usual name, the only one the editor looks for. To be called after [check]. */
+    @Throws(IOException::class)
+    fun useUsualNames(file: File) {
+        val part = File(file.path + ".part")
+        try {
+            ZipFile(file).use { zip ->
+                val main = mainPart(zip) ?: return
+                if (main == MAIN) return
+                val links = "word/_rels/${main.substringAfter('/')}.rels"
+                ZipOutputStream(part.outputStream().buffered()).use { out ->
+                    for (entry in zip.entries()) {
+                        val name = when (entry.name) { main -> MAIN; links -> "word/_rels/document.xml.rels"; else -> entry.name }
+                        out.putNextEntry(ZipEntry(name))
+                        zip.getInputStream(entry).use { input ->
+                            if (name == "[Content_Types].xml" || name == "_rels/.rels") {
+                                out.write(input.readBytes().decodeToString().replace("$main\"", "$MAIN\"").encodeToByteArray())
+                            } else input.copyTo(out)
+                        }
+                    }
+                }
+            }
+            if (!part.renameTo(file)) throw IOException("The document could not be prepared")
+        } finally {
+            part.delete()
+        }
     }
 
     fun isEncrypted(file: File, title: String): Boolean =

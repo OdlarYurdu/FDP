@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.word
 
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -9,6 +11,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 class WordFileTest {
@@ -29,6 +32,24 @@ class WordFileTest {
         assertTrue(WordFile.isWord(file))
         assertFalse(WordFile.isEncrypted(file, "yeni.docx"))
         WordFile.check(file)
+    }
+
+    /** Word on the web writes such files. */
+    @Test fun findsTheTextUnderAnotherName() {
+        val blank = folder.newFile().also(WordFile::createBlank)
+        val parts = ZipFile(blank).use { zip -> zip.entries().asSequence().associate { it.name to zip.getInputStream(it).readBytes() } }
+        val file = zip(*parts.map { (name, bytes) ->
+            val text = if (name == "[Content_Types].xml" || name == "_rels/.rels") bytes.decodeToString().replace("document.xml\"", "document2.xml\"").encodeToByteArray() else bytes
+            name.replace("document.xml", "document2.xml") to { z: ZipOutputStream -> z.write(text) }
+        }.toTypedArray())
+        assertTrue(ZipFile(file).use { it.getEntry("word/document.xml") == null })
+        assertTrue(WordFile.isWord(file))
+        WordFile.check(file)
+        WordFile.useUsualNames(file)
+        val now = ZipFile(file).use { zip -> zip.entries().asSequence().associate { it.name to zip.getInputStream(it).readBytes() } }
+        assertEquals(parts.keys, now.keys)
+        for ((name, bytes) in parts) assertArrayEquals(name, bytes, now[name])
+        assertFalse(File(file.path + ".part").exists())
     }
 
     @Test fun otherFilesAreNot() {

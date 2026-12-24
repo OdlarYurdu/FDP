@@ -25,3 +25,6 @@ html, body { margin: 0; background: transparent; -webkit-tap-highlight-color: tr
   content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/%3E");
   display: inline-block !important;
 }
+
+/* The handles of a picture stand elsewhere when the page is not at its full size, and do nothing there. */
+.sd-editor-resize-container { display: none !important; }

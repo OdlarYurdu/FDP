@@ -43,6 +43,7 @@ export function deleting(state) {
 /** For the moment before a word is written over what is selected, see build.mjs. */
 window.fdpClear = (state) => {
   const { selection } = state;
+  if (selection.node?.type.name === 'image') return state.tr.deleteSelection();
   return !selection.empty && !selection.node && (!selection.$from.depth || !selection.$from.sameParent(selection.$to)) ? deleting(state) : null;
 };
 
@@ -67,6 +68,24 @@ export function guardDeleting(editor) {
     return most;
   };
   let changing = false;
+  let room = 0;
+  // A cell that reaches over the new column does not know its width yet. The editor gives such a column 100.
+  const widths = (cell) => cell.attrs.colwidth?.map((w) => w || 100);
+  const across = (table) => {
+    let most = 0;
+    table.forEach((row) => { let w = 0; row.forEach((cell) => { w += widths(cell)?.reduce((a, b) => a + b, 0) ?? NaN; }); most = Math.max(most, w); });
+    return most;
+  };
+  /** After a column has been added all become narrower, so that the table does not run off the page. */
+  const fit = (tr, old, table, pos) => {
+    if (old?.type.name !== 'table' || columns(table) <= columns(old)) return;
+    const k = Math.max(across(old), room) / across(table);
+    // Not a number when a column has no width of its own.
+    if (!(k < 1)) return;
+    table.forEach((row, at) => row.forEach((cell, on) => {
+      tr.setNodeMarkup(pos + 1 + at + 1 + on, null, { ...cell.attrs, colwidth: widths(cell).map((w) => Math.round(w * k * 10) / 10) });
+    }));
+  };
 
   editor.registerPlugin(new Plugin({
     props: {
@@ -111,7 +130,11 @@ export function guardDeleting(editor) {
     appendTransaction(transactions, before, { doc, tr }) {
       if (!changing || !transactions.some((t) => t.docChanged)) return null;
       doc.descendants((node, pos) => {
-        if (node.type.name === 'table' && node.attrs.grid?.length && columns(node) !== node.attrs.grid.length) tr.setNodeMarkup(pos, null, { ...node.attrs, grid: null });
+        if (node.type.name === 'table') {
+          if (node.attrs.grid?.length && columns(node) !== node.attrs.grid.length) tr.setNodeMarkup(pos, null, { ...node.attrs, grid: null });
+          // Only the one table changes, so what stands before it has not moved.
+          if (pos < before.doc.content.size) fit(tr, before.doc.nodeAt(pos), node, pos);
+        }
         return !node.isTextblock;
       });
       return tr.docChanged ? tr : null;
@@ -119,9 +142,10 @@ export function guardDeleting(editor) {
   }), (own, others) => [own, ...others]);
 
   return {
-    /** Runs a command that adds or takes away columns. */
-    columns(act) {
+    /** Runs a command that adds or takes away columns. The table may become as wide as [width]. */
+    columns(act, width) {
       changing = true;
+      room = width;
       try { return act(); } finally { changing = false; }
     },
   };
