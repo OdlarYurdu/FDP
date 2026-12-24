@@ -569,6 +569,100 @@ class EngineTest {
         out.savedCopy().printed().let { assertTrue(it, it.contains("surface 𝑥𝑧 plane")) }
     }
 
+    // latex.pdf: accents that are signs of their own, lines drawn over letters, fractions, roots and large integrals.
+
+    /** How dark every point of the first page is, two for each unit of length. */
+    private fun PdfSession.drawn(): Pair<Int, ByteArray> {
+        val image = pdfPage(0).toPixmap(com.artifex.mupdf.fitz.Matrix(2f, 2f), ColorSpace.DeviceGray, false)
+        return image.stride to image.samples.also { image.destroy() }
+    }
+
+    /** The number of points that are clearly different within [area]. */
+    private fun changed(a: Pair<Int, ByteArray>, b: Pair<Int, ByteArray>, area: PRect = PRect(0f, 0f, 1000f, 1000f)) = a.second.indices.count { i ->
+        area.contains(PPoint(i % a.first / 2f, i / a.first / 2f)) && abs((a.second[i].toInt() and 255) - (b.second[i].toInt() and 255)) > 100
+    }
+
+    /** With accents as signs of their own, and without spaces. */
+    private fun plain(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).filter { it > ' ' }
+
+    private fun PdfSession.letters() = plain(text.lines(0).joinToString("") { it.text }).groupingBy { it }.eachCount()
+
+    @Test fun formulasLookTheSameWhenTheyAreWrittenAgain() {
+        val s = session(TestEnv.sample("latex.pdf"))
+        val before = s.drawn()
+        for (i in s.text.lines(0).indices) {
+            val line = s.text.lines(0)[i]
+            s.text.replace(line, line.text, StyleOverride(color = line.style.color))
+            val now = changed(before, s.drawn())
+            assertTrue("${line.text}: $now points", now < 40)
+            s.undo()
+        }
+    }
+
+    @Test fun noLetterIsLostWhenTextGrowsInAFormula() {
+        val s = session(TestEnv.sample("latex.pdf"))
+        val before = s.letters()
+        val wanted = HashMap(before)
+        "eta".forEach { wanted.merge(it, 1, Int::plus) }
+        for (i in s.text.lines(0).indices) for (whole in listOf(false, true)) {
+            val line = s.text.lines(0)[i].let { if (whole) s.text.paragraph(it) else it }
+            val end = line.text.indexOf(' ').let { if (it < 0) line.text.length else it }
+            try {
+                s.text.replace(line, line.text.take(end) + " eta" + line.text.drop(end))
+            } catch (_: NoRoomException) {
+                // Then nothing has changed.
+                assertEquals(line.text, before, s.letters())
+                continue
+            }
+            assertEquals(line.text, wanted, s.letters())
+            s.undo()
+        }
+    }
+
+    @Test fun linesAndAccentsStayOverTheirLetters() {
+        val s = session(TestEnv.sample("latex.pdf"))
+        val before = s.drawn()
+        val line = s.text.lines(0).single { plain(it.text).startsWith(plain("n̄=")) }
+        s.text.replace(line, line.text.replace("cos", "sin"))
+        // The first two letters with their bars are where they were.
+        val front = PRect(line.rect.x0 - 2, line.rect.y0 - 4, line.rect.x0 + line.style.size * 2.1f, line.rect.y1 + 2)
+        assertTrue("${changed(before, s.drawn(), front)}", changed(before, s.drawn(), front) < 12)
+        assertTrue(s.text.lines(0).any { plain(it.text) == plain("n̄=īsinα+j̄sinβ+k̄sinγ.") })
+        // And so they are after another change and after saving.
+        s.text.lines(0).single { plain(it.text).startsWith(plain("n̄=")) }.let { s.text.replace(it, it.text.replaceFirst("sin", "tan")) }
+        val out = s.savedCopy()
+        assertTrue(out.text.lines(0).any { plain(it.text) == plain("n̄=ītanα+j̄sinβ+k̄sinγ.") })
+        assertTrue(changed(before, out.drawn(), front) < 12)
+    }
+
+    @Test fun theRestOfAFormulaMakesRoom() {
+        val s = session(TestEnv.sample("latex.pdf"))
+        fun half(n: Int) = s.text.lines(0).filter { plain(it.text).removePrefix("5xy").startsWith(plain("Ā(P)")) }.sortedBy { it.rect.x0 }[n]
+        val second = half(1).rect
+        val first = half(0)
+        s.text.replace(first, "5xy" + first.text)
+        assertTrue("${half(1).rect} $second", half(1).rect.x0 > second.x0 + 8)
+        val same = s.text.lines(0).filter { it.rect.y1 > second.y0 && it.rect.y0 < second.y1 && it.text.trim().length > 3 }.sortedBy { it.rect.x0 }
+        same.zipWithNext().forEach { (a, b) -> assertTrue("${a.text} ${b.text}", a.rect.x1 <= b.rect.x0 + 1) }
+        s.undo()
+        assertEquals(second, half(1).rect)
+    }
+
+    @Test fun formulasBecomeEquationsOfWord() {
+        val out = java.io.ByteArrayOutputStream()
+        WordExport(File(dir, "pictures")).use { it.add(session(TestEnv.sample("latex.pdf")), 0); it.write(out, "Formulas") }
+        var xml = ""
+        java.util.zip.ZipInputStream(out.toByteArray().inputStream()).use { zip -> while (true) { if ((zip.nextEntry ?: break).name == "word/document.xml") xml = zip.readBytes().decodeToString() } }
+        fun count(part: String) = xml.split(part).size - 1
+        assertEquals("displays", 3, count("<m:oMathPara>"))
+        assertEquals("integrals", 3, count("<m:nary>"))
+        assertEquals("double ones", 3, count("m:val=\"∬\""))
+        assertEquals("fractions", 2, count("<m:f>"))
+        assertEquals("roots", 1, count("<m:rad>"))
+        assertEquals("lines over letters", 12, count("<m:bar>"))
+        assertEquals("pictures", 0, count("<w:drawing>"))
+    }
+
     /** Text that grows may get a little smaller, but it never covers what stands next to it. */
     @Test fun growingTextStaysClearOfItsNeighbours() {
         fun PdfSession.collisions() = text.lines(0).map { it.rect }.let { all ->

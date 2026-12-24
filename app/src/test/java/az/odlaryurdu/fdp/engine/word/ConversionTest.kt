@@ -186,6 +186,56 @@ class ConversionTest {
         assertEquals(listOf("Bura toxunun və davam edin"), word.paragraphs)
     }
 
+    /** Signs as a formula prints them, each with the place of its ink. */
+    private fun Paper.signs(text: String, x: Float, y: Float, size: Float = 11f, sign: Float = 0.5f, up: Float = 0.7f, down: Float = 0f) {
+        val w = size * sign
+        lines += text.mapIndexed { i, c -> SourceChar(c.code, x + i * w, x + (i + 1) * w, y, size, body.copy(italic = c.isLetter()), math = true, ink = PRect(x + i * w + 0.3f, y - size * up, x + (i + 1) * w - 0.3f, y + size * down)) }
+    }
+
+    private fun Word.math(tag: String) = all("m:$tag").map { e -> all("m:t", e).joinToString("") { it.textContent } }
+
+    @Test fun printedFormulasBecomeEquations() {
+        val word = convert(paper {
+            paragraph(first, 57f, 100f)
+            // S = sum from k=1 to n of a over b, plus the root of x
+            signs("S=", 200f, 200f)
+            signs("∑", 215f, 204f, sign = 1.2f, up = 1.1f, down = 0.3f)
+            signs("k=1", 215f, 215f, 7f)
+            signs("n", 220f, 189f, 7f)
+            signs("a", 232f, 192f)
+            signs("b", 232f, 208f)
+            rule(231f, 197.2f, 239f, 197.2f)
+            signs("+", 243f, 200f)
+            signs("√", 251f, 201f, sign = 0.8f, up = 1f, down = 0.1f)
+            signs("x", 260f, 200f)
+            rule(259.6f, 190f, 266f, 190f)
+            paragraph(second, 57f, 240f)
+        })
+        assertEquals(listOf(first, second), word.paragraphs)
+        assertEquals(1, word.all("m:oMath").size)
+        assertEquals(listOf("ab"), word.math("f"))
+        assertEquals(listOf("x"), word.math("rad"))
+        assertEquals(1, word.all("m:nary").size)
+        assertTrue(word.all("w:drawing").isEmpty())
+    }
+
+    /** A line over letters looks much like that of a fraction, but the text goes on at another height. */
+    @Test fun tellsLinesOverLettersFromFractions() {
+        val word = convert(paper {
+            line("Verilmiş ", 57f, 100f)
+            signs("AB", 108f, 100f)
+            rule(108.2f, 91f, 118.8f, 91f)
+            line("vətəri və ", 124f, 100f)
+            signs("x", 181f, 96f, 7f)
+            signs("y", 181f, 104.5f, 7f)
+            rule(180.8f, 97.3f, 185f, 97.3f)
+            line("nisbəti üçün bu bərabərlik doğrudur.", 190f, 100f)
+        })
+        assertEquals(listOf("AB"), word.math("bar"))
+        assertEquals(listOf("xy"), word.math("f"))
+        assertEquals("Verilmiş vətəri və nisbəti üçün bu bərabərlik doğrudur.", word.paragraphs.joinToString(" ").replace(Regex(" +"), " "))
+    }
+
     @Test fun survivesLettersThatXmlForbids() {
         val word = convert(paper { line("a\u0001<b>&\"\uD800\uFFFF son", 57f, 100f) })
         assertTrue(word.paragraphs.toString(), word.paragraphs.single().let { it.startsWith("a") && "<b>&\"" in it && it.endsWith("son") })

@@ -187,6 +187,11 @@ internal object PageReader {
                 return all + inside.filter { s -> s !in all && s.size < size * 0.85f && all.any { l -> s.base - l.base in 0f..l.size * 0.4f && s.x0 - l.x1 in -l.size * 0.2f..l.size * 0.9f } }
             }
             val root = letters.firstOrNull { it.c == 0x221A && abs(it.x1 - bar.from) < it.size * 0.5f && it.base > bar.at - it.size * 1.2f && it.base < bar.at + it.size * 1.6f }
+            if (root == null && isOver(bar, below, letters, bars)) {
+                val parts = withIndices(below).toSet()
+                val box = parts.map { PRect(it.x0, it.base - it.size * 0.8f, it.x1, it.base + it.size * 0.25f) }.reduce(PRect::union).union(PRect(bar.from, bar.at - 0.5f, bar.to, bar.at + 0.5f))
+                if (parts.none { it.c == 0xFFFD } && replace(parts, box, below.maxBy { it.size }.base, listOf(bar))) continue
+            }
             val above = if (root != null) emptyList() else inside.filter { bar.at - it.base in -it.size * 0.05f..it.size * 0.75f }.let { all ->
                 // Letters of the line above can come down as far as a small fraction reaches up.
                 all.filter { big -> all.none { it.size < big.size * 0.85f && it.base - big.base > big.size * 0.35f } }
@@ -212,6 +217,22 @@ internal object PageReader {
             replace(setOf(c), PRect(c.x0, c.base - c.size * 0.85f, c.x1, c.base + c.size * 0.25f), c.base)
         }
         return lines
+    }
+
+    /** Whether [bar] is drawn over the letters [below]: it ends where they do, and the text beside goes on at their height. */
+    private fun isOver(bar: Rule, below: List<SourceChar>, letters: List<SourceChar>, bars: List<Rule>): Boolean {
+        val first = below.maxByOrNull { it.size } ?: return false
+        val size = first.size
+        val main = below.filter { it.size > size * 0.85f }
+        if (main.any { abs(it.base - first.base) > size * 0.05f } || below.none { it.ink != null || it.math || it.look.italic }) return false
+        val top = main.minOf { it.ink?.y0 ?: (it.base - size * 0.68f) }
+        if (top - bar.at !in -size * 0.02f..size * 0.3f) return false
+        if (abs(main.minOf { it.x0 } - bar.from) > size * 0.25f || abs(main.maxOf { it.x1 } - bar.to) > size * 0.25f) return false
+        val beside = letters.filter { it !in below && it.size > size * 0.85f && min(abs(it.x1 - bar.from), abs(it.x0 - bar.to)) < size * 1.5f && it.base > bar.at }
+        // The text beside a fraction has its middle where the line is.
+        if (beside.any { abs(it.base - it.size * MathSigns.AXIS - bar.at) < it.size * 0.12f }) return false
+        fun isBelowAnother(c: SourceChar) = bars.any { it !== bar && abs(it.at - bar.at) < size * 0.3f && c.centerX in it.from..it.to }
+        return beside.any { abs(it.base - first.base) < size * 0.05f && !MathSigns.isOperator(it.c) && !isBelowAnother(it) }
     }
 
     private class Inline(val parts: List<SourceChar>, val base: Float, val formula: Formula)

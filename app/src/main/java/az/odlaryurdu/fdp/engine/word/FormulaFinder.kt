@@ -140,7 +140,15 @@ internal object FormulaFinder {
         val bars = ArrayList<Pair<Rule, List<Part>>>()
         for (r in rules.single.filter { it.length in 2.5f..450f && it.thick < 1.6f }) {
             fun side(below: Boolean) = parts.filter { p -> p.box.centerX in r.from - 2..r.to + 2 && p.box.x1 < r.to + p.size && p.box.x0 > r.from - p.size && (if (below) p.box.y0 - r.at else r.at - p.box.y1) in -p.size * 0.4f..p.size * 0.75f }
-            val sides = listOf(side(true), side(false))
+            // What stands beside a tall sign can be far from the line.
+            fun whole(side: List<Part>, below: Boolean): List<Part> {
+                val tall = side.filter { it.segment == null }
+                if (tall.isEmpty()) return side
+                val y0 = tall.minOf { it.box.y0 }
+                val y1 = tall.maxOf { it.box.y1 }
+                return side + parts.filter { p -> p !in side && !isNumber(p) && p.box.x0 > r.from - p.size * 0.5f && p.box.x1 < r.to + p.size * 0.5f && p.box.centerY in y0..y1 && (p.box.centerY > r.at) == below }
+            }
+            val sides = listOf(whole(side(true), true), whole(side(false), false))
             // A line of a table is longer than what stands at it, or the words there are far apart.
             val fits = sides.any { s ->
                 val row = s.sortedBy { it.box.x0 }
