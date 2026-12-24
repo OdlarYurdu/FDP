@@ -31,8 +31,6 @@ internal class ContentStream(private val bytes: ByteArray) {
      */
     class Names(val replaces: (String) -> Boolean = { false }, val replacesNumber: (Int) -> Boolean = { false }, val codeSize: (String) -> Int = { 0 })
 
-    private class Name(val text: String)
-
     /** The best slot so far and how far the text before it begins from the anchor. */
     private class Search(val anchor: PPoint?, val area: PRect?, val order: List<PPoint>?) {
         /** The anchor among all letters, and the one after the last that was found. */
@@ -113,12 +111,12 @@ internal class ContentStream(private val bytes: ByteArray) {
         // The letter after the last text, when its place among all letters is known.
         var end = -1
 
-        val reader = Reader()
+        val reader = OperatorReader(bytes)
         while (true) {
             val start = reader.skipSpace()
             val token = reader.next() ?: break
-            if (token !is Operator) {
-                operands += token.takeUnless { it === OTHER }
+            if (token !is OperatorReader.Operator) {
+                operands += token.takeUnless { it === OperatorReader.OTHER }
                 continue
             }
             fun num(i: Int) = operands.getOrNull(i) as? Float ?: 0f
@@ -128,7 +126,7 @@ internal class ContentStream(private val bytes: ByteArray) {
             }
             when (token.name) {
                 "BMC", "BDC" -> {
-                    val name = (operands.lastOrNull() as? Name)?.text
+                    val name = (operands.lastOrNull() as? OperatorReader.Name)?.text
                     val isReplaced = token.name == "BDC" && if (name != null) names.replaces(name) else String(bytes, opStart, reader.at - opStart, Charsets.ISO_8859_1).let { "/ActualText" in it || MCID.find(it)?.let { m -> names.replacesNumber(m.groupValues[1].toInt()) } == true }
                     if (isReplaced && hidden == 0) front = slot(opStart)
                     if (isReplaced) hidden++
@@ -178,7 +176,7 @@ internal class ContentStream(private val bytes: ByteArray) {
                 }
                 "ET" -> inText = false
                 "Do" -> {
-                    val name = (operands.lastOrNull() as? Name)?.text
+                    val name = (operands.lastOrNull() as? OperatorReader.Name)?.text
                     val form = if (forms == null || name == null || path.size >= DEEPEST || search.drawings >= MOST_DRAWINGS) null else forms(name)
                     if (form != null) {
                         search.drawings++
@@ -197,7 +195,7 @@ internal class ContentStream(private val bytes: ByteArray) {
                 "TL" -> state.leading = num(0)
                 "Tf" -> {
                     state.size = num(1)
-                    state.codeSize = if (search.order == null) 0 else names.codeSize((operands.firstOrNull() as? Name)?.text.orEmpty())
+                    state.codeSize = if (search.order == null) 0 else names.codeSize((operands.firstOrNull() as? OperatorReader.Name)?.text.orEmpty())
                 }
                 "Tz" -> state.stretch = num(0) / 100
                 "Ts" -> state.rise = num(0)
@@ -293,8 +291,6 @@ internal class ContentStream(private val bytes: ByteArray) {
         return Triple(bytes.copyOfRange(0, from) + front.toByteArray(Charsets.ISO_8859_1) + rest + bytes.copyOfRange(to, bytes.size), from + front.length, -(next.x - lead) * 1000 / unit)
     }
 
-    private class Operator(val name: String)
-
     /** A place in the operands of text, and what ends the string there and begins it again. */
     private class Cut(val at: Int, val close: String, val open: String)
 
@@ -346,7 +342,7 @@ internal class ContentStream(private val bytes: ByteArray) {
                     var digits = 0
                     while (at < to && stream[at].toInt().toChar() != '>') {
                         if (digits % 2 == 0 && bytes + digits / 2 == until) return Cut(at, ">", "<")
-                        if (stream[at++].toInt() !in SPACES) digits++
+                        if (stream[at++].toInt() !in OperatorReader.SPACES) digits++
                     }
                     at++
                     bytes += (digits + 1) / 2
@@ -357,127 +353,20 @@ internal class ContentStream(private val bytes: ByteArray) {
         }
     }
 
-    /** Splits the stream into operands and operators. Only numbers matter as operands. */
-    private inner class Reader {
-        private var pos = 0
-        /** Behind the last operator. */
-        val at get() = pos
-        /** Where the operands of the current operator begin. */
-        var operandStart = 0
-            private set
-        private var atStart = true
+    companion object {
+        /** The number in front of the first letter of a text that the operator from [from] until [to] shows. */
+        fun leadOf(stream: ByteArray, from: Int, to: Int) = Shown(stream, from, to).lead
 
-        fun skipSpace(): Int {
-            while (pos < bytes.size) {
-                val c = bytes[pos].toInt()
-                if (c == '%'.code) while (pos < bytes.size && bytes[pos].toInt() != 10 && bytes[pos].toInt() != 13) pos++
-                else if (c in SPACES) pos++
-                else break
-            }
-            return pos
-        }
 
-        fun next(): Any? {
-            if (pos >= bytes.size) return null
-            if (atStart) operandStart = pos
-            atStart = false
-            when (bytes[pos].toInt().toChar()) {
-                '(' -> skipString()
-                '<' -> if (peek(1) == '<') skipNested('<', '>') else while (pos < bytes.size && bytes[pos++].toInt() != '>'.code) Unit
-                '[' -> skipArray()
-                '/' -> {
-                    pos++
-                    return Name(word())
-                }
-                else -> {
-                    val from = pos
-                    val w = word()
-                    if (w.isEmpty()) {
-                        pos = from + 1
-                        return OTHER
-                    }
-                    w.toFloatOrNull()?.let { return it }
-                    if (w == "true" || w == "false" || w == "null") return OTHER
-                    if (w == "ID") skipInlineImage()
-                    atStart = true
-                    return Operator(w)
-                }
-            }
-            return OTHER
-        }
-
-        private fun peek(d: Int) = bytes.getOrNull(pos + d)?.toInt()?.toChar()
-
-        private fun word(): String {
-            val from = pos
-            while (pos < bytes.size && bytes[pos].toInt() !in SPACES && bytes[pos].toInt().toChar() !in DELIMITERS) pos++
-            return String(bytes, from, pos - from, Charsets.ISO_8859_1)
-        }
-
-        private fun skipString() {
-            var depth = 0
-            while (pos < bytes.size) {
-                when (bytes[pos++].toInt().toChar()) {
-                    '\\' -> pos++
-                    '(' -> depth++
-                    ')' -> if (--depth == 0) return
-                }
-            }
-        }
-
-        private fun skipArray() {
-            pos++
-            while (skipSpace() < bytes.size) {
-                if (bytes[pos].toInt() == ']'.code) {
-                    pos++
-                    return
-                }
-                next()
-            }
-        }
-
-        private fun skipNested(open: Char, close: Char) {
-            var depth = 0
-            while (pos < bytes.size) {
-                val c = bytes[pos].toInt().toChar()
-                when {
-                    c == '(' -> { skipString(); continue }
-                    c == open && peek(1) == open -> { depth++; pos++ }
-                    c == close && peek(1) == close -> { depth--; pos++ }
-                }
-                pos++
-                if (depth == 0) return
-            }
-        }
-
-        private fun skipInlineImage() {
-            while (pos + 2 < bytes.size) {
-                if (bytes[pos].toInt() in SPACES && bytes[pos + 1].toInt() == 'E'.code && bytes[pos + 2].toInt() == 'I'.code &&
-                    (pos + 3 >= bytes.size || bytes[pos + 3].toInt() in SPACES)
-                ) {
-                    pos += 3
-                    return
-                }
-                pos++
-            }
-            pos = bytes.size
-        }
-    }
-
-    private companion object {
-        /** Marks an operand whose value does not matter. */
-        val OTHER = Any()
-        val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
-        const val DEEPEST = 4
-        const val MOST_DRAWINGS = 400
-        const val BASELINE_TOLERANCE = 0.75f
-        val MCID = Regex("""/MCID\s+(\d{1,8})""")
-        fun PPoint.isAt(o: PPoint) = kotlin.math.abs(x - o.x) < 0.1f && kotlin.math.abs(y - o.y) < 0.1f
-        const val DELIMITERS = "()<>[]{}/%"
-        val SPACES = setOf(0, 9, 10, 12, 13, 32)
-        val SHOWS = setOf("Tj", "TJ", "'", "\"")
-        val FILLS = setOf("f", "F", "f*", "B", "B*", "b", "b*")
-        val MOVES = setOf("Tm", "Td", "TD", "T*", "'", "\"", "ET")
-        fun translate(x: Float, y: Float) = Affine(1f, 0f, 0f, 1f, x, y)
+        private val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
+        private const val DEEPEST = 4
+        private const val MOST_DRAWINGS = 400
+        private const val BASELINE_TOLERANCE = 0.75f
+        private val MCID = Regex("""/MCID\s+(\d{1,8})""")
+        private fun PPoint.isAt(o: PPoint) = kotlin.math.abs(x - o.x) < 0.1f && kotlin.math.abs(y - o.y) < 0.1f
+        private val SHOWS = setOf("Tj", "TJ", "'", "\"")
+        private val FILLS = setOf("f", "F", "f*", "B", "B*", "b", "b*")
+        private val MOVES = setOf("Tm", "Td", "TD", "T*", "'", "\"", "ET")
+        private fun translate(x: Float, y: Float) = Affine(1f, 0f, 0f, 1f, x, y)
     }
 }

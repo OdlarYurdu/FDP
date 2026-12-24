@@ -572,14 +572,158 @@ class EngineTest {
         assertEquals(lines.toString(), 3, lines.size)
     }
 
-    @Test fun refusesTextThePageHasNoRoomFor() {
+    @Test fun refusesOnlyTextThatIsLongerThanAPage() {
         val s = session(textPdf(List(41) { "Line $it of a page that is full from its top to its bottom goes on" }))
         val before = s.plainText(0)
-        assertThrows(NoRoomException::class.java) { s.editLine("Line 40", { "$it and on".repeat(40) }) }
+        assertThrows(NoRoomException::class.java) { s.editLine("Line 40", { "$it and on".repeat(400) }) }
         assertEquals(before, s.plainText(0))
         assertFalse(s.canUndo)
         s.editLine("Line 40", { "$it and on" })
         assertTrue(s.text.lines(0).all { it.rect.y1 < 842f })
+        assertEquals(842f, s.pageSize(0).y1, 0.1f)
+        // A full page gets longer rather than unreadable.
+        s.editLine("Line 40", { "$it and on".repeat(20) })
+        assertTrue(s.pageSize(0).y1 > 900f)
+        assertTrue(s.text.lines(0).all { it.rect.y1 < s.pageSize(0).y1 && it.style.size > 12f })
+        s.undo()
+        assertEquals(842f, s.pageSize(0).y1, 0.1f)
+    }
+
+    /** A page with this content and Helvetica as F1. */
+    private fun drawnPdf(body: String): File {
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, body))
+        return File(dir, "drawn${System.nanoTime()}.pdf").also { pdf.save(it.path, ""); pdf.destroy() }
+    }
+
+    private fun PdfSession.lineOf(text: String) = this.text.lines(0).first { text in it.text }
+    private fun PdfSession.growParagraph(text: String, more: String) = this.text.paragraph(lineOf(text)).let { this.text.replace(it, it.text + more) }
+    private fun PdfSession.isRed(x: Int, y: Int) = pixels(0)[y * 595 + x] and 0xFFFFFF == 0xFF0000
+
+    @Test fun whatStandsBelowMakesRoomForMoreText() {
+        // Everything below is one text object, as many programs write it.
+        val s = session(drawnPdf("BT /F1 12 Tf 14 TL 72 742 Td (The first paragraph of this page has some words and) Tj T* (goes on in a second line.) Tj 0 -24 Td (The second paragraph stands right below, and it) Tj T* (has two lines too.) Tj ET 1 0 0 rg 72 610 100 60 re f BT 0 g /F1 12 Tf 72 590 Td (The end) Tj ET BT /F1 9 Tf 290 30 Td (17) Tj ET"))
+        s.annotations.addMarkup(0, AnnotKind.HIGHLIGHT, s.search(0, "second paragraph", SearchOptions()).single().quads, style)
+        fun note() = s.annotations.list(0).single().rect
+        val names = listOf("The second paragraph", "has two lines", "The end", "17")
+        val before = names.map { s.lineOf(it).rect.y0 }
+        val marked = note().y0
+        assertTrue(s.isRed(170, 175))
+        s.growParagraph("The first", " And here comes a lot more that needs at least two more lines on the page, because nobody wanted to stop writing.")
+        val moved = names.zip(before) { n, y -> s.lineOf(n).rect.y0 - y }
+        assertEquals("$moved", 28f, moved[0], 0.5f)
+        assertEquals(moved[0], moved[1], 0.01f)
+        assertTrue("$moved", moved[2] in 20f..28.5f)
+        assertEquals("the page number", 0f, moved[3], 0.01f)
+        assertEquals(marked + moved[0], note().y0, 0.5f)
+        assertFalse("the box has moved", s.isRed(170, 175))
+        assertTrue(s.isRed(170, 255))
+        val all = s.text.lines(0).map { it.rect }.sortedBy { it.y0 }
+        assertTrue(all.zipWithNext().all { (a, b) -> b.centerY - a.centerY > 11f })
+        assertTrue(s.plainText(0), s.plainText(0).split(Regex("\\s+")).joinToString(" ").contains("stop writing. The second paragraph"))
+        s.undo()
+        assertEquals(before, names.map { s.lineOf(it).rect.y0 })
+    }
+
+    @Test fun underlinesGoWithTheirText() {
+        val s = session(drawnPdf("BT /F1 12 Tf 72 700 Td (An underlined title) Tj ET 72 697.5 96 0.8 re f BT /F1 12 Tf 72 686 Td (and the text right below it) Tj ET"))
+        fun inked(x: Int) = (143..144).any { y -> s.pixels(0)[y * 595 + x] ushr 24 > 0x40 }
+        assertTrue(inked(150) && !inked(180))
+        s.editLine("An underlined", { it.replace("title", "and longer title") })
+        val end = s.lineOf("An underlined").rect.x1.toInt()
+        assertTrue(end > 200)
+        assertTrue(inked(end - 6) && inked(180) && !inked(end + 5))
+        s.editLine("An underlined", { "An" })
+        assertTrue(!inked(110) && !inked(150))
+        assertTrue(s.plainText(0).contains("and the text right below it"))
+    }
+
+    @Test fun numbersThatEndTogetherStillDo() {
+        val s = session(drawnPdf(listOf("1 200,00", "35,50", "7,00", "1 242,50").withIndex().joinToString("\n") { (i, t) ->
+            val width = Font("Helvetica").let { f -> t.sumOf { f.advanceGlyph(f.encodeCharacter(it.code)).toDouble() } * 12 }
+            "BT /F1 12 Tf 72 ${700 - i * 24} Td (Row $i) Tj ET BT /F1 12 Tf ${400 - width} ${700 - i * 24} Td ($t) Tj ET"
+        }))
+        s.editLine("35,50", { "2 435,50" })
+        s.editLine("7,00", { "0" })
+        assertEquals(400f, s.lineOf("2 435,50").rect.x1, 0.6f)
+        assertEquals(400f, s.text.lines(0).single { it.text.trim() == "0" }.rect.x1, 0.6f)
+    }
+
+    @Test fun aCopyOfAPageHasItsNotes() {
+        val s = session(textPdf(listOf("Hello")))
+        s.annotations.addMarkup(0, AnnotKind.HIGHLIGHT, s.search(0, "Hello", SearchOptions()).single().quads, style)
+        s.pages.duplicate(0)
+        val copy = s.annotations.list(1).single()
+        s.annotations.delete(copy.id)
+        assertEquals(1, s.annotations.list(0).size)
+        assertEquals(0, s.annotations.list(1).size)
+    }
+
+    @Test fun whatAScanWasReadAsCannotBeEdited() {
+        val s = session(drawnPdf("BT 3 Tr /F1 12 Tf 72 700 Td (Hidden words) Tj ET BT 0 Tr /F1 12 Tf 72 600 Td (Seen) Tj ET"))
+        assertEquals(listOf("Seen"), s.text.lines(0).map { it.text.trim() })
+        assertTrue(s.plainText(0).contains("Hidden words"))
+    }
+
+    @Test fun nothingIsLostWhenOperatorsStandCloseTogether() {
+        val rows = (1..9).joinToString("") { " T*[(Row $it)-9000(value $it)]TJ" }
+        val s = session(drawnPdf("BT /F1 12 Tf 72 700 Td (The first line of this page) Tj ET BT /F1 12 Tf 72 672 Td 0 -14 TD[(Head)-9000(Values)]TJ$rows ET"))
+        val before = s.lineOf("Row 9").rect.y0
+        s.growParagraph("The first line", " and so many more words that the line has to become two or three of them, which moves everything that stands below it down.")
+        for (i in 1..9) assertTrue("Row $i", s.plainText(0).contains("Row $i") && s.plainText(0).contains("value $i"))
+        // Both columns are printed in one go and stay beside each other.
+        assertTrue(s.lineOf("Row 9").rect.y0 > before + 5)
+        assertEquals(s.lineOf("Row 9").rect.y0, s.lineOf("value 9").rect.y0, 0.1f)
+    }
+
+    @Test fun theRowOfATableGrowsWithItsText() {
+        val cells = (0..2).joinToString("\n") { row -> (0..1).joinToString("\n") { col ->
+            "${if (row == 0) "0.8 0.9 1 rg" else "1 1 0.8 rg"} ${72 + col * 100} ${700 - row * 24} 100 24 re f 0 G ${72 + col * 100} ${700 - row * 24} 100 24 re S BT 0 g /F1 12 Tf ${78 + col * 100} ${708 - row * 24} Td (Cell $row$col) Tj ET"
+        } }
+        val s = session(drawnPdf(cells))
+        val names = listOf("Cell 01", "Cell 10", "Cell 11", "Cell 20", "Cell 21")
+        val before = names.map { s.lineOf(it).rect.y0 }
+        s.growParagraph("Cell 00", " with some more words in it")
+        val own = s.text.lines(0).filter { it.rect.x0 < 150f && it.rect.y0 < s.lineOf("Cell 10").rect.y0 }
+        assertTrue("wraps in its cell", own.size > 1 && own.all { it.rect.x1 < 172f })
+        val moved = names.zip(before) { n, y -> s.lineOf(n).rect.y0 - y }
+        assertEquals(0f, moved[0], 0.01f)
+        assertTrue("$moved", moved[1] > 13f && moved.drop(1).all { abs(it - moved[1]) < 0.01f })
+        // Both cells of the row are filled down to the next one.
+        val y = (s.lineOf("Cell 10").rect.y0 - 10f).toInt()
+        assertEquals(s.pixels(0)[125 * 595 + 165], s.pixels(0)[y * 595 + 165])
+        assertEquals(s.pixels(0)[125 * 595 + 265], s.pixels(0)[y * 595 + 265])
+    }
+
+    @Test fun biggerLettersPushTheLinesBelow() {
+        val s = session(textPdf(listOf("A heading", "The text below it", "and one more line")))
+        val before = s.lineOf("The text").rect.y0
+        s.text.replace(s.lineOf("A heading"), "A heading", StyleOverride(size = 40f))
+        val heading = s.lineOf("A heading")
+        assertEquals(40f, heading.style.size, 0.1f)
+        assertTrue(s.lineOf("The text").rect.y0 > before + 5f)
+        assertTrue(s.lineOf("The text").rect.centerY > heading.rect.y1)
+    }
+
+    @Test fun movedTextInADrawingStaysTheSame() {
+        val s = session(textPdf(listOf("First line", "Second line", "Third line")).let { f ->
+            // The whole page is one drawing, as some programs write it.
+            val pdf = PDFDocument.openDocument(f.path) as PDFDocument
+            val page = pdf.findPage(0)
+            val form = pdf.addStream(com.artifex.mupdf.fitz.Buffer().also { it.writeBytes(page.get("Contents").readStream()) })
+            form.put("Type", pdf.newName("XObject")); form.put("Subtype", pdf.newName("Form"))
+            form.put("BBox", pdf.newArray().also { a -> listOf(0f, 0f, 595f, 842f).forEach(a::push) })
+            form.put("Resources", page.get("Resources"))
+            page.put("Resources", pdf.newDictionary().also { r -> r.put("XObject", pdf.newDictionary().also { it.put("Fm0", form) }) })
+            page.put("Contents", pdf.addStream("q 1 0 0 1 0 0 cm /Fm0 Do Q"))
+            File(dir, "form.pdf").also { pdf.save(it.path, ""); pdf.destroy() }
+        })
+        val before = s.lineOf("Third").rect.y0
+        val line = s.lineOf("Second")
+        s.text.replace(line, "Second line " + "and more words ".repeat(12))
+        assertTrue(s.lineOf("Third").rect.y0 > before + 15f)
+        assertEquals(listOf("First", "Second"), s.plainText(0).split(Regex("\\s+")).filter { it == "First" || it == "Second" })
     }
 
     @Test fun aLongNumberStaysInItsCell() {

@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.engine
 
+import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.LinkDestination
 import com.artifex.mupdf.fitz.PDFDocument
@@ -55,9 +56,28 @@ class PageEditor internal constructor(private val session: PdfSession) {
             listOf("Resources", "MediaBox", "CropBox", "Rotate").forEach { k ->
                 source.getInheritable(k).let { if (!it.isNull) copy.put(k, it) }
             }
-            pdf.insertPage(page + 1, pdf.addIndirect(copy))
+            val home = pdf.addIndirect(copy)
+            // Fields of a form stay out: two with the same name would always have the same value.
+            val notes = source.get("Annots").let { all -> if (all.isArray) List(all.size()) { all.get(it) } else emptyList() }
+                .filter { it.isDictionary && it.get("Subtype").asName() !in setOf("Widget", "Popup") }
+            if (notes.isNotEmpty()) home.put("Annots", pdf.newArray().also { all -> notes.forEach { all.append(copyOf(pdf, it, home)) } })
+            pdf.insertPage(page + 1, home)
         }
         session.dropCaches()
+    }
+
+    /** An annotation like [note] for [page], which can be changed without changing [note]. */
+    private fun copyOf(pdf: PDFDocument, note: PDFObject, page: PDFObject): PDFObject {
+        val copy = pdf.newDictionary()
+        for (key in note.keys()) if (key !in setOf("P", "Popup", "IRT", "NM", "StructParent", "AP")) copy.put(key, note.get(key))
+        copy.put("P", page)
+        val look = note.get("AP").get("N")
+        if (look.isStream) {
+            val stream = pdf.addStream(Buffer().also { it.writeBytes(look.readStream()) })
+            for (key in look.keys()) if (key !in ContentWriter.PACKING) stream.put(key, look.get(key))
+            copy.put("AP", pdf.newDictionary().also { it.put("N", stream) })
+        }
+        return pdf.addIndirect(copy)
     }
 
     /**
@@ -94,7 +114,7 @@ class PageEditor internal constructor(private val session: PdfSession) {
 
     /** Adds recognised words as invisible text, which makes a scan searchable and selectable. */
     fun addTextLayer(layers: Map<Int, List<OcrWord>>) {
-        val path = session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false)
+        val path = session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false, office = false)
         val font = Font(path)
         session.edit("Recognise text") { pdf ->
             var shared: PDFObject? = null

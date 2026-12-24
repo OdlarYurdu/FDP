@@ -9,11 +9,11 @@ import java.io.File
 /** Copies the bundled fonts out of the APK when first needed: MuPDF reads fonts from files only. */
 class BundledFonts(private val context: Context) : FontProvider {
 
-    override fun fontPath(family: FontFamily, bold: Boolean, italic: Boolean): String {
+    override fun fontPath(family: FontFamily, bold: Boolean, italic: Boolean, office: Boolean): String {
         val face = when (family) {
-            FontFamily.SANS -> "Sans"
-            FontFamily.SERIF -> "Serif"
-            FontFamily.MONO -> "Mono"
+            FontFamily.SANS -> if (office) "Carlito" else "LiberationSans"
+            FontFamily.SERIF -> if (office) "Caladea" else "LiberationSerif"
+            FontFamily.MONO -> "LiberationMono"
             FontFamily.MATH -> return context.extractAsset("fonts/STIXTwoMath-Regular.ttf").path
         }
         val style = when {
@@ -22,7 +22,7 @@ class BundledFonts(private val context: Context) : FontProvider {
             italic -> "Italic"
             else -> "Regular"
         }
-        return context.extractAsset("fonts/Liberation$face-$style.ttf").path
+        return context.extractAsset("fonts/$face-$style.ttf").path
     }
 }
 

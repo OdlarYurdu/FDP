@@ -500,7 +500,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
 
     private fun freeTextRect(page: Int, at: PPoint, contents: String, size: Float): PRect {
         val bounds = session.page(page).bounds.toPRect()
-        val font = Font(session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false))
+        val font = Font(session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false, office = false))
         fun box(maxWidth: Float): PRect {
             var widest = 0f
             var lines = 0

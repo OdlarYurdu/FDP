@@ -66,7 +66,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         if (glyphs.isEmpty()) return
         // Text space has y up, page space has y down, so "up" is the direction turned by -90 degrees.
         val m = Affine(direction.x, direction.y, direction.y, -direction.x, origin.x, origin.y).then(toPdf)
-        if (continues && ops.endsWith(END)) ops.setLength(ops.length - END.length) else ops.append("q BT")
+        if (continues && ops.endsWith(END)) ops.setLength(ops.length - END.length) else ops.append("q BT 0 Tc 0 Tw 0 Ts 100 Tz")
         ops.append(" /").append(fontName).append(' ').num(size).append("Tf ")
         if (invisible) {
             ops.append("3 Tr ")
@@ -195,8 +195,8 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         return resources.get(kind)
     }
 
-    private companion object {
-        const val END = " ET Q\n"
+    companion object {
+        private const val END = " ET Q\n"
         /** How a stream is stored, which is not the same for a new one. */
         val PACKING = setOf("Length", "Filter", "DecodeParms")
     }

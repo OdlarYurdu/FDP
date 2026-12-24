@@ -529,7 +529,7 @@ class ReaderModel(
                 }
                 return@launch
             }
-            if (page == null) structureChanged()
+            if (page == null) structureChanged() else resized(page)
             for (p in listOfNotNull(page, too)) pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
             refreshState()
             renderer.refresh()
@@ -574,6 +574,15 @@ class ReaderModel(
         carried = null
         polygon = null
         pending = emptyList()
+    }
+
+    /** A page can get longer to make room for text. */
+    private suspend fun resized(page: Int) {
+        val size = engine { pageSize(page) } ?: return
+        val sizes = pageSizes
+        if (page !in sizes.indices || sizes[page] == size) return
+        pageSizes = sizes.toMutableList().also { it[page] = size }
+        relayout()
     }
 
     private suspend fun structureChanged() {
@@ -1092,7 +1101,7 @@ class ReaderModel(
     /** Makes a Word document out of this one and hands it to [then], which owns it from there on. */
     fun toWord(then: (File) -> Unit) = longTask(R.string.busy_word, cancellable = true) {
         val folder = files.newWorkFile("pictures")
-        WordExport(folder, slides = doc.isSlides).use { export ->
+        WordExport(folder, slides = isSlides).use { export ->
             for (page in 0 until pageCount) {
                 engine { export.add(this, page) }
                 busy = busy?.let { Busy(it.label, (page + 1f) / pageCount, it.cancel) }

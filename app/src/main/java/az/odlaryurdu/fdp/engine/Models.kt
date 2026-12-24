@@ -153,6 +153,8 @@ data class TextStyle(
     val size: Float,
     /** RGB, no alpha. */
     val color: Int,
+    /** Whether it is one of the fonts of Office, which are narrower than others. */
+    val office: Boolean = false,
 )
 
 /** User choices in the text editor. Null keeps what the text already has. */
@@ -183,5 +185,6 @@ data class OcrWord(val text: String, val rect: PRect)
 
 /** Supplies the bundled replacement fonts as files MuPDF can read. */
 fun interface FontProvider {
-    fun fontPath(family: FontFamily, bold: Boolean, italic: Boolean): String
+    /** @param office whether it should be as wide as the fonts of Office, Calibri and Cambria */
+    fun fontPath(family: FontFamily, bold: Boolean, italic: Boolean, office: Boolean): String
 }
