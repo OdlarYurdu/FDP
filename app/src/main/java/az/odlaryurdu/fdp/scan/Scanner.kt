@@ -53,7 +53,7 @@ class Scanner(models: Models) {
         return when (filter) {
             Filter.DOCUMENT -> Page(flat.w, flat.h, cleaner.coloured(flat, ink), null, words)
             Filter.GRAY -> Page(flat.w, flat.h, null, ink, words)
-            else -> Page(flat.w, flat.h, null, ByteArray(ink.size) { (((ink[it].toInt() and 0xff) - 50) * 255 / 155).coerceIn(0, 255).toByte() }, words)
+            else -> Page(flat.w, flat.h, null, cleaner.even(ByteArray(ink.size) { (((ink[it].toInt() and 0xff) - 50) * 255 / 155).coerceIn(0, 255).toByte() }, flat.w, flat.h), words)
         }
     }
 

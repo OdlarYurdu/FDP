@@ -28,3 +28,5 @@ Pages and their "photos" are drawn by `clean/data.py`: random words with Azerbai
 ```bash
 cd scan/clean && python train.py 100 && python export.py n.pt ../../app/src/main/assets/scan/clean.onnx
 ```
+
+The `clean.onnx` in the app is an early state of this training (about 1600 steps). The state after 9261 steps is better on drawn pages, but on 21 photos of real pages it left more grey areas (8.3 % of the page instead of 5.3 %), so it is not used. Compare on real photos before replacing the file.

@@ -115,6 +115,21 @@ class ScannerTest {
         assertEquals(titles, scanner.text.readLines(page(titles)).map { it.text })
     }
 
+    @Test fun greyLettersBecomeBlackAndPicturesStay() {
+        // Letters are strokes on white, at the left black and at the right grey. Below is a grey picture and a faint mark.
+        val w = 480
+        val before = ByteArray(w * 480) { i ->
+            val x = i % w
+            val y = i / w
+            (if (y < 200) (if (x % 12 < 3 && y % 40 < 24) (if (x < w / 2) 0 else 120) else 255) else if (y > 280 && x < 200) 140 else if (y in 380..390 && x in 400..410) 235 else 255).toByte()
+        }
+        val after = Cleaner(models).even(before, w, 480)
+        fun at(p: ByteArray, x: Int, y: Int) = p[y * w + x].toInt() and 0xff
+        assertEquals(120, at(before, 361, 90))
+        assertTrue("grey letters: ${at(after, 361, 90)}", at(after, 361, 90) < 25)
+        for ((x, y) in listOf(1 to 90, 365 to 90, 100 to 400, 405 to 385)) assertEquals("$x $y", at(before, x, y), at(after, x, y))
+    }
+
     @Test fun noticesABlurredPhoto() {
         val blurred = page.shrunk(260).resized(1240, 1754)
         assertTrue(scanner.isBlurred(blurred))

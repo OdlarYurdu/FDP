@@ -1383,7 +1383,8 @@ class UiTest {
         start(Intent(Intent.ACTION_MAIN))
         onMain { app.library.entries.forEach(app::remove) }
         for (name in listOf("Birinci", "İkinci", "Üçüncü", "Dördüncü")) {
-            open(demoFile(), "$name.pdf")
+            // The same content received again would be the same document.
+            open(demoFile().apply { appendText("\n% $name\n") }, "$name.pdf")
             press(R.string.back)
             until("home") { app.screen == Screen.HOME }
         }

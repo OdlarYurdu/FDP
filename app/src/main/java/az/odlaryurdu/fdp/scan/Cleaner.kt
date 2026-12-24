@@ -45,6 +45,59 @@ class Cleaner(private val models: Models) {
         return if (k < n) k else 2 * n - 2 - k
     }
 
+    /** Letters that a shadow has left grey become as black as the others. Pictures and faint marks stay as they are. */
+    fun even(page: ByteArray, w: Int, h: Int): ByteArray {
+        val gw = (w + CELL - 1) / CELL
+        val gh = (h + CELL - 1) / CELL
+        val dark = FloatArray(gw * gh)
+        val white = FloatArray(gw * gh)
+        val counts = IntArray(256)
+        for (gy in 0 until gh) for (gx in 0 until gw) {
+            counts.fill(0)
+            for (y in gy * CELL until min(h, (gy + 1) * CELL)) for (x in gx * CELL until min(w, (gx + 1) * CELL)) counts[page[y * w + x].toInt() and 0xff]++
+            // A few dark dots do not tell how dark the letters are.
+            var left = CELL * CELL / 50
+            var v = 0
+            while (v < 255 && left >= counts[v]) left -= counts[v++]
+            dark[gy * gw + gx] = 1 - v / 255f
+            white[gy * gw + gx] = (230..255).sumOf { counts[it] } / counts.sum().toFloat()
+        }
+        /** The mean of a place and those around it. */
+        fun around(value: (Int) -> Float) = FloatArray(gw * gh) { i ->
+            var sum = 0f
+            for (dy in -1..1) for (dx in -1..1) sum += value((i / gw + dy).coerceIn(0, gh - 1) * gw + (i % gw + dx).coerceIn(0, gw - 1))
+            sum / 9
+        }
+        val squares = around { dark[it] * dark[it] }
+        val sums = around { dark[it] }
+        val letters = FloatArray(gw * gh) { squares[it] / max(sums[it], 1e-3f) }
+        val paper = around { white[it] }
+        val out = page.copyOf()
+        for (y in 0 until h) {
+            val fy = ((y + 0.5f) / CELL - 0.5f).coerceIn(0f, gh - 1f)
+            val y0 = fy.toInt()
+            val y1 = min(y0 + 1, gh - 1)
+            for (x in 0 until w) {
+                val light = page[y * w + x].toInt() and 0xff
+                if (light == 0 || light == 255) continue
+                val fx = ((x + 0.5f) / CELL - 0.5f).coerceIn(0f, gw - 1f)
+                val x0 = fx.toInt()
+                val x1 = min(x0 + 1, gw - 1)
+                fun at(v: FloatArray): Float {
+                    val top = v[y0 * gw + x0] + (v[y0 * gw + x1] - v[y0 * gw + x0]) * (fx - x0)
+                    val low = v[y1 * gw + x0] + (v[y1 * gw + x1] - v[y1 * gw + x0]) * (fx - x0)
+                    return top + (low - top) * (fy - y0)
+                }
+                val m = at(letters)
+                val much = ((m - 0.3f) / 0.2f).coerceIn(0f, 1f) * ((at(paper) - 0.5f) / 0.15f).coerceIn(0f, 1f)
+                if (much == 0f) continue
+                val darker = 1 + much * ((1 / m).coerceIn(1f, 2.5f) - 1)
+                out[y * w + x] = (255 - (255 - light) * darker).toInt().coerceIn(0, 255).toByte()
+            }
+        }
+        return out
+    }
+
     /** The clean page in its colours: [ink] tells how dark everything is, the photo which colour it has. */
     fun coloured(page: Pixels, ink: ByteArray): Pixels {
         val paper = paper(page, ink)
@@ -131,6 +184,9 @@ class Cleaner(private val models: Models) {
     companion object {
         private const val TILE = 640
         private const val EDGE = 64
+
+        /** About the height of a letter. */
+        private const val CELL = 24
         private const val BLACK = 0.03f
         private const val WHITE = 0.95f
     }
