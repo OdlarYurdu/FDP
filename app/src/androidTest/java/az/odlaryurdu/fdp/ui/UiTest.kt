@@ -1067,7 +1067,8 @@ class UiTest {
         assertEquals("Dərs 1 – Akvakultura.pptx" to 6, onMain { model.title to model.pageCount })
         find(By.textStartsWith("Dərs 1 – Akvakultura"))
         shot("46-slides")
-        goTo(4)
+        // The last ones fit on the screen together, so that none of them ever counts as the current one.
+        goTo(3)
         shot("47-slides-charts")
         val uri = onMain { model.uri }
         onMain { app.closeReader() }

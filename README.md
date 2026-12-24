@@ -44,7 +44,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 ## Məhdudiyyətlər
 
 - PDF → Word mətnin rahat redaktəsi üçündür: sətir və səhifə sonları bir qədər sürüşə, mürəkkəb səhifə quruluşu sadələşə bilər. Diaqram və düsturlar şəkil kimi keçir. Skan olunmuş sənəddə əvvəlcə mətn tanınmalıdır.
-- Təqdimatlarda animasiya, keçid və video yoxdur (videonun ilk şəkli görünür); telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. Köhnə .doc və .ppt açılmır.
+- Təqdimatlarda animasiya, keçid və video yoxdur (videonun ilk şəkli görünür); telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .doc və .ppt açılmır.
 - Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; OCR onları axtarılan edir.

@@ -348,6 +348,62 @@ const drawn = [
   ['r = Object.entries(a.files).filter(([, m]) => !m.dir);', 'r = Object.entries(a.files).filter(([name, m]) => !m.dir && !window.fdpFilm(name));'],
   // An equation has a picture beside it for programs that cannot write it. An old web view is one.
   ['function _s(e) {\n  var i;', 'function _s(e) {\n  var i;\n  if (!window.fdpMath()) return;'],
+  // Signs of Wingdings/Symbol in bullets and runs.
+  ['q.textContent = Be + " ";', 'G.bulletChar && (Be = window.fdpSign(Be, G.bulletFont)), q.textContent = Be + " ";'],
+  ['for (const [q, te] of R.runs.entries()) {', 'for (let [q, te] of R.runs.entries()) {\n      te = window.fdpRun(te);'],
+  // Other fonts have these signs wider, and they would touch the text.
+  ['const Oe = G.bulletSizePt ?? de * (G.bulletSizePct ?? 1);', 'const Oe = (G.bulletSizePt ?? de * (G.bulletSizePct ?? 1)) * (G.bulletChar && Be !== G.bulletChar && !/[•▪]/.test(Be) ? 0.8 : 1);'],
+  // Numbers of lists.
+  ['let Be = "";', 'let Be = "";\n    const mine = W && G.bulletNone !== !0 && !G.bulletChar && G.bulletAutoNum ? `${G.bulletAutoNum}:${G.bulletAutoNumStartAt ?? 1}` : "";\n    if (W) for (const k of [...p.keys()]) (k > T || k === T && p.get(k).mine !== mine) && p.delete(k);'],
+  ['const q = `${T}:${G.bulletAutoNum}`, te = G.bulletAutoNumStartAt ?? p.get(q) ?? 1;\n        Be = Ef(G.bulletAutoNum, te), p.set(q, te + 1);', 'const te = p.get(T)?.next ?? G.bulletAutoNumStartAt ?? 1;\n        Be = window.fdpNumber(G.bulletAutoNum, te) ?? Ef(G.bulletAutoNum, te), p.set(T, { mine, next: te + 1 });'],
+  // Border of a picture follows its form.
+  ['const v = m.mode === "orthographic-top-bevel" ? u : void 0;', 'const v = u;\n    u && m.mode !== "orthographic-top-bevel" && (n.style.overflow = "visible", n.style.border = "", n.style.boxSizing = "");'],
+  ['u.style.overflow = (l == null ? void 0 : l.mode) === "orthographic-top-bevel" ? "visible" : "hidden";', 'u.style.overflow = (l == null ? void 0 : l.mode) === "orthographic-top-bevel" || d ? "visible" : "hidden";'],
+  // Tables grow, lines of cells have the usual height, turned cells.
+  ['a.style.width = `${e.size.w}px`, a.style.height = `${e.size.h}px`, a.style.overflow = "hidden";\n  const r = [];', 'a.style.width = `${e.size.w}px`, a.style.height = `${e.size.h}px`;\n  const r = [];'],
+  ['defaultLineHeight: "1",\n          trimOuterParagraphSpacing', 'defaultLineHeight: "1.18",\n          trimOuterParagraphSpacing'],
+  ['const b = _d(e) ? document.createElement("div") : g, $ = _d(e);', 'const turn = k.properties?.attr("vert"), up = turn === "vert270", down = turn === "vert" || turn === "eaVert";\n        const b = _d(e) || up || down ? document.createElement("div") : g, $ = _d(e);\n        (up || down) && Object.assign(b.style, { writingMode: "vertical-rl", display: "inline-block", maxHeight: `${Math.max(h.height - 8, 20)}px`, transform: up ? "rotate(180deg)" : "" });'],
+  // No shrinking of text that PowerPoint lets run over.
+  ['(Ue === "none" || Ue === void 0 && Sd(_)), _t', 'Ue === "none", _t'],
+  ['Xt < 1 ? (I.style.transform ||', 'Xt < 1 && !oe && Xt < 0.8 ? (I.style.overflowX = I.style.overflowY = "visible", I.style.whiteSpace = nt) : Xt < 1 ? (I.style.transform ||'],
+  // Columns.
+  ['Ee === "t" ? I.style.justifyContent = "flex-start"', 'const many = (ae ? ae.numAttr("numCol") : void 0) ?? (fe ? fe.numAttr("numCol") : void 0);\n        many > 1 && !be && (I.dataset.columns = "1", I.style.display = "block", I.style.columnCount = String(many), I.style.columnGap = `${Z((ae ? ae.numAttr("spcCol") : void 0) ?? 0)}px`, I.style.columnFill = "auto");\n        ((ae ? ae.attr("anchorCtr") : void 0) ?? (fe ? fe.attr("anchorCtr") : void 0)) === "1" && !be && (I.dataset.middle = "1");\n        Ee === "t" ? I.style.justifyContent = "flex-start"'],
+  // Text in a shape turned over both ways.
+  ['I.style.transformOrigin = "center center"), e.flipH || e.flipV) {', 'I.style.transformOrigin = "center center"), !!e.flipH !== !!e.flipV) {'],
+  // Inner shadow.
+  ['u.setAttribute("in", "innerBlur"), u.setAttribute("in2", "SourceAlpha"), u.setAttribute("operator", "in")', 'u.setAttribute("in", "SourceAlpha"), u.setAttribute("in2", "innerBlur"), u.setAttribute("operator", "out")'],
+  // Washed out pictures.
+  ['a = (e.numAttr("contrast") ?? 0) / 1e5;\n  if (i === 0', 'a = (e.numAttr("contrast") ?? 0) / 1e5;\n  i === 0.7 && a === -0.7 && (i = 0.5);\n  if (i === 0'],
+  ['function p1(e, t, n) {\n  const i =', 'function p1(e, t, n) {\n  let i ='],
+  ['const p = (c.numAttr("contrast") ?? 0) / 1e5, h = (c.numAttr("bright") ?? 0) / 1e5;', 'const p = (c.numAttr("contrast") ?? 0) / 1e5, washed = (c.numAttr("bright") ?? 0) / 1e5, h = washed === 0.7 && p === -0.7 ? 0.5 : washed;'],
+  // A colour made transparent.
+  ['const b = r.child("biLevel");\n  if', 'const gone = r.child("clrChange");\n  gone.exists() && Te(gone.child("clrTo"), t).alpha === 0 && window.fdpClear(k, Te(gone.child("clrFrom"), t).color);\n  const b = r.child("biLevel");\n  if'],
+  // Labels of bars that make up 100 %.
+  ['return te === 0 || te === null ? "" : Vt(te, f ? "0%" : Le.formatCode ?? Be);', 'const own = f ? ee.values[Re.dataIndex] : te;\n          return own === 0 || own == null ? "" : Vt(own, Le.formatCode ?? Be);'],
+  // Percents of strict files.
+  ['const i = Number(n);\n    return Number.isNaN(i) ? void 0 : i;\n  }\n  /**\n   * Find the first child', 'const i = n.endsWith("%") ? Number(n.slice(0, -1)) * 1e3 : Number(n);\n    return Number.isNaN(i) ? void 0 : i;\n  }\n  /**\n   * Find the first child'],
+  // Words along an arch: whole, in their font.
+  ['k.textContent = i, f.appendChild(k), c.appendChild(f), c;', 'k.textContent = i, f.appendChild(k), c.appendChild(f), window.fdpArch(p, f, k), c;'],
+  // Outer borders of a table style are for its edge only.
+  ['    ["right", "borderRight"]\n  ];\n  s.child("insideH")', `    ["right", "borderRight"]
+  ].filter(([side]) => {
+    const part = t.element?.parentElement?.localName ?? "", row = /Row|H$/.test(part), col = /Col|V$/.test(part);
+    if (/Cell$/.test(part) || i === void 0 || a === void 0) return !0;
+    return side === "top" ? row || i === 0 : side === "bottom" ? row || i + l >= r : side === "left" ? col || a === 0 : col || a + d >= o;
+  });
+  s.child("insideH")`],
+  ['o.length > 0 && f.setAttribute("font-family", si(o))', 'f.setAttribute("font-family", si(o.length ? o : [t.theme.minorFont.latin || "Calibri"]))'],
+  // The picture as a sign of a list: a dot in its place.
+  ['t.child("buNone").exists() && (e.bulletNone', 't.child("buBlip").exists() && (e.bulletChar = "\\u2022", e.bulletFont = void 0, e.bulletAutoNum = void 0, e.bulletNone = !1), t.child("buNone").exists() && (e.bulletNone'],
+  // Text in a pie: the standard itself mixes up two sides.
+  ['r = Mu(a, t, n, i), o = a.textRectangle, l =', 'r = Mu(a, t, n, i), o = a.name === "pie" ? { ...a.textRectangle, top: a.textRectangle.right, right: a.textRectangle.top } : a.textRectangle, l ='],
+  // A series without a colour takes that of its number.
+  ['      colorHex: $,\n      dataPointColors: M,', '      colorHex: $ ?? ((k0) => { const all = hc(t); return all.length && e.localName !== "stockChart" && (k0 > 0 || e.children("ser").length > 1) ? Ry(all[k0 % all.length], k0 % (2 * all.length) < all.length ? 1 : 0.6) : void 0; })(i.child("idx").numAttr("val") ?? n.length),\n      dataPointColors: M,'],
+  // Links to other slides.
+  ['const Q = document.createElement("span"), he = H.hlinkSlideIndex;', 'const Q = document.createElement("a"), he = H.hlinkSlideIndex;\n        Q.href = `#slide${he + 1}`;'],
+  // Plain tables.
+  ['a.push(J("wholeTbl", { textColor: "tx1" }));\n    const r = Ce("tx1", \'alpha val="40000"\');\n    a.push(J("band1H", { fill: r })), a.push(J("band1V", { fill: r }));', 'a.push(J("wholeTbl", { textColor: "tx1" }));'],
+  ['i.push(J("wholeTbl", { borders: a }));\n    const r = Ce("tx1", \'alpha val="20000"\');\n    return i.push(J("band1H", { fill: r })), i.push(J("band1V", { fill: r })), ln(', 'i.push(J("wholeTbl", { borders: a }));\n    return ln('],
 ];
 const redraw = {
   name: 'redraw',

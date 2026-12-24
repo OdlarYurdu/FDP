@@ -1,5 +1,6 @@
 // A PowerPoint presentation, laid out for printing: one slide per sheet. See word.js for how the app and the page talk.
 import './polyfills.js';
+import './signs.js';
 import { soft, tidy } from './charts.js';
 import { drawing } from './drawings.js';
 import { buildPresentation, parseZip, renderSlide, RECOMMENDED_ZIP_LIMITS } from '@aiden0z/pptx-renderer';
@@ -79,6 +80,23 @@ async function redraw(files) {
   }
 }
 
+/** What can be settled only when everything has its place. */
+function settle(place) {
+  // PowerPoint lets the last column run over below. A page would begin another one beside it.
+  for (const box of place.querySelectorAll('[data-columns]')) {
+    const full = box.clientHeight;
+    if (box.scrollWidth > box.clientWidth + 2) Object.assign(box.style, { height: 'auto', bottom: 'auto', minHeight: `${full}px`, columnFill: 'balance', overflow: 'visible' });
+  }
+  for (const text of place.querySelectorAll('[data-arch]')) {
+    const arch = document.getElementById(text.firstChild?.getAttribute('href')?.slice(1) ?? '');
+    const room = (arch?.getTotalLength?.() ?? 0) * 0.98;
+    const long = text.getComputedTextLength();
+    if (room > 0 && long > room) text.setAttribute('font-size', `${(parseFloat(text.getAttribute('font-size')) * room) / long}pt`);
+  }
+}
+
+const ready = (broken = () => {}) => Promise.all([...document.images].map((image) => image.decode().catch(() => broken(image))));
+
 async function open() {
   try {
     const answer = await fetch('document.pptx');
@@ -92,18 +110,25 @@ async function open() {
     if (!slides.length) throw new Error('No slides');
     // PowerPoint allows 56 inches at most.
     if (!(width > 0 && height > 0 && width < 10000 && height < 10000)) throw new Error('Bad size of slides');
+    // Text is measured while it is laid out.
+    await Promise.all(['', 'bold ', 'italic ', 'bold italic '].map((look) => document.fonts.load(`${look}12px Calibri`, 'Əş')));
     const place = document.getElementById('slides');
     const pictures = new Map();
     const waits = [];
-    for (const slide of slides) {
+    for (const [i, slide] of slides.entries()) {
       const sheet = document.createElement('div');
+      sheet.id = `slide${i + 1}`;
       sheet.className = 'slide';
       sheet.style.width = `${width}px`;
       sheet.style.height = `${height}px`;
       place.append(sheet);
       // One slide that cannot be drawn must not take the others with it.
       try {
-        const handle = renderSlide(presentation, slide, { mediaUrlCache: pictures, externalMedia: 'block', pdfjs: false, onNodeError: (id, e) => post('problem', `${id}: ${e?.message ?? e}`) });
+        const handle = renderSlide(presentation, slide, {
+          // Slides can lead to each other. A phone may need its time for the fonts of a presentation.
+          onNavigate: () => {}, embeddedFontLimits: { maxProcessingMs: 5000 },
+          mediaUrlCache: pictures, externalMedia: 'block', pdfjs: false, onNodeError: (id, e) => post('problem', `${id}: ${e?.message ?? e}`),
+        });
         sheet.append(handle.element);
         waits.push(handle.ready);
       } catch (e) {
@@ -115,7 +140,11 @@ async function open() {
     await Promise.allSettled(waits);
     still(place);
     await document.fonts.ready;
-    await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
+    await ready();
+    // Some have been changed meanwhile, see signs.js.
+    // Better nothing than the sign of a broken picture, as for TIFF.
+    await ready((image) => { image.style.visibility = 'hidden'; });
+    settle(place);
     post('print', slides.map(() => [width, height]));
   } catch (e) {
     post('error', String(e?.message ?? e ?? 'unknown'));

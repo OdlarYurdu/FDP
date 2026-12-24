@@ -1,4 +1,4 @@
-A free PDF, Word and PowerPoint reader and editor for Android 12 and newer.
+A free reader and editor of PDF and Word documents for Android 12 and newer. It reads PowerPoint presentations too.
 
 ## What's new
 FDP now reads PowerPoint presentations, puts your signature on any page, and keeps better names.

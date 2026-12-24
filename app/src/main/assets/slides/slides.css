@@ -7,3 +7,9 @@ html, body { margin: 0; background: white; -webkit-print-color-adjust: exact; pr
 .film::before { content: ''; position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: #000a; }
 .film::after { content: ''; position: absolute; left: 50%; top: 50%; margin: -13px -8px; border: solid transparent; border-width: 13px 0 13px 22px; border-left-color: white; }
 .pptx-math math { font-family: 'Cambria Math', math !important; }
+/* Otherwise a line that stands at the lower edge is moved to the next sheet, where nobody sees it. PowerPoint joins no letters. */
+.slide { contain: size; font-variant-ligatures: no-common-ligatures; }
+/* The presentation says itself how a picture is turned. */
+img, image { image-orientation: none; }
+[data-middle] { align-items: center; }
+[data-middle] > div { width: auto !important; }

@@ -8,7 +8,7 @@ const EXTRA = { K: '…', L: '⋯', M: '⋮', O: '⋱', h: 'ℏ', l: 'ℓ', m: '
 /** Letters above 127 may have been read as Windows' western letters. */
 const WESTERN = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
 
-function meaning(char, family) {
+export function meaning(char, family) {
   let code = char.codePointAt(0);
   if (code >= 0xf000 && code <= 0xf0ff) code -= 0xf000;
   if (WESTERN.includes(char)) code = 128 + WESTERN.indexOf(char);
