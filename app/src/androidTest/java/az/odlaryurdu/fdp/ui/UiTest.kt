@@ -1359,11 +1359,16 @@ class UiTest {
         fun undo() = ask("fdp.run('undo'), 1")
         // Some keyboards send a key to delete, others only the wish to change the text, in different ways.
         val problems = mutableListOf<String>()
-        ask("""window.sent = []; for (const t of ['keydown', 'beforeinput', 'input']) document.addEventListener(t, (e) => sent.push([t, e.inputType ?? e.key ?? '', JSON.stringify(e.data ?? null)].join(' ')), true); 1""")
+        ask("""window.sent = []; for (const t of ['keydown', 'compositionstart', 'beforeinput', 'input', 'compositionend']) document.addEventListener(t, (e) => sent.push([t, e.inputType ?? e.key ?? '', JSON.stringify(e.data ?? null)].join(' ')), true);
+            t.now = () => { const s = getSelection(), n = (x) => x?.nodeName ?? ''; return JSON.stringify([sent, t.state().selection.toJSON(), n(s.anchorNode) + s.anchorOffset, n(s.focusNode) + s.focusOffset, n(document.activeElement), t.lines().length, t.lines().slice(0, 24), document.querySelector('.superdoc-page').textContent.slice(0, 40)]); }; 1""")
+        // What was sent and what became of it is kept beside the pictures.
+        val trace = File(shots, "$language-delete.txt").apply { delete() }
+        fun note(what: String) = trace.appendText("$what: ${ask("t.now()")}\n")
         fun erase(selection: String, what: String, gone: String, back: String, caret: Boolean = false) {
             for (way in if (caret) listOf("key", "one letter") else listOf("key", "nothing instead", "as many letters")) {
                 ask("$selection, sent.length = 0, 1")
                 Thread.sleep(800)
+                note("before $what, $way")
                 TestInputMethodManagerWrapper().run {
                     when (way) {
                         "key" -> erase(asKey = true)
@@ -1375,8 +1380,9 @@ class UiTest {
                 try {
                     untilPage("$what, $way", gone, TIMEOUT)
                 } catch (e: AssertionError) {
-                    problems += "${e.message}: ${ask("JSON.stringify([sent, t.lines().slice(0, 40)])")}"
+                    problems += "${e.message}"
                 }
+                note("$what, $way")
                 repeat(5) { if (ask(back) != "true") undo().also { Thread.sleep(800) } }
                 untilPage("not $what, $way", back)
             }
@@ -1393,11 +1399,17 @@ class UiTest {
             // Everything can be deleted, and comes back.
             erase("fdp.touch.editor.view.focus(), fdp.selectAll()", "nothing", "t.lines().join('') === ''", "t.lines().length === $lines && t.cells() === $cells")
             // A word written over everything has each letter once.
-            ask("fdp.touch.editor.view.focus(), fdp.selectAll(), 1")
-            Thread.sleep(500)
-            TestInputMethodManagerWrapper().write("QWZHAMI")
-            untilPage("only that word", "t.lines().join('') === 'QWZHAMI '")
-            undo()
+            ask("fdp.touch.editor.view.focus(), fdp.selectAll(), sent.length = 0, 1")
+            Thread.sleep(800)
+            note("before a word over everything")
+            try {
+                TestInputMethodManagerWrapper().write("QWZHAMI")
+                untilPage("only that word", "t.lines().join('') === 'QWZHAMI '", TIMEOUT)
+            } catch (e: AssertionError) {
+                problems += "${e.message}"
+            }
+            note("a word over everything")
+            repeat(5) { if (ask("t.cells() === $cells") != "true") undo().also { Thread.sleep(800) } }
             untilPage("all the rest", "t.lines().length === $lines && t.cells() === $cells")
         }
         assertEquals("", problems.joinToString("\n"))
