@@ -3,7 +3,7 @@ import { GROUPS } from './elements.js';
 
 const ACCENTS = {
   '\u20D7': ['\\vec', '\\overrightarrow'], '\u20D6': ['\\overleftarrow', '\\overleftarrow'], '\u20E1': ['\\overleftrightarrow', '\\overleftrightarrow'], '\u0302': ['\\hat', '\\widehat'], '\u0303': ['\\tilde', '\\widetilde'],
-  '\u0307': ['\\dot'], '\u0308': ['\\ddot'], '\u20DB': ['\\dddot'], '\u0301': ['\\acute'], '\u0300': ['\\grave'], '\u0306': ['\\breve'], '\u030C': ['\\check'], '\u030A': ['\\mathring'], '\u0304': ['\\bar'], '\u0305': ['\\overline'],
+  '\u0307': ['\\dot'], '\u0308': ['\\ddot'], '\u20DB': ['\\dddot'], '\u20DC': ['\\ddddot'], '\u0332': ['\\underline'], '\u0331': ['\\underline'], '\u0301': ['\\acute'], '\u0300': ['\\grave'], '\u0306': ['\\breve'], '\u030C': ['\\check'], '\u030A': ['\\mathring'], '\u0304': ['\\bar'], '\u0305': ['\\overline'],
   '\u20D1': ['\\vec', '\\overrightarrow'],
 };
 const NARY = {
@@ -50,9 +50,10 @@ export function toLatex(omml, toMathml) {
   const arg = (e, name) => (child(e, name) ? all(child(e, name)) : '').trim();
   const base = (s) => (/^(\\[a-zA-Z]+|[A-Za-z0-9])$/.test(s) ? s : `{${s}}`);
   // A document can hold anything here; what means something to LaTeX must not get into the formula.
-  const fence = (c) => FENCES[c] ?? (/^[^\\{}#$%&_^~\s]$/u.test(c) ? c : '.');
+  const fence = (c) => FENCES[c] ?? (/^[()[\]|]$/.test(c) ? c : null);
 
-  function letters(s, style) {
+  function letters(s, style, cells = false) {
+    if (/[₀-₉]/.test(s)) return s.split(/([₀-₉]+)/).map((part, i) => (i % 2 ? `_{${part.normalize('NFKC')}}` : letters(part, style, cells))).join('');
     let out = '';
     let group = null;
     const flush = () => { if (group) out += `${group.with}{${group.text}}`; group = null; };
@@ -62,7 +63,7 @@ export function toLatex(omml, toMathml) {
       const plain = range ? c.normalize('NFKC') : c;
       const letter = /[\p{L}\d]/u.test(plain);
       const look = range?.[2] || (letter && !(range && !range[2]) && !(/\d/.test(plain) && style === '\\mathrm') ? style : '');
-      const tex = SPACES[plain] ?? ESCAPED[plain] ?? table.get(plain) ?? (NARY[plain] ? `${NARY[plain]} ` : plain);
+      const tex = (cells && plain === '&' ? ' & ' : null) ?? SPACES[plain] ?? ESCAPED[plain] ?? table.get(plain) ?? (NARY[plain] ? `${NARY[plain]} ` : plain);
       if (group && group.with !== look) flush();
       if (look) group = { with: look, text: (group?.text ?? '') + tex };
       else out += tex;
@@ -71,7 +72,8 @@ export function toLatex(omml, toMathml) {
     return out;
   }
 
-  function run(e) {
+  /** cells: the sign & parts the line, as in equations one below the other. */
+  function run(e, cells = false) {
     const s = kids(e).filter((c) => c.name === 'm:t').flatMap((c) => c.elements ?? []).map((t) => t.text ?? '').join('').replace(/\u2061/g, '');
     if (!s) return '';
     const own = child(e, 'rPr');
@@ -83,9 +85,9 @@ export function toLatex(omml, toMathml) {
       if (/^lim.(sup|inf)$/u.test(word)) return `\\lim${word.slice(-3)} `;
       if (!child(own, 'nor') || !/[\s]/.test(s)) return `\\operatorname{${word}}`;
     }
-    if (child(own, 'nor')) return `\\text{${[...s].map((c) => (/[#$%&_{}]/.test(c) ? `\\${c}` : c === '\\' ? '\\backslash' : c)).join('')}}`;
+    if (child(own, 'nor')) return `\\text{${[...s].map((c) => (/[#$%&_{}]/.test(c) ? `\\${c}` : c === '\\' ? '\\backslash ' : c)).join('')}}`;
     const scr = SCRIPTS[get('scr')];
-    return letters(s, scr ?? { p: '\\mathrm', b: '\\mathbf', bi: '\\boldsymbol' }[get('sty')] ?? '');
+    return letters(s, scr ?? { p: '\\mathrm', b: '\\mathbf', bi: '\\boldsymbol' }[get('sty')] ?? '', cells);
   }
 
   const table2 = (m, name) => `\\begin{${name}}${kids(m).filter((r) => r.name === 'm:mr').map((r) => kids(r).filter((c) => c.name === 'm:e').map(all).join(' & ')).join(' \\\\ ')}\\end{${name}}`;
@@ -99,12 +101,19 @@ export function toLatex(omml, toMathml) {
       const name = { '()': 'pmatrix', '[]': 'bmatrix', '||': 'vmatrix', '‖‖': 'Vmatrix', '{}': 'Bmatrix', '{': 'cases' }[open + close];
       if (name) return table2(inner[0], name);
     }
-    if (inner.length === 1 && inner[0].name === 'm:eqArr' && open === '{' && !close) return `\\begin{cases}${lines(inner[0])}\\end{cases}`;
+    if (inner.length === 1 && inner[0].name === 'm:eqArr' && open === '{' && !close) return `\\begin{cases}${lines(inner[0], 1)}\\end{cases}`;
     if (inner.length === 1 && inner[0].name === 'm:f' && setting(inner[0], 'type') === 'noBar' && open === '(' && close === ')') return `\\binom{${arg(inner[0], 'num')}}{${arg(inner[0], 'den')}}`;
-    return `\\left${fence(open)}${parts.map(all).join(`\\middle${fence(setting(e, 'sepChr', '|'))}`)}\\right${fence(close)}`;
+    const between = setting(e, 'sepChr', '|');
+    const [left, right] = [fence(open), fence(close)];
+    // Only some signs can grow with what is between them.
+    if (left === null || right === null) return `${letters(open, '')}${parts.map(all).join(letters(between, ''))}${letters(close, '')}`;
+    return `\\left${left}${parts.map(all).join(fence(between) === null ? letters(between, '') : between ? `\\middle${fence(between)}` : '')}\\right${right}`;
   }
 
-  const lines = (e) => kids(e).filter((c) => c.name === 'm:e').map(all).join(' \\\\ ');
+  const lines = (e, most = Infinity) => kids(e).filter((c) => c.name === 'm:e').map((line) => {
+    let n = 0;
+    return kids(line).map((c) => (c.name === 'm:r' ? run(c, true).replace(/ & /g, (sign) => (++n > most ? '' : sign)) : node(c))).join('');
+  }).join(' \\\\ ');
 
   /** Words and signs under which TeX would put an index. Beside them it is written only with this. */
   const LIMITS = /^\\(lim|limsup|liminf|max|min|sup|inf|det|gcd|Pr|sum|prod|coprod|big[a-z]+)$/;
@@ -125,7 +134,9 @@ export function toLatex(omml, toMathml) {
       case 'm:r': return run(e);
       case 'm:acc': {
         const on = arg(e, 'e');
-        const [one, wide] = ACCENTS[setting(e, 'chr', '\u0302')] ?? ['\\hat'];
+        const sign = setting(e, 'chr', '\u0302') || '\u0302';
+        if (!ACCENTS[sign]) return sign === '\u033F' ? `\\overline{\\overline{${on}}}` : `\\overset{${letters(sign.replace(/\p{M}/gu, ''), '') || '\\cdot '}}{${on}}`;
+        const [one, wide] = ACCENTS[sign];
         return `${wide && !/^(\\[a-zA-Z]+|\\[a-zA-Z]+\{([^{}]|\\[a-zA-Z]+ ?)\}|.)$/u.test(on) ? wide : one}{${on}}`;
       }
       case 'm:bar': return `\\${setting(e, 'pos', 'bot') === 'top' ? 'overline' : 'underline'}{${arg(e, 'e')}}`;

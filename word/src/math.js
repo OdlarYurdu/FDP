@@ -2,7 +2,7 @@
 import './polyfills.js';
 import { toLatex } from './latex.js';
 import { toOmml } from './omml.js';
-import { toDrawing, toMathml, toPicture } from './typeset.js';
+import { apart, toDrawing, toMathml, toPicture } from './typeset.js';
 
 const find = (e, name) => {
   if (e?.name === name) return e;
@@ -34,7 +34,7 @@ function picture(omml, or) {
 const SINK = 0.33;
 
 window.fdpMath = {
-  toDrawing, toMathml, toOmml,
+  apart, toDrawing, toMathml, toOmml,
   toLatex: (omml) => toLatex(omml, toMathml),
   /** The room an equation takes in a line of text. */
   measure(omml, or, text) {

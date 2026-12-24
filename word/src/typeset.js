@@ -6,6 +6,8 @@ import { SVG } from '@mathjax/src/mjs/output/svg.js';
 import { liteAdaptor } from '@mathjax/src/mjs/adaptors/liteAdaptor.js';
 import { RegisterHTMLHandler } from '@mathjax/src/mjs/handlers/html.js';
 import { SerializedMmlVisitor } from '@mathjax/src/mjs/core/MmlTree/SerializedMmlVisitor.js';
+import { RANGES } from '@mathjax/src/mjs/core/MmlTree/OperatorDictionary.js';
+import { TEXCLASS } from '@mathjax/src/mjs/core/MmlTree/MmlNode.js';
 import { STATE } from '@mathjax/src/mjs/core/MathItem.js';
 import '@mathjax/src/mjs/input/tex/base/BaseConfiguration.js';
 import '@mathjax/src/mjs/input/tex/ams/AmsConfiguration.js';
@@ -17,6 +19,17 @@ import '@mathjax/src/mjs/input/tex/configmacros/ConfigMacrosConfiguration.js';
 import { MathJaxStix2Font } from '@mathjax/mathjax-stix2-font/mjs/svg.js';
 import 'fonts-of-mathjax';
 
+/** Signs that the editor writes with names of its own. */
+const SIGNS = {
+  pounds: '£', Coppa: 'Ϙ', coppa: 'ϙ', Sampi: 'Ϡ', sampi: 'ϡ', textbullet: '•', backdoubleprime: '‶', euro: '€', Yup: '⅄', mapsfrom: '↤',
+  lightning: '↯', nvrightarrow: '⇸', leftarrowtriangle: '⇽', rightarrowtriangle: '⇾', leftrightarrowtriangle: '⇿', differencedelta: '∆', Colon: '∷',
+  measeq: '≝', eqdef: '≞', questeq: '≟', nsubset: '⊄', nsupset: '⊅', originalof: '⊶', imageof: '⊷', parallelogram: '▱', boxbar: '◫', Lbag: '⟅',
+  Rbag: '⟆', llbracket: '⟦', rrbracket: '⟧', biconditional: '⟷', longmapsfrom: '⟻', Longmapsfrom: '⟽', Longmapsto: '⟾', nvtwoheadrightarrow: '⤀',
+  Mapsfrom: '⤆', MapsTo: '⤇', nvrightarrowtail: '⤔', twoheadrightarrowtail: '⤖', nvtwoheadrightarrowtail: '⤗', roundimplies: '⥰', boxslash: '⧄',
+  boxbslash: '⧅', boxast: '⧆', boxcircle: '⧇', boxbox: '⧈', fatsemi: '⨟', leftslice: '⪦', rightslice: '⪧', interleave: '⫴', biginterleave: '⫼',
+  sslash: '⫽', talloblong: '⫾',
+};
+
 mathjax.asyncLoad = () => ({});
 mathjax.asyncIsSynchronous = true;
 const adaptor = liteAdaptor();
@@ -26,27 +39,101 @@ const input = new TeX({
   packages: ['base', 'ams', 'newcommand', 'cancel', 'mathtools', 'boldsymbol', 'configmacros'],
   macros: {
     // Names the editor uses that TeX does not know.
-    differentialD: 'd', exponentialE: 'e', imaginaryI: 'i', imaginaryJ: 'j', capitalDifferentialD: 'D', degree: '{}^{\\circ}',
+    ...SIGNS, bm: ['\\boldsymbol{#1}', 1], doubleprime: '{\\prime\\prime}',
+    // As signs only, or they would get more room around them each time.
+    implies: '\\Longrightarrow', impliedby: '\\Longleftarrow', iff: '\\Longleftrightarrow',
+    differentialD: 'd', exponentialE: 'e', imaginaryI: 'i', imaginaryJ: 'j', capitalDifferentialD: 'D', degree: '°', mathbfit: ['\\boldsymbol{#1}', 1],
     R: '\\mathbb{R}', N: '\\mathbb{N}', Z: '\\mathbb{Z}', Q: '\\mathbb{Q}', C: '\\mathbb{C}',
   },
   formatError(_, error) { throw error; },
 });
 const page = mathjax.document('', { InputJax: input, OutputJax: output });
 output.font.loadDynamicFilesSync();
+// Letters of Azerbaijani: ə counted as a sign for something done to its neighbours, and the font has no capital one.
+RANGES.splice(RANGES.findIndex(([, to]) => to > 0x250), 0, [0x250, 0x2AF, TEXCLASS.ORD, 'mi']);
+for (const name of ['normal', 'bold', 'italic', 'bold-italic', '-tex-mathit']) {
+  const chars = output.font.getVariant(name)?.chars;
+  const small = chars?.[0x259];
+  if (!small || chars[0x18F]) continue;
+  const k = 1.42;
+  chars[0x18F] = [small[0] * k, small[1] * k, small[2] * k, { ...small[3], p: small[3]?.p?.replace(/-?\d+(\.\d+)?/g, (n) => Math.round(n * k)) }];
+}
 const mml = new SerializedMmlVisitor();
 
-export const toMathml = (latex, display) => mml.visitTree(page.convert(latex, { display, end: STATE.CONVERT }));
+/** Signs in words, as the editor writes them. */
+const IN_WORDS = {
+  i: 'ı', textasciitilde: '~', textasciicircum: '^', textbackslash: '\\\\', backslash: '\\\\', textbraceleft: '\\{', textbraceright: '\\}', lbrack: '[', rbrack: ']', textasteriskcentered: '*',
+  degree: '°', textdegree: '°', euro: '€', texteuro: '€', textsterling: '£', pounds: '£', ss: 'ß', AA: 'Å', aa: 'å', textbullet: '•', textquotesingle: "'",
+};
+
+/** Where the brace ends that begins at [i]. */
+function closing(s, i) {
+  let depth = 0;
+  for (let k = i; k < s.length; k++) {
+    if (s[k] === '\\') k++;
+    else if (s[k] === '{') depth++;
+    else if (s[k] === '}' && !--depth) return k;
+  }
+  return s.length;
+}
+
+/** MathJax takes words as they stand, also what the editor has to write in another way. */
+function words(latex) {
+  // It would make a name with letters such as ı or ş fall apart.
+  const s = latex.replace(/\\operatorname\{(?:\\mathrm\{((?:[^\\{}]|\\[ij]math ?)+)\}|((?:[^\\{}]|\\[ij]math ?)+))\}/g, (all, a, b) => {
+    const name = (a ?? b).replace(/\\imath ?/g, 'ı').replace(/\\jmath ?/g, 'ȷ');
+    return /[^\x00-\x7F]/.test(name) ? `\\mathop{\\text{${name}}}\\nolimits ` : all;
+  });
+  let out = '';
+  for (let i = 0; ;) {
+    const at = s.indexOf('\\text{', i);
+    if (at < 0) return out + s.slice(i);
+    const end = closing(s, at + 5);
+    out += s.slice(i, at + 6) + s.slice(at + 6, end).replace(/\\([a-zA-Z]+)(?: |\{\})?/g, (all, name) => IN_WORDS[name] ?? all).replace(/\\([%_#&!])/g, '$1');
+    i = end;
+  }
+}
+
+/** When the letter between two indices is deleted, the second one has nothing to stand at. TeX would refuse that. */
+export function apart(latex) {
+  const s = latex.replace(/(?:\^\{(?:\\prime ?)+\}){2,}/g, (m) => `^{${m.replace(/[\^{}]/g, '')}}`);
+  /** What stands at [i], a sign, a command or something in braces, and where it ends. */
+  const one = (i) => {
+    if (s[i] === '{') { const end = closing(s, i); return [`{${apart(s.slice(i + 1, end))}}`, end + 1]; }
+    if (s[i] === '\\') { const m = /^\\(text\{|[a-zA-Z]+\*? ?|[^])/.exec(s.slice(i)); if (!m) return ['', i + 1]; if (m[1] !== 'text{') return [m[0], i + m[0].length]; const end = closing(s, i + 5); return [s.slice(i, end + 1), end + 1]; }
+    const c = String.fromCodePoint(s.codePointAt(i));
+    return [c, i + c.length];
+  };
+  let out = '';
+  let seen = '';
+  for (let i = 0; i < s.length;) {
+    if (s[i] === '_' || s[i] === '^') {
+      if (seen.includes(s[i])) { out += '{}'; seen = ''; }
+      seen += s[i];
+      out += s[i++];
+      if (i >= s.length) return `${out}{}`;
+    } else if (!/^\\(no)?limits|^ /.test(s.slice(i, i + 10))) seen = '';
+    const [text, end] = one(i);
+    out += text;
+    i = end;
+  }
+  return out;
+}
+
+const typeset = (latex, options) => page.convert(words(apart(latex)), options);
+
+export const toMathml = (latex, display) => mml.visitTree(typeset(latex, { display, end: STATE.CONVERT }));
 
 /** An equation as a picture; up and down are its reach from the line of writing, 1000 to the size of the letters. */
 export function toPicture(latex, display) {
-  const svg = adaptor.innerHTML(page.convert(latex, { display, em: 16, ex: 8, containerWidth: 1e7 }));
+  const svg = adaptor.innerHTML(typeset(latex, { display, em: 16, ex: 8, containerWidth: 1e7 }));
   const [, y, width, height] = svg.match(/viewBox="([^"]*)"/)[1].split(/\s+/).map(Number);
   return { svg, width, up: -y, down: height + y };
 }
 
 /** Lines and curves as PDF operators, 1000 units to the size of the letters, y upwards from the line of writing. */
 export function toDrawing(latex, display) {
-  const text = adaptor.innerHTML(page.convert(latex, { display, em: 16, ex: 8, containerWidth: 1e7 }));
+  const text = adaptor.innerHTML(typeset(latex, { display, em: 16, ex: 8, containerWidth: 1e7 }));
   const svg = new DOMParser().parseFromString(text, 'text/html').querySelector('svg');
   const [x, y, width, height] = svg.getAttribute('viewBox').split(/\s+/).map(Number);
   const out = [];

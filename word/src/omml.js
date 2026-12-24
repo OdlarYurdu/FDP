@@ -6,7 +6,7 @@ const NARY = /^[∏-∑∫-∳⋀-⋃⨀-⨆⨌]$/;
 const RELATION = /^[=≠<>≤≥⩽⩾≪≫≈∼≃≅≡≢∝≔≐≜→←⇒⇐⇔↦,;]$/;
 const ACCENTS = {
   '→': '\u20D7', '←': '\u20D6', '↔': '\u20E1', '^': '\u0302', 'ˆ': '\u0302', '~': '\u0303', '˜': '\u0303', '˙': '\u0307', '¨': '\u0308', '\u20DB': '\u20DB', '…': '\u20DB',
-  '´': '\u0301', '`': '\u0300', '˘': '\u0306', 'ˇ': '\u030C', '˚': '\u030A',
+  '\u20DC': '\u20DC', '´': '\u0301', '`': '\u0300', '˘': '\u0306', 'ˇ': '\u030C', '˚': '\u030A',
 };
 const BARS = /^[¯‾―_\u0332\u0305\u00AF]$/;
 const BRACES = /^[⏞⏟⎴⎵⏜⏝]$/;
@@ -52,7 +52,7 @@ function token(e) {
   if (variant?.startsWith('bold')) return run(s, variant === 'bold-italic' ? 'bi' : 'b');
   if (variant === 'italic') return run(s, 'i');
   // Words that are not functions Word knows are kept from being read as signs, such as "div".
-  if (e.localName === 'mi' && /^\p{L}{2,}/u.test(s) && !FUNCTIONS.test(s)) return run(s.replace(/\u2006|\u2009|\u00A0/g, ' '), 'nor');
+  if (e.localName === 'mi' && !ALPHABETS[variant] && /^\p{L}{2,}/u.test(s) && !FUNCTIONS.test(s)) return run(s.replace(/\u2006|\u2009|\u00A0/g, ' '), 'nor');
   const upright = variant || e.localName !== 'mi' || [...s].length > 1;
   return run(s, upright ? 'p' : 'i');
 }
@@ -159,8 +159,19 @@ function stacked(e) {
   return box('limUpp', box('e', box('limLow', box('e', inside(base)) + box('lim', inside(a)))) + box('lim', inside(b)));
 }
 
+/** Equations one below the other; the sign & is where they stand in line. */
+function aligned(rows) {
+  const lines = rows.map((r) => {
+    const cells = r.map((c) => row(kids(c)));
+    while (cells.length > 1 && !cells.at(-1)) cells.pop();
+    return cells;
+  });
+  return box('eqArr', lines.map((cells) => box('e', cells.join(run('&', 'p')))).join(''));
+}
+
 function matrix(e) {
   const rows = kids(e).filter((r) => r.localName === 'mtr' || r.localName === 'mlabeledtr').map(kids);
+  if (/^right left/.test(e.getAttribute('columnalign') ?? '') && e.getAttribute('displaystyle') === 'true') return aligned(rows);
   const count = Math.max(1, ...rows.map((r) => r.length));
   const align = (e.getAttribute('columnalign') ?? '').split(/\s+/).filter(Boolean);
   const columns = Array.from({ length: count }, (_, i) => box('mc', box('mcPr', value('count', 1) + value('mcJc', align[i] ?? align.at(-1) ?? 'center')))).join('');

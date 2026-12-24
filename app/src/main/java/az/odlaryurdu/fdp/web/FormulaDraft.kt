@@ -14,7 +14,9 @@ class FormulaDraft<P : Any>(
 ) {
     /** What is in the editor now. It outlives the editor when the phone is turned. */
     var latex by mutableStateOf(original)
+    /** Whether anything was written. The editor may put the same formula in other words by itself. */
+    var changed = false
 }
 
-/** A finished formula: as a drawing for a PDF page and as an equation for Word. */
-class WrittenFormula(val drawing: Formula, val omml: String)
+/** A finished formula: as a drawing for a PDF page, if it is for one, and as an equation for Word. */
+class WrittenFormula(val drawing: Formula?, val omml: String)

@@ -306,8 +306,10 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val close = { overlay = Overlay.NONE }
     model.formula?.let { draft ->
         FormulaScreen(draft, { model.formula = null }) { written ->
+            if (model.formula !== draft) return@FormulaScreen
             model.formula = null
-            if (written != null) model.setFormula(written.drawing, draft.place) else draft.place?.let(model::deleteAnnot)
+            val drawing = written?.drawing
+            if (drawing != null) model.setFormula(drawing, draft.place) else draft.place?.let(model::deleteAnnot)
         }
     }
     when (overlay) {

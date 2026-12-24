@@ -103,14 +103,22 @@ fun WordScreen(app: AppModel, model: WordModel) {
     when (val phase = model.phase) {
         is WordModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             var leaving by rememberSaveable { mutableStateOf(false) }
-            val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to -> if (to != null) model.save(to, app::closeWord) }
+            val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
+                if (to != null) model.save(to, model.afterSave)
+                model.afterSave = {}
+            }
+            fun saveCopy(then: () -> Unit) {
+                model.afterSave = then
+                saveCopy.launch(model.title.substringBeforeLast('.') + ".docx")
+            }
             BackHandler { if (model.isDirty) leaving = true else app.closeWord() }
             Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
             Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
             Button(model::retry) { Text(stringResource(R.string.try_again)) }
             TextButton({ if (model.isDirty) leaving = true else app.closeWord() }) { Text(stringResource(R.string.back)) }
-            if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeWord) { saveCopy.launch(model.title.substringBeforeLast('.') + ".docx") }
+            if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeWord) { saveCopy(app::closeWord) }
+            NextDialog(app, ::saveCopy)
         }
         else -> Editor(app, model)
     }
@@ -174,13 +182,10 @@ private fun Editor(app: AppModel, model: WordModel) {
         }
     }
     model.formula?.let { draft ->
-        FormulaScreen(draft, { model.formula = null }) { written ->
-            model.formula = null
-            model.setFormula(written?.omml, draft.place)
-        }
+        FormulaScreen(draft, { model.formula = null }, drawn = false) { written -> model.setFormula(draft, written?.omml) }
     }
 
-    if (choosing) Sheet({ choosing = false }, stringResource(R.string.word_save_title)) {
+    if (choosing) Sheet({ choosing = false; model.afterSave = {} }, stringResource(R.string.word_save_title)) {
         ActionRow(Icons.Rounded.Description, stringResource(R.string.word_save_docx), stringResource(R.string.word_save_docx_hint)) { choosing = false; saveWord.launch("$base.docx") }
         ActionRow(Icons.Rounded.PictureAsPdf, stringResource(R.string.word_save_pdf), stringResource(R.string.word_save_pdf_hint)) { choosing = false; savePdf.launch("$base.pdf") }
     }
@@ -192,14 +197,19 @@ private fun Editor(app: AppModel, model: WordModel) {
         AlertDialog(onDismissRequest = {}, title = { Text(stringResource(it)) }, text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
     }
     if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeWord) { save(app::closeWord) }
-    app.openNext?.let { next ->
-        fun go() {
-            app.openNext = null
-            app.closeWord(reopen = false)
-            app.open(next)
-        }
-        UnsavedDialog({ app.openNext = null }, onDiscard = ::go) { save(::go) }
+    NextDialog(app) { save(it) }
+}
+
+/** Another document waits for the end of this one. */
+@Composable
+private fun NextDialog(app: AppModel, save: (then: () -> Unit) -> Unit) {
+    val next = app.openNext ?: return
+    fun go() {
+        app.openNext = null
+        app.closeWord(reopen = false)
+        app.open(next)
     }
+    UnsavedDialog({ app.openNext = null }, onDiscard = ::go) { save(::go) }
 }
 
 @Composable

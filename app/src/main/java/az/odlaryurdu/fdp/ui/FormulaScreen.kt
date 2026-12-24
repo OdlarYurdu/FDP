@@ -24,6 +24,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,9 +56,9 @@ private val LABELS = mapOf(
     "erase" to R.string.delete, "shift" to R.string.key_shift, "text" to R.string.key_text,
 )
 
-/** Writes a formula with the elements of LibreOffice Math. [onDone] gets null when an existing one was emptied. */
+/** Writes a formula with the elements of LibreOffice Math, also as a drawing when it is to be [drawn] on a PDF page. [onDone] gets null when an existing one was emptied. */
 @Composable
-fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, onDone: (WrittenFormula?) -> Unit) {
+fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, drawn: Boolean = true, onDone: (WrittenFormula?) -> Unit) {
     val context = LocalContext.current
     val labels = LABELS.mapValues { stringResource(it.value) }
     val scheme = MaterialTheme.colorScheme
@@ -66,8 +68,10 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, onDone: (WrittenF
     var problem by remember { mutableStateOf<String?>(null) }
     var leaving by remember { mutableStateOf(false) }
 
+    var pages by remember { mutableIntStateOf(0) }
+
     lateinit var page: FormulaPage
-    page = remember {
+    page = remember(pages) {
         fun Color.css() = "#%06x".format(toArgb() and 0xFFFFFF)
         val colors = mapOf(
             "surface" to scheme.surface.css(), "bar" to scheme.surfaceContainer.css(), "key" to (if (scheme.isBlack) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest).css(),
@@ -82,24 +86,30 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, onDone: (WrittenF
                 "state" -> (value as? JSONObject)?.let {
                     draft.latex = it.getString("latex")
                     canUndo = it.getBoolean("undo")
+                    if (canUndo) draft.changed = true
                     canRedo = it.getBoolean("redo")
                     problem = null
                 }
                 "done" -> (value as? JSONObject)?.let { o ->
                     fun number(name: String) = o.getDouble(name).toFloat()
                     runCatching {
-                        WrittenFormula(Formula(o.getString("latex"), number("x"), number("bottom"), number("width"), number("height"), o.getString("ops")), o.getString("omml"))
+                        val drawing = if (drawn) Formula(o.getString("latex"), number("x"), number("bottom"), number("width"), number("height"), o.getString("ops")) else null
+                        WrittenFormula(drawing, o.getString("omml"))
                     }.onSuccess(onDone).onFailure { problem = it.message.orEmpty() }
                 }
                 "failed", "error" -> problem = value?.toString().orEmpty()
-                "gone" -> onClose()
+                // The system has ended the page, or it is too old and never came. What was written goes on in a new one.
+                "gone" -> if (ready) {
+                    ready = false
+                    pages++
+                } else onClose()
             }
         }
     }
     DisposableEffect(page) { onDispose { page.close() } }
 
     fun leave() {
-        if (draft.latex.isNotBlank() && draft.latex != draft.original && canUndo) leaving = true else onClose()
+        if (draft.latex.isNotBlank() && draft.latex != draft.original && draft.changed) leaving = true else onClose()
     }
     BackHandler { leave() }
 
@@ -112,7 +122,14 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, onDone: (WrittenF
                 IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, canRedo) { page.call("redo") }
                 val empty = draft.latex.isBlank()
                 if (draft.place != null && !empty) IconAction(Icons.Rounded.Delete, R.string.formula_delete, ready) { onDone(null) }
-                Button({ if (empty) onDone(null) else page.call("finish") }, Modifier.padding(start = 8.dp), enabled = ready && (!empty || draft.place != null)) {
+                Button({
+                    when {
+                        empty -> onDone(null)
+                        // The editor may put an equation in other words. One that nobody changed stays as it was.
+                        draft.place != null && !draft.changed -> onClose()
+                        else -> page.call("finish", drawn)
+                    }
+                }, Modifier.padding(start = 8.dp), enabled = ready && (!empty || draft.place != null)) {
                     Text(stringResource(if (draft.place == null) R.string.insert else if (empty) R.string.delete else R.string.apply))
                 }
             }
@@ -120,7 +137,7 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, onDone: (WrittenF
                 Text(stringResource(R.string.msg_failed, it), Modifier.fillMaxWidth().padding(16.dp, 6.dp), scheme.error, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             }
             Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
-                AndroidView<WebView>({ page }, Modifier.fillMaxSize().testTag("formula-page"))
+                key(page) { AndroidView<WebView>({ page }, Modifier.fillMaxSize().testTag("formula-page")) }
                 if (!ready && problem == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
             }
         }

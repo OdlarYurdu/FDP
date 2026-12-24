@@ -7,6 +7,8 @@ body { display: flex; flex-direction: column; background: var(--bar); color: var
 /* Room for the caret beside limits: without it the field scrolls a little and cuts off the upper one. */
 #field::part(content) { padding-top: 14px; padding-bottom: 14px; }
 #field::part(menu-toggle), #field::part(virtual-keyboard-toggle) { display: none; }
+/* Where nothing can be selected the editor hears no finger, and the caret would stay where it is. */
+#field { -webkit-user-select: text; user-select: text; touch-action: none; }
 #field { --caret-color: var(--accent); --selection-background-color: color-mix(in srgb, var(--accent) 30%, transparent); --placeholder-color: var(--accent); --contains-highlight-background-color: transparent; }
 #tabs { flex: none; display: flex; overflow-x: auto; scrollbar-width: none; padding: 6px 6px 0; gap: 4px; }
 #tabs::-webkit-scrollbar { display: none; }

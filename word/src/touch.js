@@ -157,7 +157,7 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
     if (!t || t.moved) return;
     e.preventDefault();
     holdColumn();
-    if (t.held) { post('keyboard'); return; }
+    if (t.held) { post('keyboard', true); return; }
     const formula = equationAt(t.target, t.x, t.y);
     if (formula) return finishedAt(Number(formula), (at) => onFormula(at));
     const again = performance.now() - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 24;

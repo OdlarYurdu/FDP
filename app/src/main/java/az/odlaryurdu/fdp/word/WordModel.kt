@@ -116,6 +116,8 @@ class WordModel(
         private set
     /** Cut, copy and paste are shown after a long press. */
     var clipboardMenu by mutableStateOf(false)
+    /** The menu was called where nothing is selected, to paste there. It stays until something else happens. */
+    private var pasting = false
     /** Where the document was last saved, as a Word file or a PDF. */
     var savedAs: Uri? = null
         private set
@@ -153,21 +155,34 @@ class WordModel(
             "ready" -> phase = Phase.Ready
             "state" -> (value as? JSONObject)?.let {
                 state = WordState.of(it)
-                if (!state.selected) clipboardMenu = false
+                if (!state.selected && !pasting) clipboardMenu = false
             }
             "styles" -> (value as? org.json.JSONArray)?.let { a -> styles = List(a.length()) { a.getString(it) } }
-            "hold" -> clipboardMenu = true
+            "hold" -> {
+                pasting = true
+                clipboardMenu = true
+            }
             // A key that is held down asks for the same equation again and again.
-            "formula" -> if (formula == null) (value as? JSONObject)?.let { formula = FormulaDraft(it.getInt("at"), it.getString("latex"), it.optBoolean("start")) }
+            "formula" -> if (formula == null) (value as? JSONObject)?.let {
+                formula = FormulaDraft(it.getInt("at"), it.getString("latex"), it.optBoolean("start"))
+                clipboardMenu = false
+                hideKeyboard()
+            }
             "pages" -> pages = (value as? Int) ?: pages
             "changed" -> {
                 changes = earlier + (value as? Int ?: 0)
                 changedAt = SystemClock.elapsedRealtime()
                 isDirty = true
+                pasting = false
+                if (!state.selected) clipboardMenu = false
             }
             "password" -> phase = Phase.Password(wrong = value == "password-invalid")
             "keyboard" -> {
-                if (state.selected) clipboardMenu = true
+                // The end of a long press leaves its menu open.
+                if (value != true) {
+                    pasting = false
+                    clipboardMenu = state.selected
+                }
                 showKeyboard()
             }
             "saved" -> (value as? JSONObject)?.let {
@@ -222,13 +237,20 @@ class WordModel(
         context.getSystemService(InputMethodManager::class.java).showSoftInput(page, 0)
     }
 
+    private fun hideKeyboard() {
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(page.windowToken, 0)
+    }
+
     fun say(text: Int, vararg args: Any) = messages.trySend(Message(text, *args))
 
     // ---- Editing ------------------------------------------------------------------------------
 
     /** Runs a command of the editor on the selection or at the caret. */
     fun run(command: String, value: String? = null) = page.call("run", command, value)
-    fun setLink(address: String?) = page.call("run", "link", JSONObject().put("href", address ?: JSONObject.NULL))
+    fun setLink(address: String?) {
+        val whole = address?.let(::wholeAddress)
+        page.call("run", "link", JSONObject().put("href", whole ?: JSONObject.NULL)) { if (it == false) say(R.string.msg_failed, whole.orEmpty()) }
+    }
     fun addTable(rows: Int, columns: Int) = page.call("run", "table-insert", JSONObject().put("rows", rows).put("cols", columns))
     fun setStyle(id: String) = page.call("setStyle", id)
     fun undo() = run("undo")
@@ -250,11 +272,18 @@ class WordModel(
 
     fun writeFormula() {
         formula = FormulaDraft()
+        hideKeyboard()
         page.call("prepareMath")
     }
 
-    /** Puts an equation at the caret or in the place of the one at position [at]; none removes that one. */
-    fun setFormula(omml: String?, at: Int?) = page.call("addFormula", omml, at)
+    /** Puts the equation that was written in its place, or takes the old one away when there is none. */
+    fun setFormula(draft: FormulaDraft<Int>, omml: String?) {
+        // Two quick taps must not put it there twice.
+        if (formula !== draft) return
+        formula = null
+        page.requestFocus()
+        page.call("addFormula", omml, draft.place, draft.original.takeIf { draft.place != null })
+    }
 
     // ---- Saving -------------------------------------------------------------------------------
 
@@ -370,6 +399,8 @@ class WordModel(
 
     fun close() {
         scope.cancel()
+        // Whoever waits for a copy need not wait any longer.
+        saved?.completeExceptionally(IOException("The document was closed"))
         page.close()
         source.delete()
     }
@@ -380,4 +411,12 @@ class WordModel(
         const val PAUSE = 4_000L
         const val KEEP_AT_LAST = 300_000L
     }
+}
+
+/** An address as people write it, with all that makes it one. */
+internal fun wholeAddress(text: String): String = when {
+    // Something like "example.com:8080" is no scheme.
+    text.startsWith("#") || Regex("[A-Za-z][A-Za-z0-9+.-]*:(?!\\d).*").matches(text) -> text
+    Regex("[^\\s/@]+@[^\\s/@]+").matches(text) -> "mailto:$text"
+    else -> "https://$text"
 }

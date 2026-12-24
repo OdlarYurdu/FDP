@@ -9,6 +9,7 @@ import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.word.WordPage
+import az.odlaryurdu.fdp.word.WordPasswordException
 import az.odlaryurdu.fdp.word.WordToPdf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,32 @@ class WordTest {
             val text = plainText(0)
             for (word in listOf("Uçuş idarəetmə sistemləri", "Giroskop", "Sensor 8", "işarələnmiş")) assertTrue("$word is missing in $text", word in text)
         }
+    }
+
+    @Test fun asksForThePasswordOfAWordDocument() {
+        val locked = asset("locked.docx")
+        val pdf = File(context.cacheDir, "locked.pdf")
+        for (password in listOf(null, "yanlış")) assertThrows(WordPasswordException::class.java) { runBlocking { WordToPdf.convert(context, locked, pdf, password) } }
+        runBlocking { WordToPdf.convert(context, locked, pdf, "abc123") }
+        inPdf(pdf) { assertTrue(plainText(0).length > 20) }
+    }
+
+    /** SuperDoc says nothing about a file that it cannot read. The user must not wait for minutes. */
+    @Test fun aDamagedDocumentIsRefusedSoon() {
+        val whole = asset("hesabat.docx")
+        val damaged = File(context.cacheDir, "damaged.docx")
+        ZipFile(whole).use { zip ->
+            ZipOutputStream(damaged.outputStream()).use { out ->
+                for (part in zip.entries()) {
+                    val bytes = zip.getInputStream(part).readBytes()
+                    out.putNextEntry(ZipEntry(part.name))
+                    out.write(if (part.name == "word/document.xml") bytes.copyOf(bytes.size / 2) else bytes)
+                    out.closeEntry()
+                }
+            }
+        }
+        val e = assertThrows(IOException::class.java) { runBlocking { withTimeout(60_000) { WordToPdf.convert(context, damaged, File(context.cacheDir, "damaged.pdf")) } } }
+        println("damaged: ${e.message}")
     }
 
     @Test fun turnsAPdfIntoWordAndBack() {

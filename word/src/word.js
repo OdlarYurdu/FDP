@@ -49,7 +49,19 @@ let changes = 0;
 
 const report = (error) => post('error', String(error?.message ?? error ?? 'unknown'));
 window.addEventListener('error', (e) => post('problem', String(e.message)));
-window.addEventListener('unhandledrejection', (e) => post('problem', String(e.reason?.message ?? e.reason)));
+window.addEventListener('unhandledrejection', (e) => {
+  post('problem', String(e.reason?.message ?? e.reason));
+  // SuperDoc says nothing else about a file that it cannot read, and would never be ready.
+  if (doc && !ready && !refused) setTimeout(() => ready || refused || refuse(() => report(e.reason)), 4000);
+});
+
+/** The document was not opened. SuperDoc goes on with an empty one, which must not pass for it. */
+let refused = false;
+function refuse(tell) {
+  refused = true;
+  tell();
+}
+const PASSWORD = { DOCX_PASSWORD_REQUIRED: 'password-required', DOCX_PASSWORD_INVALID: 'password-invalid' };
 
 const LOOKS = ['bold', 'italic', 'underline', 'strikethrough', 'bullet-list', 'numbered-list'];
 const VALUES = ['font-size', 'font-family', 'text-color', 'highlight-color', 'text-align', 'linked-style', 'link'];
@@ -143,10 +155,12 @@ async function open(password) {
     doc = new SuperDoc({
       selector: '#editor', document: data, documentMode: printing ? 'viewing' : 'editing', password: password ?? undefined,
       telemetry: { enabled: false }, user: { name: params.get('author') || 'FDP', email: '' }, fonts, disableContextMenu: true,
-      modules: { comments: false }, trackChanges: { visible: false },
+      // The app asks for passwords itself.
+      modules: { comments: false, surfaces: { passwordPrompt: false } }, trackChanges: { visible: false },
       zoom: { initial: 100 },
       layoutEngineOptions: printing ? { virtualization: { enabled: false } } : undefined,
       onReady: () => {
+        if (refused) return;
         ready = true;
         if (!printing) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
@@ -162,14 +176,19 @@ async function open(password) {
       onPaginationUpdate: ({ totalPages }) => {
         pages = totalPages;
         post('pages', pages);
-        if (!printing) return;
+        if (!printing || refused) return;
         // Fonts and pictures that arrive late move the text again.
         clearTimeout(settle);
         settle = setTimeout(preparePrint, 400);
       },
       onEditorUpdate: () => ready && !printing && post('changed', ++changes),
-      onException: (e) => (e.code === 'password-required' || e.code === 'password-invalid' ? post('password', e.code) : saving ? (failure = e.error) : report(e.error)),
-      onContentError: (e) => report(e.error),
+      onException: (e) => {
+        const locked = PASSWORD[e.code ?? e.error?.code];
+        if (saving) failure = e.error;
+        else if (ready) report(e.error);
+        else if (!refused) refuse(() => (locked ? post('password', locked) : report(e.error)));
+      },
+      onContentError: (e) => (ready ? report(e.error) : refused || refuse(() => report(e.error))),
     });
   } catch (e) {
     report(e);
@@ -193,6 +212,17 @@ function firstSize(e) {
 function setSize(e, half) {
   if (e.name === 'w:rPr') e.elements.push(element('w:sz', [], { 'w:val': String(Math.round(half)) }), element('w:szCs', [], { 'w:val': String(Math.round(half)) }));
   else for (const c of e.elements ?? []) setSize(c, half);
+}
+
+/** The place of an equation that was at [at]. The page may have been loaded again meanwhile, from a slightly older copy. */
+function placeOf(at, latex) {
+  const { doc: text } = touch.editor.state;
+  const is = (node) => /^math/.test(node?.type.name) && window.fdpMath.toLatex(node.attrs.originalXml) === latex;
+  if (at < text.content.size && is(text.nodeAt(at))) return at;
+  let found = null;
+  text.descendants((node, pos) => { if ((found == null || Math.abs(pos - at) < Math.abs(found - at)) && is(node)) found = pos; });
+  if (found == null) throw new Error('The equation is gone');
+  return found;
 }
 
 /** Opens the equation at the position [at], with the caret at its end or its beginning. */
@@ -321,13 +351,14 @@ window.fdp = {
   },
   /**
    * Puts an equation at the caret, or in the place of the one at the position [at], which is removed when there is no
-   * new one. In an empty paragraph it stands by itself and is drawn large, as Word does.
+   * new one; [original] is how it was. In an empty paragraph it stands by itself and is drawn large, as Word does.
    */
-  async addFormula(xml, at) {
+  async addFormula(xml, at, original) {
     try {
       await loadMath();
       const { view } = touch.editor;
       const { state } = view;
+      if (at != null && original != null) at = placeOf(at, original);
       const old = at == null ? null : state.doc.nodeAt(at);
       if (at != null && !/^math/.test(old?.type.name)) throw new Error('The equation is gone');
       const tr = state.tr;
