@@ -11,17 +11,11 @@ internal class GlyphNames {
 
     /** Reads the fonts of [page] for which [wanted] says so; those already known are not read again. */
     fun read(page: PDFObject, wanted: (String) -> Boolean) {
-        visit(page.getInheritable("Resources"), wanted, 0)
+        for (resources in page.getInheritable("Resources").withForms()) resources.get("Font").values().forEach { font(it, wanted) }
     }
 
     /** Name of glyph [glyph] of the font called [font], or null. */
     fun of(font: String, glyph: Int): String? = known[font]?.getOrNull(glyph)
-
-    private fun visit(resources: PDFObject?, wanted: (String) -> Boolean, depth: Int) {
-        if (resources == null || !resources.isDictionary || depth > 4) return
-        resources.get("Font").values().forEach { font(it, wanted) }
-        resources.get("XObject").values().take(200).forEach { if (it.get("Subtype").asName() == "Form") visit(it.get("Resources"), wanted, depth + 1) }
-    }
 
     private fun font(font: PDFObject, wanted: (String) -> Boolean) {
         val descriptor = font.get("FontDescriptor")

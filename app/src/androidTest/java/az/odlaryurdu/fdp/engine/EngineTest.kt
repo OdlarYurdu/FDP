@@ -420,6 +420,65 @@ class EngineTest {
         assertTrue(Regex("A line\\s+changed\\s+The end").containsMatchIn(s.plainText(0)))
     }
 
+    /** Many programs spread the text of a page over several streams. */
+    @Test fun addedWordsStayInTheirLine() {
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
+        val page = pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, "")
+        val parts = pdf.newArray()
+        listOf("q BT /F1 14 Tf 72 700 Td (The title) Tj", "ET BT /F1 14 Tf 72 640 Td (The text) Tj ET", "BT /F1 14 Tf 72 600 Td (The end) Tj ET Q").forEach { parts.append(pdf.addStream(it)) }
+        page.put("Contents", parts)
+        pdf.insertPage(-1, page)
+        val file = File(dir, "parts.pdf").also { pdf.save(it.path, "") }
+        pdf.destroy()
+        val s = session(file)
+        s.editLine("title", { "$it of all" })
+        s.editLine("The text", { "$it here" })
+        assertEquals(listOf("The title of all", "The text here", "The end"), s.text.lines(0).map { it.text.trim() })
+    }
+
+    @Test fun theNextCellStaysWhenTextGetsShorter() {
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
+        val body = listOf("The" to 72, "cat" to 110, "sat" to 143).joinToString("\n") { (t, x) -> "BT /F1 14 Tf $x 700 Td ($t) Tj ET" }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, body))
+        val file = File(dir, "row.pdf").also { pdf.save(it.path, "") }
+        pdf.destroy()
+        val s = session(file)
+        fun left() = s.search(0, "cat", SearchOptions()).single().quads.minOf { it.ul.x }
+        assertEquals(listOf("The", "cat", "sat"), s.text.lines(0).map { it.text.trim() })
+        val before = left()
+        s.editLine("The", { it.replace("The", "A") })
+        assertEquals(before, left(), 0.01f)
+        s.editLine("A", { it.replace("A", "") })
+        assertEquals(before, left(), 0.01f)
+    }
+
+    /** Some programs put whole pages into a drawing, and the same drawing can be on several pages. */
+    @Test fun textWithinADrawingStaysInItsPlace() {
+        val pdf = PDFDocument()
+        val fonts = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
+        val form = pdf.addStream("BT /F1 14 Tf 72 700 Td (One good title) Tj 0 -60 Td (The text) Tj 0 -40 Td (The end) Tj ET")
+        form.put("Type", pdf.newName("XObject"))
+        form.put("Subtype", pdf.newName("Form"))
+        form.put("BBox", pdf.newArray().apply { listOf(0, 0, 595, 842).forEach { append(pdf.newInteger(it)) } })
+        form.put("Resources", fonts)
+        repeat(2) {
+            val res = pdf.newDictionary().apply { put("XObject", pdf.newDictionary().apply { put("Fm0", form) }) }
+            pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, "q 0.9 0 0 0.9 10 20 cm /Fm0 Do Q"))
+        }
+        val file = File(dir, "drawing.pdf").also { pdf.save(it.path, "") }
+        pdf.destroy()
+        val s = session(file)
+        val other = s.pixels(1)
+        s.editLine("title", { it.replace("good", "excellent") })
+        s.editLine("The text", { "$it here" })
+        val after = s.savedCopy()
+        assertEquals(listOf("One excellent title", "The text here", "The end"), after.text.lines(0).map { it.text.trim() })
+        assertEquals(listOf("One good title", "The text", "The end"), after.text.lines(1).map { it.text.trim() })
+        assertArrayEquals(other, after.pixels(1))
+    }
+
     @Test fun deletesLineAndAppliesStyle() {
         val s = session(textPdf(listOf("Keep me", "Delete me", "Style me")))
         s.editLine("Delete", { "" })

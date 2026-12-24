@@ -34,7 +34,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         }
         // A Type 1 program inside a CID font is not valid PDF.
         if (descriptor.get("FontFile2").isNull && descriptor.get("FontFile3").isNull) return null
-        val name = generateSequence(1) { it + 1 }.map { "FDP$it" }.first { fonts.get(it).isNull }
+        val name = freeNames.next()
         fonts.put(name, ref)
         fontNames[font] = name
         if (letters.isNotEmpty()) meanings[name] = HashMap(letters)
@@ -43,8 +43,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
 
     /** Makes a font that is already in the document available on the page as it is, and returns its resource name. */
     fun share(reference: PDFObject): String = shared.getOrPut(reference.toString()) {
-        val fonts = resourceDictionary("Font")
-        generateSequence(1) { it + 1 }.map { "FDP$it" }.first { fonts.get(it).isNull }.also { fonts.put(it, reference) }
+        freeNames.next().also { resourceDictionary("Font").put(it, reference) }
     }
 
     /** Notes that [glyph] of the font [name] was written for [letters], which are several in a ligature. */
@@ -96,8 +95,9 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         ops.append("h f Q\n")
     }
 
-    /** Puts everything written so far at [slot] of the page's single content stream. */
-    fun commitAt(slot: ContentStream.Slot, stream: ByteArray) {
+    /** Puts everything written so far at [slot], in the page's content stream or in that of a drawing within it. */
+    fun commitAt(slot: ContentStream.Slot) {
+        val stream = slot.bytes
         if (ops.isEmpty()) return
         explainFonts()
         val body = StringBuilder()
@@ -113,8 +113,36 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         out.writeBytesFrom(stream, 0, slot.offset)
         out.writeBytes(body.toString().toByteArray(Charsets.ISO_8859_1))
         out.writeBytesFrom(stream, slot.offset, stream.size - slot.offset)
-        pageObject.put("Contents", pdf.addStream(out))
+        if (slot.path.isEmpty()) pageObject.put("Contents", pdf.addStream(out))
+        else {
+            // The drawing may stand on other pages too, so this page gets one of its own.
+            val old = pageObject.getInheritable("Resources")
+            pageObject.put("Resources", changed(old, slot.path, out, old.get("Font")))
+        }
         ops.clear()
+    }
+
+    /** A copy of [resources] in which the drawing at the end of [path] has the content [stream] and knows the new [fonts]. */
+    private fun changed(resources: PDFObject, path: List<String>, stream: Buffer, fonts: PDFObject): PDFObject {
+        val drawings = copy(resources.get("XObject"))
+        val old = drawings.get(path[0])
+        val form = pdf.addStream(if (path.size == 1) stream else Buffer().also { it.writeBytes(old.readStream()) })
+        for (key in old.keys()) if (key !in PACKING) form.put(key, old.get(key))
+        form.put("Resources", if (path.size > 1) changed(old.get("Resources"), path.drop(1), stream, fonts) else copy(old.get("Resources")).also { own ->
+            val known = copy(own.get("Font"))
+            for (name in fontNames.values + shared.values) known.put(name, fonts.get(name))
+            own.put("Font", known)
+        })
+        drawings.put(path[0], form)
+        return copy(resources).also { it.put("XObject", drawings) }
+    }
+
+    private fun copy(dictionary: PDFObject): PDFObject = pdf.newDictionary().also { new -> for (key in dictionary.keys()) new.put(key, dictionary.get(key)) }
+
+    /** Names no font has yet, neither on the page nor in a drawing within it. */
+    private val freeNames by lazy {
+        val taken = pageObject.getInheritable("Resources").withForms().flatMapTo(HashSet()) { it.get("Font").keys() }
+        generateSequence(1) { it + 1 }.map { "FDP$it" }.filter { it !in taken }.iterator()
     }
 
     /** Appends everything written so far to the page. */
@@ -167,6 +195,8 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
 
     private companion object {
         const val END = " ET Q\n"
+        /** How a stream is stored, which is not the same for a new one. */
+        val PACKING = setOf("Length", "Filter", "DecodeParms")
     }
 
     private fun StringBuilder.num(v: Float): StringBuilder {

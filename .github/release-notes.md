@@ -12,6 +12,8 @@ Formulas in textbooks and scientific papers survive both ways of editing.
 - Letters such as fi and fl and those of the font of the document are used again instead of similar ones.
 - Letters of the next line no longer vanish when a tall sign above them is changed.
 - Edited words on a coloured background no longer disappear behind the colour.
+- Edited lines stay whole for search, copy and the next edit, also in files that keep a page in several parts.
+- When text gets shorter, the next cell of a table stays where it is.
 - Words with “ə” that the document prints with a second font are one line again and can be edited as a whole.
 
 **Like in Word**

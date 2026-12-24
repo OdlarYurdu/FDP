@@ -274,7 +274,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     /** What goes on right behind a line, like the integral or the fraction after an equals sign. */
-    private class Followers(val lines: List<Line>, val rules: List<PRect>, val right: Float) {
+    private class Followers(val lines: List<Line>, val rules: List<PRect>, val right: Float, val gap: Float) {
         val isEmpty get() = lines.isEmpty()
     }
 
@@ -296,7 +296,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             l.fraction?.let { bars += it }
             right = maxOf(right, l.right, l.fraction?.x1 ?: 0f)
         }
-        return Followers(all.filter { it in found }, bars.toList(), right)
+        return Followers(all.filter { it in found }, bars.toList(), right, (found.minOfOrNull { it.fraction?.x0 ?: it.left } ?: line.right) - line.right)
     }
 
     /**
@@ -307,7 +307,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         class Part(val line: Line, val old: List<Glyph>, val prefix: Int, val chars: List<StyledChar>) {
             val start = if (prefix < old.size) onLine(old[prefix], line.direction) else endOf(old.last { !it.isMark }, line.direction)
             val spaces = chars.dropLastWhile { it.c == 32 }.count { it.c == 32 }
-            var followers = Followers(emptyList(), emptyList(), line.right)
+            var followers = Followers(emptyList(), emptyList(), line.right, 0f)
             var moved = emptyList<Pair<Line, List<StyledChar>>>()
             var limit = 0f
 
@@ -316,6 +316,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 val width = chars.dropLastWhile { it.c == 32 }.sumOf { advance(it, fonts).toDouble() }.toFloat()
                 val change = start.x + width - line.right
                 val room = limit - followers.right
+                // What stands further away than a word, like the next cell of a table, does not move up.
+                if (change < 0 && (followers.gap > line.size * 0.5f || prefix == 0 && chars.all { it.c == 32 })) return Triple(0f, 1f, 0f)
                 if (moved.isNotEmpty() && change <= maxOf(0f, room)) return Triple(0f, 1f, change)
                 val most = line.right + maxOf(0f, if (moved.isNotEmpty() || followers.isEmpty) room else 0f)
                 val excess = start.x + width - most
@@ -1220,14 +1222,14 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 val placed = (if (chars.isEmpty()) emptyList() else layout(shapes(letters))) +
                     (if (backLetters == null) emptyList() else shapes(backLetters).let { fonts -> back.filter { it.second[0].origin !in spared }.flatMap { (dir, hit, chars) -> place(fonts, chars, onLine(hit[0], dir), dir) } })
                 val slot = findSlot(pdfPage, before?.let(toPdf::apply), placed.flatMap { it.corners }.map(toPdf::apply))
-                val transform = if (slot == null) toPdf else toPdf.then(slot.first.ctm.inverted())
+                val transform = if (slot == null) toPdf else toPdf.then(slot.ctm.inverted())
                 placed.forEach {
                     when (it) {
                         is Placement -> writer.text(it.shape.resource, it.glyphs, it.size, it.at, it.dir, transform, it.color, gaps = it.gaps, narrow = it.shape.narrow, continues = true)
                         is Stripe -> writer.area(it.corners, transform, it.color)
                     }
                 }
-                if (slot == null) writer.commit() else writer.commitAt(slot.first, slot.second)
+                if (slot == null) writer.commit() else writer.commitAt(slot)
             }
             session.reloadPage(page)
         }
@@ -1244,13 +1246,31 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     /** Where in the page's operators the new text goes; null when that is unclear or would cut off [corners]. */
-    private fun findSlot(page: PDFPage, before: PPoint?, corners: List<PPoint>): Pair<ContentStream.Slot, ByteArray>? {
+    private fun findSlot(page: PDFPage, before: PPoint?, corners: List<PPoint>): ContentStream.Slot? {
         val contents = page.`object`.get("Contents")
-        if (!contents.isStream) return null
-        val bytes = contents.readStream()
-        val slot = ContentStream(bytes).slotAfter(before, PRect.bounding(corners)) ?: return null
-        val clip = slot.clip?.inset(-1f) ?: return slot to bytes
-        return if (corners.all(clip::contains)) slot to bytes else null
+        // The operators can be spread over several streams. They are one text all the same, and become one here.
+        val parts = if (contents.isArray) List(contents.size()) { contents.get(it) } else listOf(contents)
+        if (parts.isEmpty() || parts.any { !it.isStream }) return null
+        val bytes = parts.map { it.readStream() }.reduce { all, next -> all + '\n'.code.toByte() + next }
+        val resources = page.`object`.getInheritable("Resources")
+        val slot = ContentStream(bytes).slotAfter(before, PRect.bounding(corners), forms(resources)) ?: return null
+        val clip = slot.clip?.inset(-1f) ?: return slot
+        return slot.takeIf { corners.all(clip::contains) }
+    }
+
+    /** The drawings named in [resources]. One without resources of its own is left alone, for it is not clear what its names mean. */
+    private fun forms(resources: PDFObject?): (String) -> ContentStream.Form? = { name ->
+        val form = resources?.get("XObject")?.get(name)
+        if (form == null || !form.isStream || !form.isIndirect || form.get("Subtype").asName() != "Form" || !form.get("Resources").isDictionary) null
+        else {
+            fun numbers(key: String, count: Int) = form.get(key).takeIf { it.isArray && it.size() == count }?.let { a -> List(count) { a.get(it).asFloat() } }
+            ContentStream.Form(
+                form.readStream(),
+                numbers("Matrix", 6)?.let { (a, b, c, d) -> form.get("Matrix").let { m -> Affine(a, b, c, d, m.get(4).asFloat(), m.get(5).asFloat()) } } ?: Affine(1f, 0f, 0f, 1f, 0f, 0f),
+                numbers("BBox", 4)?.let { (x0, y0, x1, y1) -> PRect(minOf(x0, x1), minOf(y0, y1), maxOf(x0, x1), maxOf(y0, y1)) },
+                forms(form.get("Resources")),
+            )
+        }
     }
 
     private val bundledFonts = HashMap<String, Font>()

@@ -13,8 +13,22 @@ internal class ContentStream(private val bytes: ByteArray) {
      * @property offset where to insert, in bytes
      * @property ctm transform in force there, from local to default user space
      * @property resume text matrix to restore when the place is inside a text object, null outside one
+     * @property bytes the operators [offset] counts in
+     * @property path names of the drawings to go into, from the page on; empty for the page itself
      */
-    class Slot(val offset: Int, val ctm: Affine, val resume: Affine?, val clip: PRect?)
+    class Slot(val offset: Int, val ctm: Affine, val resume: Affine?, val clip: PRect?, val bytes: ByteArray, val path: List<String>)
+
+    /** A drawing within the page. Some programs put whole pages into one. [box] is what can be seen of it. */
+    class Form(val bytes: ByteArray, val matrix: Affine, val box: PRect?, val forms: (String) -> Form?)
+
+    private class Name(val text: String)
+
+    /** The best slot so far and how far the text before it begins from the anchor. */
+    private class Search(val anchor: PPoint?, val area: PRect?) {
+        var best: Slot? = null
+        var distance = Float.MAX_VALUE
+        var drawings = 0
+    }
 
     private class State(var ctm: Affine, var leading: Float, var clip: PRect?, var clipUnknown: Boolean) {
         fun copy() = State(ctm, leading, clip, clipUnknown)
@@ -25,15 +39,21 @@ internal class ContentStream(private val bytes: ByteArray) {
      * With a null [anchor], the slot in front of the first text. All in default user space.
      * @param area where the new text will stand; what is painted there before the next text, like the colour
      *   behind marked words, comes before the slot
+     * @param forms finds the drawings of the page by name; they are only searched when the text is not in the page itself
      */
-    fun slotAfter(anchor: PPoint?, area: PRect? = null): Slot? {
-        var state = State(IDENTITY, 0f, null, false)
+    fun slotAfter(anchor: PPoint?, area: PRect? = null, forms: ((String) -> Form?)? = null): Slot? {
+        fun search(forms: ((String) -> Form?)?) = Search(anchor, area).also { scan(it, State(IDENTITY, 0f, null, false), forms, emptyList()) }.best
+        return search(null) ?: forms?.let(::search)
+    }
+
+    private fun scan(search: Search, start: State, forms: ((String) -> Form?)?, path: List<String>) {
+        val anchor = search.anchor
+        val area = search.area
+        var state = start
         val stack = ArrayDeque<State>()
         val operands = ArrayList<Any?>()
         var lineMatrix = IDENTITY
         var inText = false
-        var best: Slot? = null
-        var bestDistance = Float.MAX_VALUE
         // The text last drawn is a match, and the slot is wherever the next positioning operator starts.
         var pending = false
         // No other text has come since the slot was found.
@@ -48,7 +68,7 @@ internal class ContentStream(private val bytes: ByteArray) {
             painted = painted?.let { PRect(minOf(it.x0, p.x), minOf(it.y0, p.y), maxOf(it.x1, p.x), maxOf(it.y1, p.y)) } ?: PRect(p.x, p.y, p.x, p.y)
         }
 
-        fun slot(at: Int) = if (state.clipUnknown) null else Slot(at, state.ctm, if (inText) lineMatrix else null, state.clip)
+        fun slot(at: Int) = if (state.clipUnknown) null else Slot(at, state.ctm, if (inText) lineMatrix else null, state.clip, bytes, path)
 
         val reader = Reader()
         while (true) {
@@ -61,8 +81,8 @@ internal class ContentStream(private val bytes: ByteArray) {
             fun num(i: Int) = operands.getOrNull(i) as? Float ?: 0f
             val opStart = reader.operandStart.takeIf { operands.isNotEmpty() } ?: start
             if (pending && token.name in MOVES) {
-                best = slot(opStart)
-                fresh = best != null
+                search.best = slot(opStart)
+                fresh = search.best != null
                 pending = false
             }
             when (token.name) {
@@ -92,15 +112,34 @@ internal class ContentStream(private val bytes: ByteArray) {
                     clipNext = false
                     pendingPath = null
                     pathIsRect = true
-                    if (fresh && !inText && token.name in FILLS && area != null && painted?.intersects(area) == true) slot(reader.at)?.let { best = it }
+                    if (fresh && !inText && token.name in FILLS && area != null && painted?.intersects(area) == true) slot(reader.at)?.let { search.best = it }
                     painted = null
                 }
                 "BT" -> {
-                    if (anchor == null) return slot(start)
+                    if (anchor == null) {
+                        search.best = slot(start)
+                        return
+                    }
                     inText = true
                     lineMatrix = IDENTITY
                 }
                 "ET" -> inText = false
+                "Do" -> {
+                    val name = (operands.lastOrNull() as? Name)?.text
+                    val form = if (forms == null || name == null || path.size >= DEEPEST || search.drawings >= MOST_DRAWINGS) null else forms(name)
+                    if (form != null) {
+                        search.drawings++
+                        val within = state.copy()
+                        within.ctm = form.matrix.then(state.ctm)
+                        form.box?.let { b ->
+                            val seen = PRect.bounding(listOf(PPoint(b.x0, b.y0), PPoint(b.x1, b.y0), PPoint(b.x0, b.y1), PPoint(b.x1, b.y1)).map(within.ctm::apply))
+                            within.clip = state.clip?.let { PRect(maxOf(it.x0, seen.x0), maxOf(it.y0, seen.y0), minOf(it.x1, seen.x1), minOf(it.y1, seen.y1)) } ?: seen
+                        }
+                        fresh = false
+                        ContentStream(form.bytes).scan(search, within, form.forms, path + name!!)
+                        if (anchor == null && search.best != null) return
+                    }
+                }
                 "TL" -> state.leading = num(0)
                 "Tm" -> lineMatrix = Affine(num(0), num(1), num(2), num(3), num(4), num(5))
                 "Td", "TD" -> {
@@ -116,9 +155,9 @@ internal class ContentStream(private val bytes: ByteArray) {
                 val length = kotlin.math.hypot(local.a, local.b).coerceAtLeast(1e-6f)
                 val along = ((anchor.x - origin.x) * local.a + (anchor.y - origin.y) * local.b) / length
                 val across = kotlin.math.abs(((anchor.x - origin.x) * local.b - (anchor.y - origin.y) * local.a) / length)
-                if (across < BASELINE_TOLERANCE && along > -BASELINE_TOLERANCE && along <= bestDistance + 0.01f) {
+                if (across < BASELINE_TOLERANCE && along > -BASELINE_TOLERANCE && along <= search.distance + 0.01f) {
                     // An accent can begin a little behind its letter. The letter comes later and is the one that counts.
-                    bestDistance = along.coerceAtLeast(0f)
+                    search.distance = along.coerceAtLeast(0f)
                     pending = true
                 } else {
                     // Belongs to something else; a slot found so far stays where it is.
@@ -127,7 +166,6 @@ internal class ContentStream(private val bytes: ByteArray) {
             }
             operands.clear()
         }
-        return best
     }
 
     private class Operator(val name: String)
@@ -160,7 +198,10 @@ internal class ContentStream(private val bytes: ByteArray) {
                 '(' -> skipString()
                 '<' -> if (peek(1) == '<') skipNested('<', '>') else while (pos < bytes.size && bytes[pos++].toInt() != '>'.code) Unit
                 '[' -> skipArray()
-                '/' -> { pos++; word() }
+                '/' -> {
+                    pos++
+                    return Name(word())
+                }
                 else -> {
                     val from = pos
                     val w = word()
@@ -240,6 +281,8 @@ internal class ContentStream(private val bytes: ByteArray) {
         /** Marks an operand whose value does not matter. */
         val OTHER = Any()
         val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
+        const val DEEPEST = 4
+        const val MOST_DRAWINGS = 60
         const val BASELINE_TOLERANCE = 0.75f
         const val DELIMITERS = "()<>[]{}/%"
         val SPACES = setOf(0, 9, 10, 12, 13, 32)

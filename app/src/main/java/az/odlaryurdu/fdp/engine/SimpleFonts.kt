@@ -18,10 +18,9 @@ internal class SimpleFonts(page: PDFObject) {
     /** By name. LaTeX uses one font file with several sets of codes. */
     private val fonts = HashMap<String, ArrayList<PDFObject>>()
 
-    init { visit(page.getInheritable("Resources"), 0) }
+    init { page.getInheritable("Resources").withForms().forEach(::read) }
 
-    private fun visit(resources: PDFObject?, depth: Int) {
-        if (resources == null || !resources.isDictionary || depth > 4) return
+    private fun read(resources: PDFObject) {
         resources.get("Font").values().forEach { font ->
             val descriptor = font.get("FontDescriptor")
             if (!descriptor.get("FontFile").isStream) return@forEach
@@ -29,7 +28,6 @@ internal class SimpleFonts(page: PDFObject) {
             val all = fonts.getOrPut(name) { ArrayList(1) }
             if (all.none { it.toString() == font.toString() }) all.add(font)
         }
-        resources.get("XObject").values().take(200).forEach { if (it.get("Subtype").asName() == "Form") visit(it.get("Resources"), depth + 1) }
     }
 
     /** Whether [font] is of this kind, so that nothing else can be done with it. */
@@ -67,5 +65,24 @@ internal class SimpleFonts(page: PDFObject) {
         return codes
     }
 }
+
+/** These resources and those of the drawings within the page. Drawings can contain each other, so every one counts once. */
+internal fun PDFObject?.withForms(): List<PDFObject> {
+    val result = ArrayList<PDFObject>()
+    val seen = HashSet<String>()
+    fun visit(resources: PDFObject?, depth: Int) {
+        if (resources == null || !resources.isDictionary || depth > 4 || seen.size > MOST_FORMS) return
+        result.add(resources)
+        resources.get("XObject").values().take(200).forEach {
+            if (it.get("Subtype").asName() == "Form" && seen.size <= MOST_FORMS && (!it.isIndirect || seen.add(it.toString()))) visit(it.get("Resources"), depth + 1)
+        }
+    }
+    visit(this, 0)
+    return result
+}
+
+private const val MOST_FORMS = 500
+
+internal fun PDFObject?.keys(): List<String> = if (this == null || !isDictionary) emptyList() else map { it.asName() }
 
 internal fun PDFObject?.values(): List<PDFObject> = if (this == null || !isDictionary) emptyList() else map { key -> get(key.asName()) }

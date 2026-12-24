@@ -94,6 +94,7 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
     fun accent(c: Int, x: Float, y: Float, font: String, reach: Float): Glyph? {
         var best: Glyph? = null
         var least = Float.MAX_VALUE
+        if (!(reach < MOST_REACH)) return null
         // After an index the line of writing is another one.
         for (at in floor(x - reach).toInt()..floor(x + reach).toInt()) for (down in floor(y - reach * 1.6f).toInt()..floor(y + reach * 1.6f).toInt()) {
             places[cell(at.toFloat(), down.toFloat())]?.forEach { g ->
@@ -143,6 +144,8 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
 
     private companion object {
         const val MOST_RULES = 3000
+        /** Letters larger than this are no text with accents, and looking around them would take long. */
+        const val MOST_REACH = 400f
         /** Pixels for the size of a letter. */
         const val FIELD = 64
         val NEAR = floatArrayOf(0f, -0.05f, 0.05f)
