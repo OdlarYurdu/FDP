@@ -240,10 +240,10 @@ class UiTest {
         until("note") { model.isDirty }
     }
 
-    /** Where [words] are on screen, in the demo document as it was opened. */
-    private fun at(words: String, page: Int): Point {
+    /** Where [words] are on screen, in the document [name] as it was opened. */
+    private fun at(words: String, page: Int, name: String = "avionika.pdf"): Point {
         val r = runBlocking(Engine.dispatcher) {
-            PdfSession.open(demoFile(), fonts = BundledFonts(target)).run { search(page, words, SearchOptions()).first().quads.first().bounds.also { close() } }
+            PdfSession.open(demoFile(name), fonts = BundledFonts(target)).run { search(page, words, SearchOptions()).first().quads.first().bounds.also { close() } }
         }
         return onMain {
             val vp = model.viewport
@@ -1371,7 +1371,7 @@ class UiTest {
         open(demoFile("latex.pdf"), "Formulas.pdf")
         tap(R.string.bar_edit_text)
         tap(R.string.edit_in_place)
-        val p = at("cos", 0)
+        val p = at("cos", 0, "latex.pdf")
         device.click(p.x, p.y)
         val field = find(By.clazz("android.widget.EditText"))
         shot("28-printed-formula")
