@@ -16,6 +16,8 @@ Formulas in textbooks and scientific papers survive both ways of editing.
 **Like in Word**
 
 - Printed formulas become real Word equations: integrals, sums, limits, fractions, roots, matrices, indices and powers, lines and arrows over letters. Tap one to edit it. Before, their signs fell over each other or came as pictures.
+- A Word file made from a PDF and then edited can be opened by Word and LibreOffice again. Some of its parts were written wrongly, and those programs called the file damaged.
+- A formula that stands alone keeps its place and the room around it when the document is saved.
 - Numbers of formulas stay at the edge of the page.
 - Formulas that cannot be read for certain come as a sharp picture instead of a heap of letters.
 

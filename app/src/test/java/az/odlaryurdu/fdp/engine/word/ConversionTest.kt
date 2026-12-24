@@ -236,6 +236,19 @@ class ConversionTest {
         assertEquals("Verilmiş vətəri və nisbəti üçün bu bərabərlik doğrudur.", word.paragraphs.joinToString(" ").replace(Regex(" +"), " "))
     }
 
+    @Test fun theLineOfARootDoesNotUnderlineTheWordsAboveIt() {
+        val word = convert(paper {
+            line("Silindrin radiusu verilmişdir və onun səthi boyunca", 57f, 100f)
+            line("burada ", 57f, 113f)
+            signs("√", 95f, 114f, sign = 0.8f, up = 1f, down = 0.1f)
+            signs("x+y", 104f, 113f)
+            rule(103.6f, 103f, 120.5f, 103f)
+            line("sabit qalır və dəyişmir.", 124f, 113f)
+        })
+        assertEquals(listOf("x+y"), word.math("rad"))
+        assertTrue(word.all("w:u").isEmpty())
+    }
+
     @Test fun survivesLettersThatXmlForbids() {
         val word = convert(paper { line("a\u0001<b>&\"\uD800\uFFFF son", 57f, 100f) })
         assertTrue(word.paragraphs.toString(), word.paragraphs.single().let { it.startsWith("a") && "<b>&\"" in it && it.endsWith("son") })

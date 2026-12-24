@@ -2,6 +2,7 @@
 import './polyfills.js';
 import './memo.js';
 import './looks.js';
+import { nameAll, ordered } from './names.js';
 import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';
@@ -9,6 +10,8 @@ import { installTouch } from './touch.js';
 // The only ways out that the rules in index.html and the app's network lock do not cover. Nothing here needs them.
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
 
+window.fdpNameAll = nameAll;
+window.fdpOrder = ordered;
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const app = window.app ?? { on: (name, value) => console.log(name, value) };
 const post = (name, value = null) => app.on(name, JSON.stringify(value));

@@ -30,6 +30,21 @@ const patches = [
 			continue;
 		}
 		if (childNode.type === "image" && context.converters?.imageNodeToBlock) {`],
+  // An equation that stands alone lost its paragraph when the file was saved, and with it the room around it. In the cell
+  // of a table the file even became one that Word calls damaged.
+  ['justification: {\n\t\t\t\tdefault: "centerGroup",\n\t\t\t\trendered: false\n\t\t\t},', 'justification: {\n\t\t\t\tdefault: "centerGroup",\n\t\t\t\trendered: false\n\t\t\t},\n\t\t\twrapperParagraph: {\n\t\t\t\tdefault: null,\n\t\t\t\trendered: false\n\t\t\t},'],
+  ['mathBlock: translatePassthroughNode,', `mathBlock: (params) => {
+			const math = translatePassthroughNode(params);
+			if (!math) return null;
+			const { wrapperParagraph, paragraphProperties } = params.node.attrs;
+			// The end of a section belongs to the last piece of a paragraph, which has it in wrapperParagraph.
+			return wrapDocumentPartInParagraph(math, wrapperParagraph ?? { paragraphProperties: { ...paragraphProperties, sectPr: undefined } });
+		},`],
+  // See names.js.
+  ['compression = "DEFLATE" }) {\n\t\tlet zip;', 'compression = "DEFLATE" }) {\n\t\tupdatedDocs = window.fdpNameAll(updatedDocs);\n\t\tlet zip;'],
+  ['let { name } = node;\n\t\tconst { elements, attributes } = node;', 'let { name } = node;\n\t\tconst { attributes } = node;\n\t\tconst elements = window.fdpOrder(name, node.elements);'],
+  // Folders are no part of such a file. Some programs do not open it with them.
+  ['const exportType = isHeadless ? "nodebuffer" : "blob";', 'for (const path of Object.keys(zip.files)) if (path.endsWith("/")) delete zip.files[path];\n\t\tconst exportType = isHeadless ? "nodebuffer" : "blob";'],
   // Room below the paragraph before a table has nothing to do with the paragraph after it.
   ['columnWidth: getCurrentColumnWidth(),\n\t\t\t\tensurePage: paginator.ensurePage,\n\t\t\t\tadvanceColumn: paginator.advanceColumn,\n\t\t\t\tcolumnX\n\t\t\t});\n\t\t\tcontinue;',
     `columnWidth: getCurrentColumnWidth(),

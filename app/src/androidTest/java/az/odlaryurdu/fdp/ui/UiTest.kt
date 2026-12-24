@@ -61,6 +61,7 @@ import java.net.ServerSocket
 import java.util.Locale
 import java.util.regex.Pattern
 import java.util.zip.ZipFile
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -1053,7 +1054,19 @@ class UiTest {
         return textOf(file)
     }
 
-    private fun textOf(file: File) = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("word/document.xml")).readBytes().decodeToString() }
+    private fun textOf(file: File) = ZipFile(file).use { zip ->
+        // Word refuses a file with a single part that is no proper XML.
+        val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
+        for (part in zip.entries()) {
+            assertFalse("${part.name} is a folder", part.name.endsWith("/"))
+            if (part.name.endsWith(".xml") || part.name.endsWith(".rels")) try {
+                zip.getInputStream(part).use(parser::parse)
+            } catch (e: org.xml.sax.SAXException) {
+                throw AssertionError("${part.name}: ${e.message}", e)
+            }
+        }
+        zip.getInputStream(zip.getEntry("word/document.xml")).readBytes().decodeToString()
+    }
 
     /** The page answers a script. */
     private fun ask(script: String): String {
@@ -1351,6 +1364,35 @@ class UiTest {
         tap(R.string.discard)
         until("reader") { app.word == null && app.reader != null }
         assertFalse(onMain { model.isDirty })
+    }
+
+    /** Printed formulas, edited in place and as a Word document. */
+    @Test fun editsPrintedFormulas() {
+        open(demoFile("latex.pdf"), "Formulas.pdf")
+        tap(R.string.bar_edit_text)
+        tap(R.string.edit_in_place)
+        val p = at("cos", 0)
+        device.click(p.x, p.y)
+        val field = find(By.clazz("android.widget.EditText"))
+        shot("28-printed-formula")
+        field.text = field.text.replace("cos", "sin")
+        click(By.text(s(R.string.apply)))
+        until("new text") { model.textEdit == null && model.isDirty }
+        val text = runBlocking { model.plainText(0) }
+        assertTrue(text, "sin" in text && "cos" !in text)
+        shot("29-printed-formula-edited")
+        tap(R.string.done)
+        tap(R.string.bar_edit_text)
+        tap(R.string.edit_word)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        until("pages", SLOW) { app.word!!.pages >= 1 }
+        untilPage("drawn formulas", "document.querySelectorAll('.sd-math svg').length >= 6")
+        shot("69-formulas-as-word")
+        val xml = wordText()
+        for (part in listOf("<m:nary>", "<m:rad>", "<m:bar>", "<m:f>", "sin")) assertTrue("$part is missing", part in xml)
+        // Every formula that stands alone keeps a paragraph of its own.
+        assertEquals(3, Regex("<w:p[ >](?:(?!</w:p>).)*<m:oMathPara>").findAll(xml).count())
+        onMain { app.closeWord(reopen = false) }
     }
 
     @Test fun recoversUnsavedWork() {

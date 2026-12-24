@@ -38,12 +38,16 @@ internal object PageReader {
     fun read(page: SourcePage): PageItems {
         val found = Rules.sort(page)
         val area = page.width * page.height
-        val lines = FormulaFinder.tidy(FormulaFinder.joinAccents(page.lines))
+        val printed = FormulaFinder.tidy(FormulaFinder.joinAccents(page.lines))
         fun segments(of: List<List<SourceChar>>) = rows(of).flatMap(::split)
-        val all = segments(lines)
+        val all = segments(printed)
         val plain = Rules.grids(found, page) { false }.filter { it.cells.size > 1 }.map { it.box }
-        val formulas = FormulaFinder.displays(lines, found, plain, if (page.vectors.any { !it.rectangle }) drawings(page, all) else emptyList(), ::segments)
-        val text = segments(small(page, formulas.rest, found)).map { mark(it, found) }
+        val formulas = FormulaFinder.displays(printed, found, plain, if (page.vectors.any { !it.rectangle }) drawings(page, all) else emptyList(), ::segments)
+        val rest = small(page, formulas.rest, found)
+        // The line of a root or a fraction can come close to the words above it, but it does not underline them.
+        val inFormulas = formulas.items.map { it.box } + rest.flatten().mapNotNull { c -> c.formula?.box ?: c.picture?.first }
+        val underlines = found.horizontal.filter { r -> inFormulas.none { r.at in it.y0 - 1.5f..it.y1 + 1.5f && r.from > it.x0 - 1.5f && r.to < it.x1 + 1.5f } }
+        val text = segments(rest).map { mark(it, underlines) }
         val fixed = ArrayList<PictureItem>()
 
         val shown = formulas.pictures
@@ -150,8 +154,8 @@ internal object PageReader {
     /** Whether a line was drawn under or through these words, and not below a whole paragraph or cell. */
     private fun belongs(r: Rule, s: Segment) = r.at in s.base - s.size * 0.5f..s.base + s.size * 0.32f && r.from > s.x0 - s.size && r.to < s.x1 + s.size && r.to > s.x0 && r.from < s.x1
 
-    private fun mark(s: Segment, found: Rules.Found): Segment {
-        val own = found.horizontal.filter { belongs(it, s) }
+    private fun mark(s: Segment, lines: List<Rule>): Segment {
+        val own = lines.filter { belongs(it, s) }
         if (own.isEmpty()) return if (s.chars.none { it.underline || it.strike }) s else Segment(s.chars.map { it.lined(false, false) })
         return Segment(s.chars.map { c ->
             val over = own.filter { c.centerX in it.from..it.to }
