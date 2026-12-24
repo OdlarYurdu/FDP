@@ -106,6 +106,8 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
             body.append("\nET\n").append(ops).append("BT ")
             slot.resume.run { listOf(a, b, c, d, e, f) }.forEach { body.num(it) }
             body.append("Tm\n")
+            // The next text goes on where the last one ended, which only this can tell without moving the line.
+            if (slot.step != 0f) body.append('[').num(slot.step).append("] TJ\n")
         } else {
             body.append('\n').append(ops)
         }

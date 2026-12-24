@@ -13,6 +13,7 @@ import az.odlaryurdu.fdp.engine.word.SourceLink
 import az.odlaryurdu.fdp.engine.word.SourcePage
 import az.odlaryurdu.fdp.engine.word.SourceVector
 import az.odlaryurdu.fdp.engine.word.WordDocument
+import az.odlaryurdu.fdp.engine.word.Written
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.DrawDevice
 import com.artifex.mupdf.fitz.Font
@@ -55,7 +56,9 @@ class WordExport(private val folder: File) : Closeable {
         try {
             val walker = Walker()
             text.walk(walker)
-            val lines = if (walker.lines.none { l -> l.any(::fromFormula) }) walker.lines else known(page, walker)
+            val written = if (walker.lines.none { l -> l.any { TextFormula.isCode(it.c) } }) emptyMap() else (page as? PDFPage)?.let { TextFormula.on(it.`object`) }.orEmpty()
+            val lines = (if (walker.lines.none { l -> l.any(::fromFormula) }) walker.lines else known(page, walker))
+                .let { all -> if (written.isEmpty()) all else all.map { l -> l.map { c -> written[c.c]?.let { equation(page, c, it) } ?: c } } }
             val bounds = page.bounds
             val shapes = shapes(page)
             val source = SourcePage(
@@ -79,6 +82,14 @@ class WordExport(private val folder: File) : Closeable {
     }
 
     // ---- Formulas -----------------------------------------------------------------------------
+
+    /** A formula that was written into the line with this app: as an equation, or else as a little picture. */
+    private fun equation(page: Page, c: SourceChar, formula: TextFormula): SourceChar {
+        val box = PRect(c.x0, c.base - formula.ascent * c.size, c.x1, c.base + formula.descent * c.size)
+        val known = Written.of(formula.omml)?.let { az.odlaryurdu.fdp.engine.word.Formula(listOf(it), box, c.base, c.size, c.look.color) }
+        val picture = if (known == null) render(page, box) else null
+        return SourceChar(SourceChar.PICTURE, c.x0, c.x1, c.base, c.size, c.look, picture = picture?.let { box to it }, formula = known)
+    }
 
     private val ink = PrintedInk.Shapes()
     private val names = GlyphNames()

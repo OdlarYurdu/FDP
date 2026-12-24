@@ -11,6 +11,8 @@ class FormulaDraft<P : Any>(
     val original: String = "",
     /** Whether the caret begins before the formula instead of behind it. */
     val fromStart: Boolean = false,
+    /** What a new formula begins with, with `#?` for its empty places. */
+    val beginning: String? = null,
 ) {
     /** What is in the editor now. It outlives the editor when the phone is turned. */
     var latex by mutableStateOf(original)

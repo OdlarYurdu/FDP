@@ -77,7 +77,7 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, drawn: Boolean = 
             "surface" to scheme.surface.css(), "bar" to scheme.surfaceContainer.css(), "key" to (if (scheme.isBlack) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest).css(),
             "ink" to scheme.onSurface.css(), "quiet" to scheme.onSurfaceVariant.css(), "accent" to scheme.primary.css(), "on" to scheme.onPrimary.css(),
         )
-        FormulaPage(context, draft.latex, labels, colors, draft.fromStart) { event, value ->
+        FormulaPage(context, draft.latex, labels, colors, draft.fromStart, draft.beginning.takeIf { draft.latex.isBlank() && !draft.changed }) { event, value ->
             when (event) {
                 "ready" -> {
                     ready = true
@@ -93,7 +93,7 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, drawn: Boolean = 
                 "done" -> (value as? JSONObject)?.let { o ->
                     fun number(name: String) = o.getDouble(name).toFloat()
                     runCatching {
-                        val drawing = if (drawn) Formula(o.getString("latex"), number("x"), number("bottom"), number("width"), number("height"), o.getString("ops")) else null
+                        val drawing = if (drawn) Formula(o.getString("latex"), number("x"), number("bottom"), number("width"), number("height"), o.getString("ops"), o.getString("omml")) else null
                         WrittenFormula(drawing, o.getString("omml"))
                     }.onSuccess(onDone).onFailure { problem = it.message.orEmpty() }
                 }

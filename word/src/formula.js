@@ -219,8 +219,8 @@ const ICONS = {
 };
 
 window.fdp = {
-  /** options: latex to start with, whether the caret stands before it, labels for this language, colors by name of the variable. */
-  open({ latex: tex = '', start = false, labels: words = {}, colors = {} }) {
+  /** options: latex to start with, or what a new one begins with, whether the caret stands before it, labels for this language, colors by name of the variable. */
+  open({ latex: tex = '', start = false, begin = null, labels: words = {}, colors = {} }) {
     labels = words;
     for (const [name, value] of Object.entries(colors)) document.documentElement.style.setProperty(`--${name}`, value);
     field.menuItems = [];
@@ -256,6 +256,7 @@ window.fdp = {
     field.shadowRoot?.querySelector('[part=keyboard-sink]')?.setAttribute('inputmode', 'none');
     field.focus();
     field.position = start ? 0 : field.lastOffset;
+    if (begin && !tex) put(begin);
     past = [];
     now = -1;
     state();

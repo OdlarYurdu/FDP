@@ -23,6 +23,7 @@ class Formula internal constructor(internal val parts: List<MathPart>, val box: 
             is Accent -> { plain(p.inside, out); out.appendCodePoint(p.sign) }
             is Barred -> { out.append(if (p.above) "over(" else "under("); plain(p.inside, out); out.append(')') }
             is Limits -> { plain(p.base, out); script('↓', p.below, out); script('↑', p.above, out) }
+            is Written -> out.append(p.text)
             is Applied -> { plain(p.name, out); out.append('⟨'); plain(p.to, out); out.append('⟩') }
         }
     }
@@ -101,6 +102,7 @@ class Formula internal constructor(internal val parts: List<MathPart>, val box: 
                     if (p.above.isEmpty()) tag("limLow") { part("e", p.base); part("lim", p.below) }
                     else tag("limUpp") { tag("e") { if (p.below.isEmpty()) all(p.base) else one(Limits(p.base, p.below, emptyList())) }; part("lim", p.above) }
                 }
+                is Written -> out.append(p.with(look))
                 is Applied -> tag("func") { part("fName", p.name); part("e", p.to) }
             }
         }
@@ -123,5 +125,37 @@ internal data class Matrix(val rows: List<List<List<MathPart>>>, val left: List<
 internal data class Accent(val sign: Int, val inside: List<MathPart>) : MathPart
 internal data class Barred(val above: Boolean, val inside: List<MathPart>) : MathPart
 internal data class Limits(val base: List<MathPart>, val below: List<MathPart>, val above: List<MathPart>) : MathPart
+/** An equation that was made for Word already. */
+internal class Written private constructor(private val inside: String) : MathPart {
+    val text get() = TEXT.findAll(inside).joinToString("") { it.groupValues[1] }.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+    fun with(look: String) = inside.replace(LOOK, "<w:rPr>$FONT$look</w:rPr>")
+
+    companion object {
+        /** Stands for the look of the letters while the rest is checked. */
+        private const val LOOK = "\u0001"
+        private const val FONT = """<w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/>"""
+        private const val WORDS = """(?:[^<>&"\u0000-\u001F]|&(?:amp|lt|gt|quot);)*"""
+        private val TAG = Regex("""<(/?)(m:[A-Za-z]{1,20})((?: (?:m:val|xml:space)="$WORDS")*)(/?)>""")
+        private val TEXT = Regex("""<m:t(?: [^<>]*)?>($WORDS)</m:t>""")
+        private val PLAIN = Regex(WORDS)
+
+        /** The equation in [omml], or null when there is anything else in it. It comes from a file that anyone may have made. */
+        fun of(omml: String): Written? {
+            if (LOOK in omml || omml.length > 200_000) return null
+            val inside = omml.replaceFirst(Regex("^<m:oMath( [^<>]*)?>"), "").removeSuffix("</m:oMath>").replace("<w:rPr>$FONT</w:rPr>", LOOK)
+            val open = ArrayDeque<String>()
+            var at = 0
+            for (tag in TAG.findAll(inside)) {
+                val between = inside.substring(at, tag.range.first)
+                if (between != LOOK && !(if (open.lastOrNull() == "m:t") PLAIN.matches(between) else between.isEmpty())) return null
+                if (between == LOOK && open.lastOrNull() != "m:r") return null
+                val (closes, name, _, empty) = tag.destructured
+                if (closes.isNotEmpty()) { if (open.removeLastOrNull() != name) return null } else if (empty.isEmpty()) open += name
+                at = tag.range.last + 1
+            }
+            return if (at == inside.length && at > 0 && open.isEmpty()) Written(inside) else null
+        }
+    }
+}
 /** A function such as cos and what it is of. */
 internal data class Applied(val name: List<MathPart>, val to: List<MathPart>) : MathPart

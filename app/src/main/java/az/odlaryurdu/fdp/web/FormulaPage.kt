@@ -16,6 +16,7 @@ class FormulaPage(
     private val labels: Map<String, String>,
     private val colors: Map<String, String>,
     private val fromStart: Boolean = false,
+    private val beginning: String? = null,
     on: (event: String, value: Any?) -> Unit,
 ) : OfflinePage(context, on) {
 
@@ -26,7 +27,7 @@ class FormulaPage(
         loadUrl(ORIGIN + "index.html")
     }
 
-    override fun start() = call("open", JSONObject().put("latex", latex).put("start", fromStart).put("labels", JSONObject(labels)).put("colors", JSONObject(colors)))
+    override fun start() = call("open", JSONObject().put("latex", latex).put("start", fromStart).put("begin", beginning).put("labels", JSONObject(labels)).put("colors", JSONObject(colors)))
 
     override fun file(path: String): Pair<String, InputStream> = typeOf(path) to context.assets.open("formula/$path")
 

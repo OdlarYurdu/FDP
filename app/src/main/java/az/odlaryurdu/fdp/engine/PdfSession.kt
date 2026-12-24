@@ -246,7 +246,7 @@ class PdfSession private constructor(
     internal fun structuredText(index: Int): StructuredText =
         textCache[index] ?: page(index).toStructuredText("preserve-whitespace").also { textCache[index] = it }
 
-    fun plainText(index: Int): String = structuredText(index).asText()
+    fun plainText(index: Int): String = TextFormula.without(structuredText(index).asText())
 
     fun hasText(index: Int): Boolean = plainText(index).isNotBlank()
 
@@ -291,7 +291,7 @@ class PdfSession private constructor(
         structuredText(index).highlight(from.toFitz(), to.toFitz()).orEmpty().map { it.toPQuad() }
 
     fun selectionText(index: Int, from: PPoint, to: PPoint): String =
-        structuredText(index).copy(from.toFitz(), to.toFitz()).orEmpty()
+        TextFormula.without(structuredText(index).copy(from.toFitz(), to.toFitz()).orEmpty())
 
     // ---- Document data ------------------------------------------------------------------------
 

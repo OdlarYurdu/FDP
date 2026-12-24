@@ -756,6 +756,42 @@ class UiTest {
         until("saved") { !model.isDirty }
     }
 
+    /** An integral with its limits, written into the middle of a line, and opened again. */
+    @Test fun writesIntegralsIntoPrintedText() {
+        open(demoFile())
+        goTo(1)
+        tap(R.string.bar_edit_text)
+        tap(R.string.edit_in_place)
+        val p = at("bir neçə müstəqil", 1)
+        device.click(p.x, p.y)
+        find(By.clazz("android.widget.EditText"))
+        press(R.string.math_symbols)
+        click(By.text(s(R.string.math_operators)))
+        shot("20-edit-operators")
+        click(By.text("∫"))
+        webKey("0", press = false)
+        shot("20-edit-integral")
+        webKey("0")
+        webKey(s(R.string.key_next))
+        webKey("7")
+        webKey(s(R.string.key_next))
+        webKey("x")
+        until("written") { model.textEdit?.formula?.latex?.contains("x") == true }
+        tap(R.string.insert)
+        until("back in the text") { model.textEdit?.formula == null && model.textEdit?.formulas?.size == 1 }
+        find(By.clazz("android.widget.EditText"))
+        shot("20-edit-with-integral")
+        click(By.text(s(R.string.apply)))
+        until("new text") { model.textEdit == null && model.isDirty }
+        shot("20-edited-with-integral")
+        device.click(p.x, p.y)
+        until("the same text") { model.textEdit != null }
+        val latex = onMain { model.textEdit!!.formulas.single().second }
+        assertTrue(latex, Regex("\\\\int_\\{?0\\}?\\^\\{?7\\}?x").matches(latex.replace(" ", "")))
+        find(By.textContains(s(R.string.formula) + " 1"))
+        shot("20-edit-integral-again")
+    }
+
     /** The formula editor on a PDF page: write, put in place, change. */
     @Test fun writesFormulas() {
         open(demoFile())

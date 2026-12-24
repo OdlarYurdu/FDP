@@ -437,6 +437,78 @@ class EngineTest {
         assertEquals(listOf("The title of all", "The text here", "The end"), s.text.lines(0).map { it.text.trim() })
     }
 
+    private fun rawPage(name: String, content: String): PdfSession {
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, content))
+        val file = File(dir, name).also { pdf.save(it.path, "") }
+        pdf.destroy()
+        return session(file)
+    }
+
+    private fun lines(s: PdfSession) = s.text.lines(0).map { it.text.trim() }
+
+    /** InDesign says of the tab before each point of a list that it is to be read as a tab. New text must not end up in there. */
+    @Test fun listsWithMarkedTabsCanBeEditedAgain() {
+        fun item(y: Int, first: String, second: String) = "BT /F1 12 Tf 1 0 0 1 72 $y Tm (-) Tj /Span <</ActualText <FEFF0009>>> BDC ( ) Tj EMC 1 0 0 1 90 $y Tm ($first) Tj 1 0 0 1 90 ${y - 15} Tm ($second) Tj ET"
+        val s = rawPage("list.pdf", item(700, "Very few of them rely only on the first shop, and with only a", "tenth in each region most of them see more from the other") + "\n" +
+            item(640, "New markets in the south and in the east have a much larger", "share, but many of them still use both of the shops at once"))
+        s.editLine("tenth", { it.replace(" most of them see more from the other", "") })
+        assertTrue("${lines(s)}", lines(s).any { it.endsWith("tenth in each region") })
+        s.editLine("tenth", { "$it and this is new" })
+        assertTrue("${lines(s)}", lines(s).any { it.endsWith("tenth in each region and this is new") })
+        s.editLine("share", { it.replace(" still use both of the shops at once", "") })
+        s.editLine("share", { "$it say so" })
+        val now = lines(s)
+        assertTrue("$now", now.any { it == "share, but many of them say so" } && now.any { "Very few" in it } && now.any { "New markets" in it })
+        val rects = s.text.lines(0).map { it.rect }
+        for (a in rects.indices) for (b in 0 until a) assertFalse("$now", rects[a].inset(3f).intersects(rects[b].inset(3f)))
+    }
+
+    /** The last line of a paragraph and the first two of the next one: what stands closer belongs together. */
+    @Test fun aSingleLineAboveDoesNotTearAParagraphApart() {
+        val s = rawPage("gaps.pdf", listOf(700 to "This one line is all that there is of it and it is long enough to be full", 680 to "Here a new paragraph starts, which has two lines that belong to each", 666 to "other because they stand closer").joinToString("\n") { (y, t) -> "BT /F1 12 Tf 72 $y Td ($t) Tj ET" })
+        val line = s.text.lines(0).first { "Here" in it.text }
+        assertTrue(line.canEditParagraph)
+        assertTrue(s.text.paragraph(line).text, "belong to each other" in s.text.paragraph(line).text && "all that" !in s.text.paragraph(line).text)
+    }
+
+    private val box = Formula("\\int_{0}^{1}x", 0f, -900f, 1500f, 2300f, "0 -900 m 1500 -900 l 1500 1400 l 0 1400 l h f", "<m:oMath xmlns:m=\"m\"><m:r><m:t>x&lt;1</m:t></m:r></m:oMath>")
+
+    /** A formula stands in the line like a letter: it wraps, stays when the words around it change, and can be taken out again. */
+    @Test fun formulasStandWithinTheText() {
+        val words = listOf("We take the value of the whole field over the closed area here", "and find that it is as large as the flow which goes in and out", "of it at the same time.", "The next paragraph must not be touched by any of this at all.")
+        var s = rawPage("formula.pdf", words.withIndex().joinToString("\n") { (i, t) -> "BT /F1 12 Tf 72 ${700 - i * 15 - if (i == 3) 60 else 0} Td ($t) Tj ET" })
+        fun change(find: String, added: Map<Int, Formula> = emptyMap(), to: (String) -> String) {
+            val p = s.text.paragraph(s.text.lines(0).first { find in it.text })
+            s.text.replace(p, to(p.text), added = added)
+        }
+        val code = s.text.nextFormula(0)
+        val sign = String(Character.toChars(code))
+        change("closed", mapOf(code to box)) { it.replace("closed", "closed $sign") }
+        assertEquals(mapOf(code to box.latex), s.text.lines(0).first { "closed" in it.text }.formulas)
+        s = s.savedCopy()
+        change("closed") { it.replace("whole ", "whole and very wide ") }
+        val all = s.text.lines(0)
+        val line = all.first { sign in it.text }
+        assertEquals("${lines(s)}", 1, all.count { sign in it.text })
+        // Its ink stays clear of the lines around it.
+        for (other in all) if (other !== line) assertTrue("${lines(s)}", other.rect.y1 < line.rect.y0 + 4 || other.rect.y0 > line.rect.y1 - 4)
+        assertTrue("${lines(s)}", "The next paragraph must not be touched by any of this at all." in lines(s))
+        assertFalse(s.plainText(0).any(Char::isSurrogate))
+        assertEquals(code + 1, s.text.nextFormula(0))
+
+        val folder = File(dir, "word")
+        val docx = java.io.ByteArrayOutputStream()
+        WordExport(folder).use { it.add(s, 0); it.write(docx) }
+        val xml = java.util.zip.ZipInputStream(docx.toByteArray().inputStream()).use { zip -> generateSequence { zip.nextEntry }.first { it.name == "word/document.xml" }; zip.readBytes().decodeToString() }
+        assertTrue(xml, "<m:oMath><m:r><m:t>x&lt;1</m:t></m:r></m:oMath>" in xml)
+
+        change("closed") { it.replace("$sign ", "") }
+        assertTrue("${lines(s)}", s.text.lines(0).none { sign in it.text || it.formulas.isNotEmpty() })
+        assertTrue("${lines(s)}", "wide field over the closed area" in lines(s).joinToString(" "))
+    }
+
     @Test fun theNextCellStaysWhenTextGetsShorter() {
         val pdf = PDFDocument()
         val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }

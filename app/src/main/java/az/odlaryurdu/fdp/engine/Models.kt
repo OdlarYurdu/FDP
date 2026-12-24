@@ -79,9 +79,9 @@ data class AnnotInfo(
 
 /**
  * A formula as lines and areas. [drawing] holds PDF operators with 1000 units to the size of the letters and y
- * going up from the line of writing; the box around it starts at [x] and [bottom].
+ * going up from the line of writing; the box around it starts at [x] and [bottom]. [omml] is the same as an equation for Word.
  */
-class Formula(val latex: String, val x: Float, val bottom: Float, val width: Float, val height: Float, val drawing: String) {
+class Formula(val latex: String, val x: Float, val bottom: Float, val width: Float, val height: Float, val drawing: String, val omml: String = "") {
     init {
         require(width > 0 && height > 0 && width < 1e6f && height < 1e6f) { "Empty formula" }
         // It comes from a web page: nothing but shapes gets into a document.
@@ -175,6 +175,8 @@ data class EditableText(
     val rect: PRect,
     val style: TextStyle,
     val canEditParagraph: Boolean,
+    /** The formulas in [text] in LaTeX, by the letters that stand for them. */
+    val formulas: Map<Int, String> = emptyMap(),
 )
 
 data class OcrWord(val text: String, val rect: PRect)

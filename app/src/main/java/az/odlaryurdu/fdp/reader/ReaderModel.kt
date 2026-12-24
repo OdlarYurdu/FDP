@@ -12,6 +12,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.Bookmark
 import az.odlaryurdu.fdp.data.BundledFonts
@@ -89,7 +91,47 @@ data class SearchState(
     }
 }
 
-class TextEdit(val line: EditableText, val paragraph: EditableText)
+/** Printed text that is being changed. It is kept here while a formula for it is written, or the phone turned. */
+@Stable
+class TextEdit(val line: EditableText, val paragraph: EditableText, private var nextFormula: Int = 0) {
+    var whole by mutableStateOf(true)
+        private set
+    var text by mutableStateOf(beginning())
+    var style by mutableStateOf(StyleOverride())
+    val target get() = if (whole) paragraph else line
+
+    /** The formulas that were written, by the letters that stand for them in [text]. */
+    var added by mutableStateOf(emptyMap<Int, Formula>())
+        private set
+    /** The formula that is being written. Its place is the letter of the one that it takes the place of. */
+    var formula by mutableStateOf<FormulaDraft<Int>?>(null)
+
+    private fun beginning() = target.text.trimEnd().let { TextFieldValue(it, TextRange(it.length)) }
+
+    fun choose(whole: Boolean) {
+        if (whole == this.whole) return
+        this.whole = whole
+        text = beginning()
+    }
+
+    fun insert(sign: String) {
+        val at = text.selection
+        text = TextFieldValue(text.text.replaceRange(at.min, at.max, sign), TextRange(at.min + sign.length))
+    }
+
+    /** The formulas in the text, in its order. */
+    val formulas: List<Pair<Int, String>> get() = text.text.codePoints().toArray().distinct().mapNotNull { c -> (added[c]?.latex ?: target.formulas[c])?.let { c to it } }
+
+    /** Puts a finished formula at the caret or in the place of the old one, which goes when there is none. */
+    fun setFormula(written: Formula?, place: Int?) {
+        val sign = if (written == null) "" else String(Character.toChars(nextFormula))
+        if (written != null) added = added + (nextFormula++ to written)
+        if (place == null) return insert(sign)
+        val old = String(Character.toChars(place))
+        val at = text.text.indexOf(old)
+        if (at >= 0) text = TextFieldValue(text.text.replace(old, sign), TextRange(at + sign.length))
+    }
+}
 
 /** One open document: everything the screens show and every change the user makes. */
 @Stable
@@ -740,14 +782,14 @@ class ReaderModel(
 
     fun editTextAt(page: Int, at: PPoint) {
         scope.launch {
-            val found = attempt { engine { text.lineAt(page, at)?.let { TextEdit(it, text.paragraph(it)) } } }
+            val found = attempt { engine { text.lineAt(page, at)?.let { TextEdit(it, text.paragraph(it), text.nextFormula(page)) } } }
             if (found != null) textEdit = found
             else say(if (engine { hasText(page) } == true) R.string.msg_no_text_here else R.string.msg_scan_needs_ocr)
         }
     }
 
-    fun replaceText(target: EditableText, newText: String, style: StyleOverride) {
-        edit(target.page, after = { _: Unit -> textEdit = null; searchAgain() }) { text.replace(target, newText, style) }
+    fun replaceText(target: EditableText, newText: String, style: StyleOverride, added: Map<Int, Formula> = emptyMap()) {
+        edit(target.page, after = { _: Unit -> textEdit = null; searchAgain() }) { text.replace(target, newText, style, added) }
     }
 
     // ---- Search -------------------------------------------------------------------------------

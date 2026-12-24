@@ -361,7 +361,15 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         }
     }
 
-    model.textEdit?.let { TextEditSheet(model, it) }
+    model.textEdit?.let { edit ->
+        val draft = edit.formula
+        if (draft == null) TextEditSheet(model, edit)
+        else FormulaScreen(draft, { edit.formula = null }) { written ->
+            if (edit.formula !== draft) return@FormulaScreen
+            edit.formula = null
+            edit.setFormula(written?.drawing, draft.place)
+        }
+    }
     model.newText?.let {
         PromptDialog(stringResource(if (model.tool == Tool.NOTE) R.string.tool_note else R.string.tool_text), "", { model.newText = null }, singleLine = false, allowEmpty = false, onConfirm = model::addText)
     }

@@ -52,6 +52,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
         var rise = 0f
         /** False for spaces MuPDF made up from a gap between words. */
         val isReal get() = flags and SYNTHETIC == 0
+        val isFormula get() = TextFormula.isCode(c)
+        /** For a formula, and for the gaps beside it, the letter whose look new letters take. */
+        var beside: Glyph? = null
     }
 
     /**
@@ -84,6 +87,10 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val startsListItem = LIST_ITEM.containsMatchIn(text)
 
         init {
+            for ((i, g) in glyphs.withIndex()) if (g.isFormula || g.font.name == TextFormula.NAME) {
+                fun isLetter(o: Glyph) = o.c > 32 && !o.isFormula && !o.isMark
+                g.beside = glyphs.take(i).lastOrNull(::isLetter) ?: glyphs.drop(i).firstOrNull(::isLetter)
+            }
             glyphs.forEach { g -> g.rise = (height(g.origin) - level).takeIf { it != 0f && abs(it) > size * 0.02f } ?: 0f }
         }
 
@@ -133,17 +140,27 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     /** A glyph to draw a letter with; number 0 when the font has none. [code] is what stands for it in the page. */
-    private class Shape(val font: Font, val resource: String, val glyph: Int, val code: Int = glyph, val narrow: Boolean = false)
+    private class Shape(val font: Font, val resource: String, val glyph: Int, val code: Int = glyph, val narrow: Boolean = false, private val formula: TextFormula? = null) {
+        val advance get() = formula?.width ?: font.advanceGlyph(glyph)
+    }
 
     private class Shapes(private val of: Map<StyledChar, Shape>) {
         operator fun get(ch: StyledChar) = of.getValue(ch)
     }
 
     /** Everything that can be edited on a page: its lines of text. */
-    fun lines(page: Int): List<EditableText> = paragraphs(page).flatMapIndexed { b, block ->
+    fun lines(page: Int): List<EditableText> = lines(page, latexOf(page))
+
+    private fun latexOf(page: Int): Map<Int, String> =
+        if (blocks(page).none { b -> b.any { l -> l.glyphs.any { it.isFormula } } }) emptyMap() else TextFormula.on(session.pdfPage(page).`object`).mapValues { it.value.latex }
+
+    /** The letter for the next formula that is written into the text of [page]. */
+    fun nextFormula(page: Int): Int = (TextFormula.on(session.pdfPage(page).`object`).keys.maxOrNull() ?: (TextFormula.FIRST - 1)) + 1
+
+    private fun lines(page: Int, formulas: Map<Int, String>): List<EditableText> = paragraphs(page).flatMapIndexed { b, block ->
         block.mapIndexedNotNull { l, line ->
             if (line.vertical || line.text.isBlank()) return@mapIndexedNotNull null
-            EditableText(page, b, l, line.text, line.rect, dominant(line.glyphs).style, block.size > 1)
+            EditableText(page, b, l, line.text, line.rect, dominant(line.glyphs).style, block.size > 1, formulas)
         }
     }
 
@@ -165,10 +182,53 @@ class TextEditor internal constructor(private val session: PdfSession) {
      * @throws UnsupportedGlyphException when no available font has a needed letter
      * @throws NoRoomException when the text would end up outside the page or on top of something else
      */
-    fun replace(target: EditableText, newText: String, override: StyleOverride = StyleOverride()) {
+    fun replace(target: EditableText, newText: String, override: StyleOverride = StyleOverride(), added: Map<Int, Formula> = emptyMap()) {
         val block = paragraphs(target.page)[target.block]
-        if (target.line < 0) replaceParagraph(target.page, block, newText.trimEnd(), override)
-        else replaceLine(target.page, block, target.line, newText.replace('\n', ' ').trimEnd(), override)
+        val new = added.filterKeys(TextFormula::isCode).mapValues { (code, f) -> TextFormula.of(code, f) }
+        formulas = TextFormula.on(session.pdfPage(target.page).`object`) + new
+        room = if (new.isEmpty()) null else roomFor(target.page, block)
+        try {
+            // A letter for a formula that is not there would be an empty box.
+            val text = if (newText.none(Char::isSurrogate)) newText else buildString { newText.codePoints().forEach { if (!TextFormula.isCode(it) || it in formulas) appendCodePoint(it) } }
+            if (target.line < 0) replaceParagraph(target.page, block, text.trimEnd(), override)
+            else replaceLine(target.page, block, target.line, text.replace('\n', ' ').trimEnd(), override)
+        } finally {
+            formulas = emptyMap()
+            room = null
+            spreads = 0f
+        }
+    }
+
+    /** The formulas that the text being written may have, and how far a new one may go above and below its line. */
+    private var formulas = emptyMap<Int, TextFormula>()
+    private var room: Pair<Float, Float>? = null
+    /** The size of new formulas when the lines make room for them; 0 when they do not. */
+    private var spreads = 0f
+
+    private fun roomFor(page: Int, block: List<Line>): Pair<Float, Float> {
+        val size = dominant(block.flatMap { it.glyphs }).style.size
+        val left = block.minOf { it.left }
+        val right = columnOf(page, block).right
+        // What goes on behind the line stands beside it, not above or below.
+        val beside = if (block.size == 1) followers(page, block[0]).lines.map { it.rect } else emptyList()
+        val near = others(page, block).filter { it.x0 < right && it.x1 > left && it !in beside }
+        val bounds = session.pageSize(page)
+        val first = block.minOf { it.baseline }
+        val last = block.maxOf { it.baseline }
+        var up = first - maxOf(bounds.y0, near.filter { it.y1 < first - size * 0.3f }.maxOfOrNull { it.y1 } ?: bounds.y0)
+        var down = minOf(bounds.y1, near.filter { it.y0 > last - size * 0.3f }.minOfOrNull { it.y0 } ?: bounds.y1) - last
+        block.map { it.baseline }.zipWithNext { a, b -> b - a }.minOrNull()?.let { step ->
+            up = minOf(up, step - size * 0.22f)
+            down = minOf(down, step - size * 0.72f)
+        }
+        return maxOf(up, size) to maxOf(down, size * 0.25f)
+    }
+
+    /** How much smaller than its text a new formula has to be, so that it stays clear of the lines around it. */
+    private fun shareOf(formula: TextFormula, size: Float): Float {
+        if (spreads > 0) return spreads
+        val (up, down) = room ?: return 1f
+        return minOf(up / (formula.ascent * size).coerceAtLeast(0.01f), down / (formula.descent * size).coerceAtLeast(0.01f)).coerceIn(0.5f, 1f)
     }
 
     private fun replaceLine(page: Int, block: List<Line>, index: Int, newText: String, override: StyleOverride) {
@@ -285,13 +345,15 @@ class TextEditor internal constructor(private val session: PdfSession) {
         fun PRect.isBeside(more: Float) = x0 > line.right - line.size * 0.3f && y0 < bottom + more && y1 > top - more
         val lines = blocks(page).flatten().filter { it.isHorizontal && it !== line && it.text.isNotBlank() }
         val rules = lines.mapNotNull { it.fraction }.distinct().filter { it.isBeside(0f) }
-        val all = lines.filter { l -> if (l.fraction != null) l.fraction in rules else l.rect.isBeside(if (l.size < line.size * 0.85f) line.size * 0.5f else 0f) }
+        // This line may have been made smaller than the rest to fit in.
+        val size = lines.filter { it.fraction == null && it.rect.isBeside(0f) }.maxOfOrNull { it.size }?.coerceIn(line.size, line.size * 2.5f) ?: line.size
+        val all = lines.filter { l -> if (l.fraction != null) l.fraction in rules else l.rect.isBeside(if (l.size < size * 0.85f) size * 0.5f else 0f) }
         val found = LinkedHashSet<Line>()
         val bars = LinkedHashSet<PRect>()
         var right = line.right
         // The space behind a letter belongs to what comes next only when it is not wider than one of a formula.
         for (l in all.sortedBy { it.fraction?.x0 ?: it.left }) {
-            if ((l.fraction?.x0 ?: l.left) - right > line.size) break
+            if ((l.fraction?.x0 ?: l.left) - right > size) break
             found += l
             l.fraction?.let { bars += it }
             right = maxOf(right, l.right, l.fraction?.x1 ?: 0f)
@@ -401,7 +463,10 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
         if (block.size > 1 && isCrossed(page, block, from)) return squeeze(page, block, byLines(block, joined, new, all = !override.isEmpty), override)
         val lines = block.drop(from)
-        val chars = restyle(old, new, override, PPoint(1f, 0f), spaces = false).drop(joined.starts[from])
+        fun styled() = restyle(old, new, override, PPoint(1f, 0f), spaces = false).drop(joined.starts[from])
+        // Lines move apart for a tall formula. Where they cannot, the formula gets smaller.
+        spreads = if (new.any(TextFormula::isCode)) 1f else 0f
+        var chars = styled()
         val area = columnOf(page, block)
         val align = area.align
         val bodyLeft = area.left
@@ -409,26 +474,45 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val right = area.right
         val oldSize = dominant(old).style.size
         val steps = block.map { it.baseline }.zipWithNext { a, b -> b - a }.sorted()
-        val leading = (steps.getOrNull(steps.size / 2) ?: (oldSize * 1.2f)) * ((override.size ?: oldSize) / oldSize)
+        // Lines around a formula may stand further apart than the others.
+        val leading = (steps.getOrNull(if (block.any { l -> l.glyphs.any { it.isFormula } }) 0 else steps.size / 2) ?: (oldSize * 1.2f)) * ((override.size ?: oldSize) / oldSize)
         val kept = block.take(from).flatMap { it.glyphs }.lastOrNull { it.isReal && !it.isMark }
         val others = others(page, block)
         val rights = lines.map { roomRightOf(it, others, right) }
         val bottom = session.pageSize(page).y1
         fun leftOf(row: Int) = if (row == 0) firstLeft else bodyLeft
         fun rightOf(row: Int) = rights.getOrElse(row) { right }
-        fun baselineOf(row: Int) = if (override.size == null && row < lines.size) lines[row].baseline else lines.last().baseline + (row - lines.lastIndex) * leading
+        fun regular(row: Int) = if (override.size == null && row < lines.size) lines[row].baseline else lines.last().baseline + (row - lines.lastIndex) * leading
         fun rows(fonts: Shapes, scale: Float) = wrap(chars, fonts, scale) { rightOf(it) - leftOf(it) }
-        fun onPage(rows: List<Row>) = rows.size <= lines.size || baselineOf(rows.lastIndex) < bottom
+        fun tallest(row: Row, of: (TextFormula) -> Float) = row.chars.maxOfOrNull { ch -> formulas[ch.c]?.let { of(it) * ch.look.style.size } ?: 0f } ?: 0f
+        fun baselines(rows: List<Row>): List<Float> {
+            if (spreads == 0f) return rows.indices.map(::regular)
+            val above = if (from > 0) block[from - 1].baseline + oldSize * 0.3f else others.filter { it.y1 < lines[0].baseline - oldSize * 0.3f && it.x0 < right && it.x1 > bodyLeft }.maxOfOrNull { it.y1 } ?: 0f
+            val result = ArrayList<Float>()
+            for ((i, row) in rows.withIndex()) {
+                val up = tallest(row, TextFormula::ascent)
+                result += if (i == 0) maxOf(lines[0].baseline, if (up == 0f) 0f else above + up)
+                else result.last() + maxOf(leading, if (up == 0f) 0f else up + oldSize * 0.3f, tallest(rows[i - 1], TextFormula::descent).let { if (it == 0f) 0f else it + maxOf(up, oldSize * 0.8f) })
+            }
+            return result
+        }
+        fun onPage(rows: List<Row>) = rows.size <= lines.size && spreads == 0f || baselines(rows).last() < bottom
         /** Whether no word is too long for its row, and the rows that were not there before stay clear of everything else. */
         fun fits(rows: List<Row>) = onPage(rows) && rows.withIndex().all { (i, row) ->
             row.chars.any { it.c == 32 } || row.width <= (rightOf(i) - leftOf(i)) * 1.05f + 0.5f
-        } && (lines.size until rows.size).all { i ->
-            val y = baselineOf(i)
-            others.none { it.x1 > leftOf(i) && it.x0 < leftOf(i) + rows[i].width && it.y1 > y - oldSize * 0.6f && it.y0 < y }
-        }
+        } && baselines(rows).let { all -> rows.indices.all { i ->
+            val y = all[i]
+            val depth = if (spreads > 0) maxOf(oldSize * 0.2f, tallest(rows[i], TextFormula::descent)) else 0f
+            i < lines.size && abs(y - regular(i)) < 0.1f && depth <= oldSize * 0.2f || others.none { it.x1 > leftOf(i) && it.x0 < leftOf(i) + rows[i].width && it.y1 > y - oldSize * 0.6f && it.y0 < y + depth }
+        } }
         // Text that grows into what stands below gets a little smaller instead, like in a full text box.
         fun scaleFor(fonts: Shapes) = if (override.size != null) 1f else SCALES.firstOrNull { fits(rows(fonts, it)) }
-        val letters = lettersFor(page, chars, old)
+        var letters = lettersFor(page, chars, old)
+        while (spreads > 0 && !fits(rows(letters.measures, 1f))) {
+            spreads = if (spreads > 0.75f && new.any { it in formulas && formulas.getValue(it).reference == null }) spreads - 0.15f else 0f
+            chars = styled()
+            letters = lettersFor(page, chars, old)
+        }
         val measured = scaleFor(letters.measures)
         // Then all of its lines do, or it would look patched.
         if (from > 0 && measured != 1f) return replaceParagraph(page, block, newText, override, entire = true)
@@ -436,7 +520,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
         if (measured == null || !onPage(rows(letters.measures, measured))) throw NoRoomException()
         rewrite(page, lines.flatMap { it.glyphs }, old, kept, chars, letters) { fonts ->
             val scale = scaleFor(fonts) ?: throw NoRoomException()
-            rows(fonts, scale).flatMapIndexed { i, row ->
+            val rows = rows(fonts, scale)
+            val levels = baselines(rows)
+            rows.flatMapIndexed { i, row ->
                 val left = leftOf(i)
                 val free = rightOf(i) - left - row.width
                 val spaces = row.chars.count { it.c == 32 }
@@ -448,7 +534,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                     Align.RIGHT -> left + free.coerceAtLeast(0f)
                     else -> left
                 }
-                place(fonts, row.chars, PPoint(x, baselineOf(i)), PPoint(1f, 0f), gap, scale)
+                place(fonts, row.chars, PPoint(x, levels[i]), PPoint(1f, 0f), gap, scale)
             }
         }
     }
@@ -536,6 +622,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         } finally {
             printed.destroy()
         }
+        val inText by lazy { (session.page(page) as? PDFPage)?.let { TextFormula.on(it.`object`) }.orEmpty() }
         val names by lazy { GlyphNames().also { n -> (session.page(page) as? PDFPage)?.let { n.read(it.`object`, MathSigns::isLarge) } } }
         /** Accents that were listed at the end of a line but stand over the first letter of the next one. */
         val early = ArrayList<Glyph>()
@@ -557,7 +644,15 @@ class TextEditor internal constructor(private val session: PdfSession) {
             override fun onChar(c: Int, origin: Point, font: Font, size: Float, q: Quad, argb: Int, flags: Int, bidi: Int) {
                 // Right-to-left text needs reordering and shaping; it is left alone rather than damaged.
                 if (bidi and 1 != 0) vertical = true
-                glyphs.add(Glyph(if (c == 0xA0) 32 else c, origin.toPPoint(), q.toPQuad(), font, size, argb and 0xFFFFFF, flags))
+                val formula = if (TextFormula.isCode(c)) inText[c] else null
+                val at = origin.toPPoint()
+                if (formula == null) glyphs.add(Glyph(if (c == 0xA0) 32 else c, at, q.toPQuad(), font, size, argb and 0xFFFFFF, flags))
+                else {
+                    fun corner(along: Float, up: Float) = PPoint(at.x + (direction.x * along + direction.y * up) * size, at.y + (direction.y * along - direction.x * up) * size)
+                    val box = PQuad(corner(0f, 0.8f), corner(formula.width, 0.8f), corner(0f, -0.2f), corner(formula.width, -0.2f))
+                    val ink = PRect.bounding(listOf(corner(0f, formula.ascent), corner(formula.width, formula.ascent), corner(0f, -formula.descent), corner(formula.width, -formula.descent)))
+                    glyphs.add(Glyph(c, at, box, font, size, argb and 0xFFFFFF, flags, ink = ink))
+                }
             }
             override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: Image?) = Unit
             override fun beginStruct(standard: String?, raw: String?, index: Int) = Unit
@@ -734,7 +829,13 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val runs = ArrayList<ArrayList<Line>>()
         for (line in blocks(page).flatten().filter { it.text.isNotBlank() }) {
             val run = runs.lastOrNull()
-            if (run != null && continues(run, line)) run.add(line) else runs.add(arrayListOf(line))
+            when {
+                run == null -> runs.add(arrayListOf(line))
+                continues(run, line) -> run.add(line)
+                // Of three lines the two that stand closer belong together: the first one ended the paragraph above.
+                run.size == 2 && line.baseline - run[1].baseline < run[1].baseline - run[0].baseline && continues(listOf(run[1]), line) -> runs.add(arrayListOf(run.removeAt(1), line))
+                else -> runs.add(arrayListOf(line))
+            }
         }
         return runs.flatMap(::splitAtShortLines)
     }
@@ -745,8 +846,10 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val size = last.size
         if (abs(next.size - size) > size * 0.06f) return false
         val step = next.baseline - last.baseline
-        if (step < size * 0.8f || step > size * 2f) return false
-        if (run.size > 1 && abs(step - (last.baseline - run[run.size - 2].baseline)) > step * 0.12f) return false
+        // Around formulas the lines stand further apart.
+        val isApart = last.glyphs.any { it.isFormula } || next.glyphs.any { it.isFormula }
+        if (step < size * 0.8f || step > size * if (isApart) 4.5f else 2f) return false
+        if (run.size > 1 && !isApart && (run.size < 3 || run[run.size - 2].glyphs.none { it.isFormula }) && abs(step - (last.baseline - run[run.size - 2].baseline)) > step * 0.12f) return false
         if (run.size == 1 && last.uniformLook != null && next.uniformLook != null && last.uniformLook != next.uniformLook) return false
         if (next.left >= last.right || next.right <= last.left) return false
         val sameLeft = if (run.size == 1) abs(next.left - last.left) < size * 4 else abs(next.left - last.left) < size * 0.6f
@@ -818,6 +921,10 @@ class TextEditor internal constructor(private val session: PdfSession) {
     private fun onLine(g: Glyph, dir: PPoint) = PPoint(g.origin.x - dir.y * g.rise, g.origin.y + dir.x * g.rise)
 
     private fun lookOf(g: Glyph): RunStyle {
+        if (g.isFormula || g.font.name == TextFormula.NAME) {
+            val near = g.beside?.let(::lookOf) ?: return RunStyle(g.font, TextStyle("", FontFamily.SERIF, false, false, g.size, g.color))
+            return if (g.isFormula) near.copy(style = near.style.copy(size = g.size, color = g.color)) else near
+        }
         val name = g.font.name.orEmpty()
         val plain = name.substringAfter('+').lowercase()
         val family = when {
@@ -893,7 +1000,16 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val result = ArrayList<StyledChar>(new.size)
         fun add(c: Int, source: Glyph, from: Glyph?, print: Int? = null) {
             val look = lookOf(source)
-            val own = if (source.rise != 0f && override.size != null) override.copy(size = look.style.size * scale) else override
+            val formula = if (from == null) formulas[c] else null
+            if (formula != null) {
+                val base = if (source.isFormula) source.beside ?: source else source
+                val style = lookOf(base).style.with(override)
+                result += StyledChar(c, RunStyle(look.font, style.copy(size = style.size * shareOf(formula, style.size))), 0f)
+                return
+            }
+            // A formula may be smaller than its text, but what is written behind it is not.
+            if (from == null && source.beside != null) return add(c, source.beside!!, null, print)
+            val own = if ((source.rise != 0f || source.isFormula) && override.size != null) override.copy(size = look.style.size * scale) else override
             result += if (override.isEmpty) StyledChar(c, look, source.rise, from, print) else StyledChar(c, look.copy(style = look.style.with(own)), source.rise * scale, from, print)
         }
         var i = 0
@@ -1035,12 +1151,13 @@ class TextEditor internal constructor(private val session: PdfSession) {
         if (!ch.step.isNaN()) return ch.step
         val shape = fonts[ch]
         val old = ch.from
+        if (TextFormula.isCode(ch.c)) return shape.advance * ch.look.style.size + ch.extra
         // What is written a little narrower than the font says, as LaTeX does to fill lines, stays like that.
         if (old != null && ch.c > 32 && shape.font !in fileNames && ch.rest.size == old.rest) {
             val width = old.quad.ul.distanceTo(old.quad.ur) * ch.look.style.size / old.size
             if (abs(width - shape.font.advanceGlyph(shape.glyph) * ch.look.style.size) < ch.look.style.size * 0.05f) return width + ch.extra
         }
-        return (if (shape.glyph == 0) SPACE else shape.font.advanceGlyph(shape.glyph)) * ch.look.style.size + ch.extra
+        return (if (shape.glyph == 0) SPACE else shape.advance) * ch.look.style.size + ch.extra
     }
 
     /** Where an accent stands: how far behind the beginning of its letter and how far above the line. */
@@ -1119,7 +1236,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             } else {
                 if (glyphs.isEmpty()) first = ch
                 glyphs += shape.code
-                gaps += step - shape.font.advanceGlyph(shape.glyph) * ch.look.style.size * scale
+                gaps += step - shape.advance * ch.look.style.size * scale
                 if (marks != null) emit()
             }
         }
@@ -1164,7 +1281,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
     private inner class Letters(val chars: List<StyledChar>, val own: Map<TextStyle, OwnFont>) {
         val choices = choose(chars, own)
         /** For trying a layout out: a font that is once added to the document cannot be taken back. */
-        val measures = Shapes(choices.mapValuesTo(IdentityHashMap()) { (_, it) -> Shape(it.font, "", it.glyph) })
+        val measures = Shapes(choices.mapValuesTo(IdentityHashMap()) { (_, it) -> Shape(it.font, "", it.glyph, formula = it.formula) })
     }
 
     /**
@@ -1203,12 +1320,14 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 val toPdf = Affine.from(pdfPage.transform).inverted()
                 fun shapes(letters: Letters): Shapes {
                     val usable = letters.own.filterValues { f -> f.face != null || writer.tryFont(f.font, letters = f.letters) != null }
+                    val drawn = HashMap<TextFormula, PDFObject>()
                     val choices = if (usable.size == letters.own.size) letters.choices else choose(letters.chars, usable)
                     return Shapes(choices.mapValuesTo(IdentityHashMap()) { (ch, choice) ->
-                        val (f, glyph, face) = choice
+                        val (f, glyph, face, formula) = choice
                         if (glyph == 0 && ch.c > 32 && !ch.isShown) throw UnsupportedGlyphException(String(Character.toChars(ch.c)))
                         when {
                             glyph == 0 -> Shape(f, "", 0)
+                            formula != null -> Shape(f, writer.share(formula.reference ?: drawn.getOrPut(formula) { formula.write(pdf) }), glyph, TextFormula.BYTE, narrow = true, formula = formula)
                             face != null -> face.codes.getValue(glyph).let { Shape(f, writer.share(it.reference), glyph, it.code, narrow = true) }
                             else -> {
                                 val name = checkNotNull(writer.tryFont(f, called = fileNames[f])) { "Bundled font could not be embedded" }
@@ -1253,7 +1372,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         if (parts.isEmpty() || parts.any { !it.isStream }) return null
         val bytes = parts.map { it.readStream() }.reduce { all, next -> all + '\n'.code.toByte() + next }
         val resources = page.`object`.getInheritable("Resources")
-        val slot = ContentStream(bytes).slotAfter(before, PRect.bounding(corners), forms(resources)) ?: return null
+        val slot = ContentStream(bytes).slotAfter(before, PRect.bounding(corners), forms(resources), names(page.`object`, resources), order(page)) ?: return null
         val clip = slot.clip?.inset(-1f) ?: return slot
         return slot.takeIf { corners.all(clip::contains) }
     }
@@ -1269,8 +1388,52 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 numbers("Matrix", 6)?.let { (a, b, c, d) -> form.get("Matrix").let { m -> Affine(a, b, c, d, m.get(4).asFloat(), m.get(5).asFloat()) } } ?: Affine(1f, 0f, 0f, 1f, 0f, 0f),
                 numbers("BBox", 4)?.let { (x0, y0, x1, y1) -> PRect(minOf(x0, x1), minOf(y0, y1), maxOf(x0, x1), maxOf(y0, y1)) },
                 forms(form.get("Resources")),
+                names(form, form.get("Resources")),
             )
         }
+    }
+
+    /** Where the letters of a page begin, in default user space and in the order they are drawn in. */
+    private fun order(page: PDFPage): List<PPoint> {
+        val drawn = PrintedOrder()
+        try {
+            page.runPageContents(drawn, Matrix(), null)
+            drawn.close()
+        } finally {
+            drawn.destroy()
+        }
+        val toPdf = Affine.from(page.transform).inverted()
+        return drawn.origins.map(toPdf::apply)
+    }
+
+    /** What the names in the operators of the page or drawing [owner] mean. */
+    private fun names(owner: PDFObject, resources: PDFObject?): ContentStream.Names {
+        val parts = owner.get("StructParents").takeIf { it.isInteger }?.let { session.pdf!!.trailer.get("Root").get("StructTreeRoot").get("ParentTree").numbered(it.asInteger()) }
+        fun isReplaced(number: Int) = parts != null && parts.isArray && number < parts.size() && parts.get(number).get("ActualText").isString
+        return ContentStream.Names(
+            { name -> resources?.get("Properties")?.get(name).let { it != null && it.isDictionary && (it.get("ActualText").isString || it.get("MCID").isInteger && isReplaced(it.get("MCID").asInteger())) } },
+            ::isReplaced,
+            { name ->
+                val font = resources?.get("Font")?.get(name)
+                when {
+                    font == null || !font.isDictionary -> 0
+                    font.get("Subtype").asName() != "Type0" -> 1
+                    font.get("Encoding").let { it.isName && it.asName() in WIDE_CODES } -> 2
+                    else -> 0
+                }
+            },
+        )
+    }
+
+    /** The entry [number] of a number tree. */
+    private fun PDFObject.numbered(number: Int, depth: Int = 0): PDFObject? {
+        val entries = get("Nums")
+        if (entries.isArray) for (i in 0 until entries.size() - 1 step 2) if (entries.get(i).asInteger() == number) return entries.get(i + 1)
+        val kids = get("Kids")
+        if (!kids.isArray || depth > 16) return null
+        return (0 until kids.size()).asSequence().map(kids::get).filter { kid ->
+            kid.get("Limits").let { !it.isArray || number in it.get(0).asInteger()..it.get(1).asInteger() }
+        }.firstNotNullOfOrNull { it.numbered(number, depth + 1) }
     }
 
     private val bundledFonts = HashMap<String, Font>()
@@ -1280,7 +1443,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         bundledFonts.getOrPut(path) { Font(path).also { fileNames[it] = File(path).nameWithoutExtension } }
     }
 
-    private data class Choice(val font: Font, val glyph: Int, val face: SimpleFonts.Face? = null)
+    private data class Choice(val font: Font, val glyph: Int, val face: SimpleFonts.Face? = null, val formula: TextFormula? = null)
 
     /**
      * Decides which font draws which letter. Words keep to one font: the document's own if it has all their letters,
@@ -1302,6 +1465,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val keeps = font != null && word.all { it.isShown || it.rest.isNotEmpty() && mine(it) != null || it.rest.isEmpty() && isSign(it) || it.c <= 32 || mine(it) != null }
             if (!keeps) word.forEach { it.part() }
             for (ch in word) result[ch] = when {
+                ch.c in formulas -> Choice(ch.look.font, 1, formula = formulas[ch.c])
                 ch.isShown -> mine(ch) ?: Choice(bundled, bundled.encodeCharacter(ch.c))
                 ch.c > 32 && isSign(ch) -> mine(ch) ?: bundled(style.copy(family = FontFamily.MATH)).let { Choice(it, it.encodeCharacter(ch.print)) }
                 keeps -> mine(ch) ?: Choice(bundled, bundled.encodeCharacter(ch.print))
@@ -1408,6 +1572,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     private companion object {
         const val INTEGRAL = 0x222B
+        /** With these every letter has two bytes. */
+        val WIDE_CODES = setOf("Identity-H", "Identity-V")
         const val UNKNOWN = 0xFFFD
         const val ROOT = 0x221A
         val DOTTED = mapOf(0x131 to 'i'.code, 0x237 to 'j'.code)
