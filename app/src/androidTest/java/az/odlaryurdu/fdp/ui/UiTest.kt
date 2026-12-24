@@ -1195,6 +1195,39 @@ class UiTest {
         assertFalse("Bold went along to the new place", Regex("<w:b ?/>").containsMatchIn(again!!.value))
     }
 
+    /** Temporary. */
+    @Test fun trialOfBoldKeys() {
+        open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
+        tap(R.string.bar_edit_text)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        until("pages", SLOW) { app.word!!.pages == 3 }
+        val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
+        ask("""window.sent = []; (() => {
+            const e = fdp.touch.editor, v = e.view, t0 = performance.now();
+            const say = (s) => sent.push(Math.round(performance.now() - t0) + ' ' + s + ' ' + (v.composing ? '+' : '-') + ' sel ' + e.state.selection.from + '-' + e.state.selection.to
+                + ' stored ' + (e.state.storedMarks?.map((m) => m.type.name).join() ?? 'n') + ' waits ' + e.fdpLooks.waits() + ' busy ' + e.fdpLooks.busy());
+            const text = () => { const o = []; e.state.selection.${'$'}from.parent && e.state.doc.descendants((n) => { if (n.type.name === 'paragraph' && n.textContent.includes('ltimet')) n.descendants((x) => { if (x.isText) o.push((x.marks.some((m) => m.type.name === 'bold') ? '*' : '') + x.text); }); }); return o.join('|'); };
+            for (const t of ['keydown', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend', 'fdpfinish'])
+                document.addEventListener(t, (x) => say(t + ' ' + (x.inputType ?? x.key ?? '') + ' ' + JSON.stringify(x.data ?? null)), true);
+            e.on('transaction', ({ transaction: r }) => say('  tr ' + (r.docChanged ? 'doc ' : '') + Object.keys(r.meta).join() + ' [' + text() + ']'));
+        })(); 1""")
+        device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
+        until("caret") { app.word!!.page.hasFocus() }
+        keyOf('a')
+        press(R.string.word_bold)
+        until("bold") { "bold" in app.word!!.state.on }
+        shot("62-word-bold")
+        device.executeShellCommand("input text SALAMFDP")
+        until("typed", SLOW) { app.word!!.isDirty }
+        shot("63-word-typed")
+        try {
+            val xml = wordText()
+            assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*SALAMFDP").containsMatchIn(xml))
+        } finally {
+            File(shots, "$language-bold.txt").writeText(ask("sent.join('\\n')").replace("\\n", "\n"))
+        }
+    }
+
     /** A Word document is read like a PDF and edited like in Word. */
     @Test fun readsAndEditsAWordDocument() {
         open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
