@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.reader
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import kotlin.math.pow
 
 /** Colours for reading, applied while drawing: the document itself never changes. */
 enum class ColorMode {
@@ -49,13 +50,15 @@ enum class ColorMode {
         val COMFORT_RANGE = 0.1f..1f
 
         /**
-         * White light with less blue. Some green goes with it, as in the light of a lamp: without that the page would
-         * be plainly yellow. The warmest light is a little dimmer too.
+         * White light with less blue. [comfort] is a share of the light itself, and screens do not show numbers as light
+         * in equal steps: half of the light is still 73% of the number. Some green goes with the blue, as in the light of
+         * a lamp, or the page would be plainly yellow. The warmest light is a little dimmer too.
          */
         fun warmth(comfort: Float): Color {
             val c = comfort.coerceIn(0f, 1f)
             val bright = 1f - 0.15f * c * c
-            return Color(bright, bright * (1f - 0.4f * c), bright * (1f - c))
+            val blue = (1f - c).pow(1 / 2.2f)
+            return Color(bright, bright * (1f - 0.4f * (1f - blue)), bright * blue)
         }
 
         /** What modes of earlier versions have become. */

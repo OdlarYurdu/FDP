@@ -15,7 +15,7 @@ class ColorModeTest {
     @Test fun comfortHoldsBlueLightBack() {
         assertEquals(0, ColorMode.COMFORT.shows(255, 255, 255, comfort = 1f)[2])
         val (r, g, b) = ColorMode.COMFORT.shows(255, 255, 255)
-        assertTrue("warm but not yellow: $r $g $b", r > g && g > b && r - g > (g - b) / 3)
+        assertTrue("warm but not yellow: $r $g $b", r > g && g > b && r - g > (g - b) / 3 && b > 215)
         assertEquals("print stays black", listOf(0, 0, 0), ColorMode.COMFORT.shows(0, 0, 0))
         val steps = listOf(0.1f, 0.3f, 0.5f, 0.8f, 1f).map { ColorMode.COMFORT.shows(255, 255, 255, it)[2] }
         assertEquals(steps.sortedDescending(), steps)

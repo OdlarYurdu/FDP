@@ -190,12 +190,16 @@ class UiTest {
         device.takeScreenshot(File(shots, "$language-$name.png"))
     }
 
+    /** How long something took, kept with the pictures. */
+    private fun speed(line: String) = File(shots, "$language-speed.txt").appendText(line + "\n")
+
     private fun until(what: String, limit: Long = TIMEOUT, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + limit
         while (!onMain(condition)) {
             if (System.currentTimeMillis() > end) {
+                val state = if (finger.isEmpty()) "" else onMain { ", finger $finger, row ${model.viewport.row}, swipe ${model.viewport.swipe}, selection ${model.selection != null}, tool ${model.tool}" }
                 shot("timeout")
-                throw AssertionError("Timed out: $what")
+                throw AssertionError("Timed out: $what$state")
             }
             Thread.sleep(100)
         }
@@ -346,13 +350,18 @@ class UiTest {
         onMain { app.settings.theme = ThemeMode.SYSTEM }
     }
 
-    /** A finger that goes sideways to [to], given as parts of the screen, and may rest there. */
+    /** Where the last sweep began, for the message of a test that fails. */
+    private var finger = ""
+
+    /** A finger that goes sideways to [to], given as parts of the screen, and may rest there. [y] is a part of the space between the bars. */
     private fun sweep(from: Float, to: Float, y: Float, rest: Long = 200, atRest: () -> Unit = {}) {
         val start = SystemClock.uptimeMillis()
         val steps = 24
         val page = find(By.res("page")).visibleBounds
+        val height = onMain { model.viewport.run { topInset + (this.height - topInset - bottomInset) * y } }
+        finger = "from ${page.left + page.width() * from}, $height on $page"
         fun send(action: Int, part: Float) {
-            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (from + (to - from) * part), page.top + page.height() * y, 0)
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (from + (to - from) * part), height, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
             instrumentation.uiAutomation.injectInputEvent(event, true)
             event.recycle()
@@ -618,7 +627,7 @@ class UiTest {
         val start = SystemClock.uptimeMillis()
         open(long, "Qalın.pdf")
         until("first page") { model.renderer.base.isNotEmpty() }
-        Log.i("FDP-SPEED", "3000 pages: first page after ${SystemClock.uptimeMillis() - start} ms")
+        speed("3000 pages: first page after ${SystemClock.uptimeMillis() - start} ms")
         until("all sizes") { model.pageSizes[2993].width == 842f }
         assertEquals(0, onMain { model.currentPage })
         goTo(2502)
@@ -644,7 +653,7 @@ class UiTest {
         }
         start = SystemClock.uptimeMillis()
         again()
-        Log.i("FDP-SPEED", "Word document: $first ms, again: ${SystemClock.uptimeMillis() - start} ms")
+        speed("Word document: $first ms, again: ${SystemClock.uptimeMillis() - start} ms")
         assertEquals(pages, onMain { model.pageCount })
         assertEquals(name, kept.list()!!.single())
         val blank = File(target.cacheDir, "blank.docx").also(WordFile::createBlank)

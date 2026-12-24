@@ -33,8 +33,10 @@ class Viewport {
         private set
     var height by mutableIntStateOf(0)
         private set
-    private var topInset = 0f
-    private var bottomInset = 0f
+    var topInset = 0f
+        private set
+    var bottomInset = 0f
+        private set
 
     var scale by mutableFloatStateOf(1f)
         private set

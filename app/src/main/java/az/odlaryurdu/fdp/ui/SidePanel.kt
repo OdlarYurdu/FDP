@@ -111,7 +111,7 @@ fun SidePanel(
     Column(modifier.fillMaxSize()) {
         PrimaryScrollableTabRow(tabs.indexOf(current), edgePadding = 4.dp, containerColor = Color.Transparent, minTabWidth = 56.dp) {
             tabs.forEach { t ->
-                Tab(t == current, { onTab(t) }, icon = { Icon(t.icon, stringResource(t.label)) })
+                Tab(t == current, { onTab(t) }, icon = { Icon(t.icon, stringResource(t.label)) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Text(stringResource(current.label), Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp), style = MaterialTheme.typography.titleMedium)

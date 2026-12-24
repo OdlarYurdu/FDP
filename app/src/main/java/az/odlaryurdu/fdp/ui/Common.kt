@@ -277,7 +277,7 @@ fun ActionRow(icon: ImageVector, label: String, supporting: String? = null, enab
         headlineContent = { Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)) },
         supportingContent = supporting?.let { { Text(it) } },
         leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)) },
-        modifier = Modifier.clickable(enabled, onClick = onClick),
+        modifier = Modifier.clickable(enabled, onClick = onClick).padding(horizontal = 8.dp),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }
