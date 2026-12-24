@@ -43,6 +43,7 @@ const patches = [
 		editor.fdpLooks = waiting.looks;
 		editor.fdpShown = (state) => waiting.looks.shown(state);
 		const now = () => { if (waiting.view && !view.composing && (waiting.ranges.length || waiting.looks.waits())) view.dispatch(view.state.tr.setMeta('runsWaited', true)); };
+		waiting.now = now;
 		const end = () => queueMicrotask(now);
 		view.dom.addEventListener('compositionend', end);
 		view.dom.addEventListener('fdpfinish', now);
@@ -51,7 +52,12 @@ const patches = [
 	appendTransaction(transactions, _oldState, newState) {
 	const tr = newState.tr;
 	const looks = waiting.looks(transactions, _oldState, newState, !!waiting.view?.composing);
-	if (looks) return looks;
+	if (looks) {
+		// A plugin does not hear of its own change, but the letters need their run, or the file has them without the look.
+		waiting.ranges = collectChangedRangesThroughTransactions(transactions, newState.doc.content.size, { extraRanges: waiting.ranges });
+		if (waiting.ranges.length) queueMicrotask(waiting.now);
+		return looks;
+	}
 	const composed = (t) => !t.docChanged || t.getMeta('composition') !== undefined || t.getMeta('appendedTransaction')?.getMeta('composition') !== undefined;
 	if (waiting.view?.composing && transactions.every(composed)) {
 		waiting.ranges = collectChangedRangesThroughTransactions(transactions, newState.doc.content.size, { extraRanges: waiting.ranges });
