@@ -11,6 +11,7 @@ Both ways of editing got better.
 - Bold and other looks chosen in the middle of a word stay, also with keyboards that write the whole word anew.
 - A pause in the middle of a word no longer makes the word appear twice.
 - After choosing bold or another look, the keyboard no longer begins again with a capital letter in the middle of the word.
+- What looks bold on the page is bold in the saved file too. With some keyboards it was not.
 - A tap somewhere else right after a word moves the caret there. Before, the next word replaced the last one.
 - Bold chosen in one place no longer goes along to where you tap next.
 - A word written over a bold one stays bold. The same goes for colour, size and the rest.
