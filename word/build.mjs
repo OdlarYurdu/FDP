@@ -40,6 +40,7 @@ const patches = [
     `const calculateInlineRunPropertiesPlugin = (editor, waiting = { ranges: [], view: null, looks: window.fdpLooks() }) => new Plugin({
 	view(view) {
 		waiting.view = view;
+		editor.fdpLooks = waiting.looks;
 		editor.fdpShown = (state) => waiting.looks.shown(state, !!waiting.view?.composing);
 		const now = () => { if (waiting.view && !view.composing && (waiting.ranges.length || waiting.looks.waits())) view.dispatch(view.state.tr.setMeta('runsWaited', true)); };
 		const end = () => queueMicrotask(now);
@@ -156,6 +157,7 @@ const patches = [
   // letter, see looks.js, where the look is kept instead.
   ['if (state.selection instanceof TextSelection && (state.storedMarks || !$pos.textOffset', 'if (state.selection instanceof TextSelection && (!android && state.storedMarks || !$pos.textOffset'],
   ['\t\tview.input.composing = true;\n\t}\n\tscheduleComposeEnd(view, timeoutComposition);', '\t\tview.input.composing = true;\n\t\tif (android && view.state.storedMarks) view.dispatch(view.state.tr.setStoredMarks(null));\n\t}\n\tscheduleComposeEnd(view, timeoutComposition);'],
+  ['const toggleMarkCascade = (markName, options = {}) => (', 'window.fdpStyled = (state, editor, name) => isRunPropertyEnabled(getSelectionFormattingState(state, editor)?.styleRunProperties?.[name]);\nconst toggleMarkCascade = (markName, options = {}) => ('],
   // The Enter key of Android was left to the browser, which put a space or a line break instead of a new paragraph.
   // Keyboards send it as a key, as the letter "\n", or together with the word that it finishes.
   // The event fdpfinish ends a word at once. Otherwise that comes a moment later and puts the caret back.

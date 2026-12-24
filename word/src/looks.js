@@ -41,6 +41,33 @@ function createLooks() {
     return shown.doc;
   };
 
+  /**
+   * Turns bold and the like on or off for the letters that follow in the word that is being written. The keyboard must
+   * not notice. Returns false when the editor has to do it, and the word has to be finished for that.
+   */
+  check.toggle = (editor, name, on) => {
+    const { state } = editor;
+    const { selection } = state;
+    const type = state.schema.marks[name];
+    if (!selection.empty || !type) return false;
+    const now = paragraph(check.shown(state, true), selection.from);
+    if (!now) return false;
+    const marks = (before ? before.chosen : chosen?.marks) ?? [...now.letters].reverse().find((l) => l.pos < selection.from)?.looks;
+    if (!marks) return false;
+    // As the editor does it: what the style of the paragraph turns on has to be turned off by a mark that says so.
+    const off = name === 'underline' ? { underlineType: 'none' } : { value: '0' };
+    const mark = marks.find((m) => m.type === type);
+    const never = !!mark && Object.entries(off).every(([k, v]) => mark.attrs[k] === v || k === 'value' && mark.attrs[k] === false);
+    const styled = window.fdpStyled(state, editor, name);
+    if ((mark ? !never : styled) !== on) return false;
+    const next = marks.filter((m) => m.type !== type);
+    if (on && styled) next.push(type.create(off));
+    else if (!on && !never) next.push(type.create());
+    if (before) before = { ...now, chosen: next, told: true };
+    else chosen = { marks: next, pos: selection.from, since: 0 };
+    return true;
+  };
+
   return check;
 
   /** For every change; returns a transaction when something has to be put right. */
@@ -103,7 +130,7 @@ function createLooks() {
       for (const m of letter.looks) if (!want.some((n) => n.eq(m))) tr.removeMark(letter.pos, to, m);
       for (const m of want) tr.addMark(letter.pos, to, m);
     });
-    if (!tr.docChanged) return null;
+    if (!tr.docChanged && !old.told) return null;
     // Whoever goes on writing goes on in the same look.
     const last = [...b].reverse().find((l) => l.pos < state.selection.from);
     if (state.selection.empty && last && last === b[b.length - end - 1] && added) tr.setStoredMarks([...(state.storedMarks ?? []).filter((m) => !LOOKS.has(m.type.name)), ...added]);

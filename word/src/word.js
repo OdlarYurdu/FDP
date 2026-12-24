@@ -68,6 +68,18 @@ function postState() {
   post('state', state);
 }
 
+/** Bold and the like in the middle of a word, without a word to the keyboard. */
+function toggleInWord(id) {
+  const { editor } = touch;
+  const mark = { bold: 'bold', italic: 'italic', underline: 'underline', strikethrough: 'strike' }[id];
+  if (!mark || !editor.view.composing || !look) return false;
+  const on = look.on.includes(id);
+  if (!editor.fdpLooks?.toggle(editor, mark, on)) return false;
+  look.on = on ? look.on.filter((l) => l !== id) : [...look.on, id];
+  postState();
+  return true;
+}
+
 /** Every page in the document at its own place, one per sheet, once letters and pictures are there. */
 async function preparePrint() {
   await document.fonts.ready;
@@ -229,7 +241,11 @@ window.fdp = {
   keep: save,
   /** Called when the formula editor opens, so that the finished equation appears at once. */
   prepareMath: () => void loadMath().catch(() => {}),
-  run: (id, value) => toolbar.execute(id, value ?? undefined),
+  run(id, value) {
+    if (toggleInWord(id)) return true;
+    finishWord();
+    return toolbar.execute(id, value ?? undefined);
+  },
   fitText,
   getZoom: () => doc.getZoom(),
   /** What is selected, for the clipboard of the phone. */
@@ -324,7 +340,7 @@ window.fdp = {
   get doc() { return doc; },
   get toolbar() { return toolbar; },
 };
-for (const name of ['prepareMath', 'run', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
+for (const name of ['prepareMath', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
   const act = window.fdp[name];
   window.fdp[name] = function (...args) { finishWord(); return act.apply(this, args); };
 }

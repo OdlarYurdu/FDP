@@ -1173,10 +1173,6 @@ class UiTest {
         shot("66-word-keys")
         assertTrue("Bold went out in the word", "bold" in onMain { app.word!!.state.on })
         untilPage("a paragraph of two words", "$WORDS.includes('¶hello worldwide¶')")
-        // The keyboard of Android 12 begins it with a capital letter now and then, or with two.
-        fun written(what: String) = ask("fdp.touch.editor.state.doc.textContent.match(/$what/i)[0]").trim('"')
-        written("hello worldwide").let { assertTrue("No other capital letters: $it", Regex("[Hh]ello worldW?w?I?i?de").matches(it)) }
-        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>[Ww][Ii]de<").containsMatchIn(wordText()))
         // The usual way: a word, a space, another look, and the next word.
         press(R.string.word_bold)
         until("not bold") { "bold" !in app.word!!.state.on }
@@ -1184,15 +1180,17 @@ class UiTest {
         press(R.string.word_bold)
         until("bold again") { "bold" in app.word!!.state.on }
         write("more", after = "worldwide ")
-        assertEquals("more", written("more"))
-        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>more<").containsMatchIn(wordText()))
+        // A keyboard that is disturbed in a word goes on with a capital letter.
+        assertEquals("ello worldwide more", ask("fdp.touch.editor.state.doc.textContent.match(/hello worldwide more/i)[0]").trim('"').drop(1))
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
         untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('wide')")
         until("the look at the new place") { "bold" !in app.word!!.state.on }
         write("again")
         shot("67-word-keys-elsewhere")
         untilPage("all words once", "['hello', 'worldwide', 'again'].every(w => $WORDS.split(w).length === 2)")
-        val again = Regex("<w:r[ >](?:(?!</w:r>).)*[Aa]gain(?:(?!</w:r>).)*</w:r>").find(wordText())
+        val text = wordText()
+        for (word in listOf("wide", "more")) assertTrue("$word is bold", Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>$word<").containsMatchIn(text))
+        val again = Regex("<w:r[ >](?:(?!</w:r>).)*[Aa]gain(?:(?!</w:r>).)*</w:r>").find(text)
         assertFalse("Bold went along to the new place", Regex("<w:b ?/>").containsMatchIn(again!!.value))
     }
 
