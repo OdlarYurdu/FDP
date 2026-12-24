@@ -13,7 +13,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
     private val fontNames = HashMap<Font, String>()
     private val shared = HashMap<String, String>()
     /** What the glyphs written with each font resource stand for. */
-    private val meanings = HashMap<String, HashMap<Int, Int>>()
+    private val meanings = HashMap<String, HashMap<Int, String>>()
 
     /**
      * Makes [font] available on the page and returns its resource name.
@@ -21,7 +21,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
      * @param letters letters by glyph, so that the text can be found and copied even if the font cannot tell
      * @param called name of a bundled font; MuPDF would write the first letters of its path into the document
      */
-    fun tryFont(font: Font, sharedObject: PDFObject? = null, letters: Map<Int, Int> = emptyMap(), called: String? = null): String? {
+    fun tryFont(font: Font, sharedObject: PDFObject? = null, letters: Map<Int, String> = emptyMap(), called: String? = null): String? {
         fontNames[font]?.let { return it }
         val fonts = resourceDictionary("Font")
         val ref = sharedObject ?: runCatching { pdf.addFont(font) }.getOrNull() ?: return null
@@ -47,9 +47,9 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         generateSequence(1) { it + 1 }.map { "FDP$it" }.first { fonts.get(it).isNull }.also { fonts.put(it, reference) }
     }
 
-    /** Notes that [glyph] of the font [name] was written for the letter [c]. */
-    fun means(name: String, glyph: Int, c: Int) {
-        meanings.getOrPut(name) { HashMap() }[glyph] = c
+    /** Notes that [glyph] of the font [name] was written for [letters], which are several in a ligature. */
+    fun means(name: String, glyph: Int, letters: String) {
+        meanings.getOrPut(name) { HashMap() }[glyph] = letters
     }
 
     /**
@@ -185,8 +185,8 @@ internal object UnicodeTable {
     fun isSound(table: String) = !Regex("<[0-9a-fA-F]{5}>").containsMatchIn(table)
 
     /** Reads what MuPDF and [write] produce; letters by glyph. */
-    fun read(table: String): Map<Int, Int> {
-        val result = HashMap<Int, Int>()
+    fun read(table: String): Map<Int, String> {
+        val result = HashMap<Int, String>()
         for (block in BLOCK.findAll(table)) {
             val body = block.groupValues[2]
             if (block.groupValues[1] == "char") {
@@ -195,7 +195,9 @@ internal object UnicodeTable {
                 RANGE.findAll(body).forEach { m ->
                     val first = m.groupValues[1].toInt(16)
                     val c = letter(m.groupValues[3]) ?: return@forEach
-                    for (glyph in first..m.groupValues[2].toInt(16)) result[glyph] = c + glyph - first
+                    val last = c.codePointBefore(c.length)
+                    val before = c.dropLast(Character.charCount(last))
+                    for (glyph in first..m.groupValues[2].toInt(16)) result[glyph] = before + String(Character.toChars(last + glyph - first))
                 }
             }
         }
@@ -203,21 +205,21 @@ internal object UnicodeTable {
     }
 
     /** MuPDF writes letters above U+FFFF with five digits, the standard wants two times four. */
-    private fun letter(hex: String): Int? = when {
-        hex.length <= 5 -> hex.toInt(16)
-        hex.length == 8 -> Character.toCodePoint(hex.take(4).toInt(16).toChar(), hex.drop(4).toInt(16).toChar()).takeIf(Character::isValidCodePoint)
+    private fun letter(hex: String): String? = when {
+        hex.length <= 5 -> String(Character.toChars(hex.toInt(16)))
+        hex.length % 4 == 0 -> hex.chunked(4).map { it.toInt(16).toChar() }.joinToString("")
         else -> null
     }
 
-    fun write(letters: Map<Int, Int>): String = buildString {
+    fun write(letters: Map<Int, String>): String = buildString {
         append("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
         append("/CIDSystemInfo <</Registry(Adobe)/Ordering(UCS)/Supplement 0>> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n")
         append("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
-        letters.entries.filter { it.key in 0..0xFFFF && it.value > 0 }.sortedBy { it.key }.chunked(100).forEach { part ->
+        letters.entries.filter { it.key in 0..0xFFFF && it.value.any { c -> c.code > 0 } }.sortedBy { it.key }.chunked(100).forEach { part ->
             append(part.size).append(" beginbfchar\n")
             for ((glyph, c) in part) {
                 append(String.format(Locale.ROOT, "<%04X> <", glyph))
-                Character.toChars(c).forEach { append(String.format(Locale.ROOT, "%04X", it.code)) }
+                c.forEach { append(String.format(Locale.ROOT, "%04X", it.code)) }
                 append(">\n")
             }
             append("endbfchar\n")

@@ -1210,7 +1210,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                             face != null -> face.codes.getValue(glyph).let { Shape(f, writer.share(it.reference), glyph, it.code, narrow = true) }
                             else -> {
                                 val name = checkNotNull(writer.tryFont(f, called = fileNames[f])) { "Bundled font could not be embedded" }
-                                if (ch.rest.isEmpty() && !ch.isShown) writer.means(name, glyph, if (ch.print >= OWN_SIGNS) ch.c else ch.print)
+                                if (ch.rest.isEmpty() && !ch.isShown) writer.means(name, glyph, String(Character.toChars(if (ch.print >= OWN_SIGNS) ch.c else ch.print)))
                                 Shape(f, name, glyph)
                             }
                         }
@@ -1248,7 +1248,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val contents = page.`object`.get("Contents")
         if (!contents.isStream) return null
         val bytes = contents.readStream()
-        val slot = ContentStream(bytes).slotAfter(before) ?: return null
+        val slot = ContentStream(bytes).slotAfter(before, PRect.bounding(corners)) ?: return null
         val clip = slot.clip?.inset(-1f) ?: return slot to bytes
         return if (corners.all(clip::contains)) slot to bytes else null
     }
@@ -1297,8 +1297,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     /** A font of the document that can draw more text. [face] is there when it can only be used the way the page does. */
-    private class OwnFont(val font: Font, private val printed: Map<Int, Int>, private val hasTable: Boolean, val face: SimpleFonts.Face?, private val means: Map<Int, Int>) {
-        val letters get() = printed.entries.associate { (c, glyph) -> glyph to (means[c] ?: c) }
+    private class OwnFont(val font: Font, private val printed: Map<Int, Int>, private val hasTable: Boolean, val face: SimpleFonts.Face?, private val means: Map<Int, String>) {
+        val letters get() = printed.entries.associate { (c, glyph) -> glyph to (means[c] ?: String(Character.toChars(c))) }
 
         fun glyph(c: Int) = (printed[c] ?: if (hasTable && c < OWN_SIGNS) font.encodeCharacter(c) else 0).takeIf { face == null || it in face.codes } ?: 0
 
@@ -1319,10 +1319,10 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 val hasTable = letters.isNotEmpty() && letters.all { fits(it, font.encodeCharacter(it.print)) }
                 if (!hasTable && seen.isEmpty()) return null
                 val face = if (fonts.isSimple(font)) fonts.face(font) ?: return null else null
-                fun meaning(g: Glyph) = if (g.rest == 0) g.c else sample.indexOf(g).let { i -> LIGATURES[String(IntArray(g.rest + 1) { sample.getOrNull(i + it)?.c ?: 0 }, 0, g.rest + 1)] }
-                // In fonts of two bytes a glyph can only be explained by one sign.
+                fun meaning(g: Glyph) = if (g.rest == 0) String(Character.toChars(g.c)) else sample.indexOf(g).let { i -> List(g.rest + 1) { sample.getOrNull(i + it)?.c ?: 0 } }.takeIf { all -> all.all { it > 32 } }?.joinToString("") { String(Character.toChars(it)) }
+                // In fonts of two bytes a glyph has one meaning everywhere, so one that is not clear is left alone.
                 val clear = if (face != null) seen else seen - signs.filter { meaning(it) == null }.map { it.print }.toSet()
-                return OwnFont(font, clear, hasTable, face, signs.associate { it.print to (meaning(it) ?: it.c) })
+                return OwnFont(font, clear, hasTable, face, signs.associate { it.print to (meaning(it) ?: String(Character.toChars(it.c))) })
             }
         }
     }
@@ -1394,7 +1394,6 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val DOTLESS = mapOf('i'.code to 0x131, 'j'.code to 0x237)
         /** Glyphs that stand for no letter get a number from here on, in an area Unicode leaves free. */
         const val OWN_SIGNS = 0xF0000
-        val LIGATURES = mapOf("ff" to 0xFB00, "fi" to 0xFB01, "fl" to 0xFB02, "ffi" to 0xFB03, "ffl" to 0xFB04)
         /** Where a letter can be hit, the best place first. MuPDF leaves out a tenth at every edge. */
         val PLACES = listOf(0.5f, 0.2f, 0.8f).flatMap { u -> listOf(0.5f, 0.4f, 0.6f, 0.3f, 0.7f, 0.2f, 0.8f).map { u to it } }.sortedBy { (_, v) -> abs(v - 0.5f) }
         /** Between a letter and a new accent, in thousandths of the size. */

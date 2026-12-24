@@ -404,6 +404,22 @@ class EngineTest {
         assertTrue("$end > $next", end <= next + 0.5f)
     }
 
+    @Test fun changedTextStaysAboveTheColourBehindIt() {
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
+        val body = "BT /F1 14 Tf 72 700 Td (A line) Tj ET q 1 1 0 rg 72 640 80 20 re f Q BT /F1 14 Tf 74 645 Td (marked) Tj ET BT /F1 14 Tf 72 600 Td (The end) Tj ET"
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, body))
+        val file = File(dir, "marked.pdf").also { pdf.save(it.path, "") }
+        pdf.destroy()
+        val s = session(file)
+        s.editLine("marked", { "changed" })
+        val area = s.search(0, "changed", SearchOptions()).single().quads.single().bounds
+        val pixels = s.pixels(0)
+        val dark = (area.y0.toInt()..area.y1.toInt()).sumOf { y -> (area.x0.toInt()..area.x1.toInt()).count { x -> pixels[y * 595 + x].let { it ushr 24 == 255 && it and 0xFF00 < 0x6000 } } }
+        assertTrue("The words are hidden: $dark", dark > 20)
+        assertTrue(Regex("A line\\s+changed\\s+The end").containsMatchIn(s.plainText(0)))
+    }
+
     @Test fun deletesLineAndAppliesStyle() {
         val s = session(textPdf(listOf("Keep me", "Delete me", "Style me")))
         s.editLine("Delete", { "" })

@@ -23,8 +23,10 @@ internal class ContentStream(private val bytes: ByteArray) {
     /**
      * The slot right after the text that starts on the same baseline as [anchor], at or before it.
      * With a null [anchor], the slot in front of the first text. All in default user space.
+     * @param area where the new text will stand; what is painted there before the next text, like the colour
+     *   behind marked words, comes before the slot
      */
-    fun slotAfter(anchor: PPoint?): Slot? {
+    fun slotAfter(anchor: PPoint?, area: PRect? = null): Slot? {
         var state = State(IDENTITY, 0f, null, false)
         val stack = ArrayDeque<State>()
         val operands = ArrayList<Any?>()
@@ -34,9 +36,17 @@ internal class ContentStream(private val bytes: ByteArray) {
         var bestDistance = Float.MAX_VALUE
         // The text last drawn is a match, and the slot is wherever the next positioning operator starts.
         var pending = false
+        // No other text has come since the slot was found.
+        var fresh = false
+        var painted: PRect? = null
         var pendingPath: PRect? = null
         var pathIsRect = true
         var clipNext = false
+
+        fun paint(x: Float, y: Float) {
+            val p = state.ctm.apply(PPoint(x, y))
+            painted = painted?.let { PRect(minOf(it.x0, p.x), minOf(it.y0, p.y), maxOf(it.x1, p.x), maxOf(it.y1, p.y)) } ?: PRect(p.x, p.y, p.x, p.y)
+        }
 
         fun slot(at: Int) = if (state.clipUnknown) null else Slot(at, state.ctm, if (inText) lineMatrix else null, state.clip)
 
@@ -52,6 +62,7 @@ internal class ContentStream(private val bytes: ByteArray) {
             val opStart = reader.operandStart.takeIf { operands.isNotEmpty() } ?: start
             if (pending && token.name in MOVES) {
                 best = slot(opStart)
+                fresh = best != null
                 pending = false
             }
             when (token.name) {
@@ -62,8 +73,12 @@ internal class ContentStream(private val bytes: ByteArray) {
                     val r = listOf(PPoint(num(0), num(1)), PPoint(num(0) + num(2), num(1) + num(3))).map(state.ctm::apply)
                     if (pendingPath != null) pathIsRect = false
                     pendingPath = PRect.of(r[0], r[1])
+                    for (x in listOf(num(0), num(0) + num(2))) for (y in listOf(num(1), num(1) + num(3))) paint(x, y)
                 }
-                "m", "l", "c", "v", "y" -> pathIsRect = false
+                "m", "l", "c", "v", "y" -> {
+                    pathIsRect = false
+                    for (i in 0 until operands.size - 1 step 2) paint(num(i), num(i + 1))
+                }
                 "W", "W*" -> clipNext = true
                 "n", "f", "F", "f*", "S", "s", "B", "B*", "b", "b*" -> {
                     if (clipNext) {
@@ -77,6 +92,8 @@ internal class ContentStream(private val bytes: ByteArray) {
                     clipNext = false
                     pendingPath = null
                     pathIsRect = true
+                    if (fresh && !inText && token.name in FILLS && area != null && painted?.intersects(area) == true) slot(reader.at)?.let { best = it }
+                    painted = null
                 }
                 "BT" -> {
                     if (anchor == null) return slot(start)
@@ -93,6 +110,7 @@ internal class ContentStream(private val bytes: ByteArray) {
                 "T*", "'", "\"" -> lineMatrix = translate(0f, -state.leading).then(lineMatrix)
             }
             if (anchor != null && token.name in SHOWS) {
+                fresh = false
                 val local = lineMatrix.then(state.ctm)
                 val origin = PPoint(local.e, local.f)
                 val length = kotlin.math.hypot(local.a, local.b).coerceAtLeast(1e-6f)
@@ -117,10 +135,12 @@ internal class ContentStream(private val bytes: ByteArray) {
     /** Splits the stream into operands and operators. Only numbers matter as operands. */
     private inner class Reader {
         private var pos = 0
+        /** Behind the last operator. */
+        val at get() = pos
         /** Where the operands of the current operator begin. */
         var operandStart = 0
             private set
-        private var fresh = true
+        private var atStart = true
 
         fun skipSpace(): Int {
             while (pos < bytes.size) {
@@ -134,8 +154,8 @@ internal class ContentStream(private val bytes: ByteArray) {
 
         fun next(): Any? {
             if (pos >= bytes.size) return null
-            if (fresh) operandStart = pos
-            fresh = false
+            if (atStart) operandStart = pos
+            atStart = false
             when (bytes[pos].toInt().toChar()) {
                 '(' -> skipString()
                 '<' -> if (peek(1) == '<') skipNested('<', '>') else while (pos < bytes.size && bytes[pos++].toInt() != '>'.code) Unit
@@ -151,7 +171,7 @@ internal class ContentStream(private val bytes: ByteArray) {
                     w.toFloatOrNull()?.let { return it }
                     if (w == "true" || w == "false" || w == "null") return OTHER
                     if (w == "ID") skipInlineImage()
-                    fresh = true
+                    atStart = true
                     return Operator(w)
                 }
             }
@@ -224,6 +244,7 @@ internal class ContentStream(private val bytes: ByteArray) {
         const val DELIMITERS = "()<>[]{}/%"
         val SPACES = setOf(0, 9, 10, 12, 13, 32)
         val SHOWS = setOf("Tj", "TJ", "'", "\"")
+        val FILLS = setOf("f", "F", "f*", "B", "B*", "b", "b*")
         val MOVES = setOf("Tm", "Td", "TD", "T*", "'", "\"", "ET")
         fun translate(x: Float, y: Float) = Affine(1f, 0f, 0f, 1f, x, y)
     }
