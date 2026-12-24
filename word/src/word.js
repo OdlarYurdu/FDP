@@ -282,6 +282,17 @@ function clearWide() {
   if (isWide(view.state.selection)) view.dispatch(deleting(view.state));
 }
 
+/** What is put in never takes the place of an equation that stands alone and was only touched: it goes behind it. */
+function leaveEquation() {
+  const { view } = touch.editor;
+  const { selection, schema, tr } = view.state;
+  if (selection.node?.type.name !== 'mathBlock') return;
+  const behind = () => selection.constructor.near(tr.doc.resolve(selection.to), 1);
+  // At the end of the document a line has to be made for it.
+  if (!behind().$from.parent.inlineContent) tr.insert(selection.to, schema.nodes.paragraph.create());
+  view.dispatch(tr.setSelection(behind()));
+}
+
 const SLICE = 'application/x-superdoc-slice';
 const MEDIA = 'application/x-superdoc-media';
 /** What was copied last, with all that SuperDoc knows about it. */
@@ -326,8 +337,6 @@ window.fdp = {
     const act = () => equations.command(() => toggleLook(touch.editor, id) || toolbar.execute(id, value ?? undefined));
     return /^table-.*column/.test(id) ? tables.columns(act, roomForTable()) : act();
   },
-  fitText,
-  getZoom: () => doc.getZoom(),
   /** What is selected, for the clipboard of the phone. */
   copy() {
     const { view } = touch.editor;
@@ -357,9 +366,7 @@ window.fdp = {
       clipboardData.setData(SLICE, copied.slice);
       if (copied.media) clipboardData.setData(MEDIA, copied.media);
     }
-    // What is pasted never takes the place of an equation that was only touched.
-    const { selection, tr } = view.state;
-    if (selection.node?.type.name === 'mathBlock') view.dispatch(tr.setSelection(selection.constructor.near(tr.doc.resolve(selection.to), 1)));
+    leaveEquation();
     clearWide();
     const { doc: before, selection: { to } } = view.state;
     view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
@@ -382,6 +389,7 @@ window.fdp = {
       const margins = touch.view.getPages()[0]?.margins ?? { left: 96, right: 96 };
       // 816 px is a page of 8.5 inches, for the moment in which none is drawn.
       const page = (document.querySelector('.superdoc-page')?.getBoundingClientRect().width / doc.getZoom() * 100) || 816;
+      leaveEquation();
       clearWide();
       // In a table, not wider than its cell: the other columns would make room for it.
       const { $from } = touch.editor.state.selection;
@@ -391,7 +399,8 @@ window.fdp = {
         // The width of the text here, which is less in columns and more on a page that lies.
         : touch.view.getPages().flatMap((p) => p.fragments ?? []).find((f) => f.kind === 'para' && f.pmStart <= $from.pos && $from.pos <= f.pmEnd)?.width ?? page - margins.left - margins.right;
       const k = Math.min(1, wide / img.width, 600 / img.height);
-      touch.editor.commands.setImage({ src, alt: '', size: { width: Math.round(img.width * k), height: Math.round(img.height * k) } });
+      // The picture may take the place of an equation that is held with the finger.
+      equations.command(() => touch.editor.commands.setImage({ src, alt: '', size: { width: Math.round(img.width * k), height: Math.round(img.height * k) } }));
     };
     img.onerror = () => post('error', 'Unknown picture');
     img.src = src;
@@ -404,7 +413,7 @@ window.fdp = {
     try {
       await loadMath();
       const { view } = touch.editor;
-      if (at == null) clearWide();
+      if (at == null) { leaveEquation(); clearWide(); }
       const { state } = view;
       if (at != null && original != null) at = placeOf(at, original);
       const old = at == null ? null : state.doc.nodeAt(at);
@@ -450,8 +459,6 @@ window.fdp = {
   },
   selectAll() { touch.editor.commands.selectAll(); touch.update(); },
   get touch() { return touch; },
-  get doc() { return doc; },
-  get toolbar() { return toolbar; },
 };
 for (const name of ['prepareMath', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
   const act = window.fdp[name];

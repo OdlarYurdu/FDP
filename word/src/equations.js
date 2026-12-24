@@ -73,7 +73,7 @@ export function guardEquations(editor, open) {
       const start = $from.before(depth);
       const tr = state.tr.delete(start, start + paragraph.nodeSize);
       const near = state.selection.constructor;
-      view.dispatch(tr.setSelection(near.near(tr.doc.resolve(start), 1)).scrollIntoView());
+      view.dispatch(tr.setSelection(near.near(tr.doc.resolve(start), side)).scrollIntoView());
       return true;
     }
     open(at, side > 0);

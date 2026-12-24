@@ -115,6 +115,7 @@ async function open() {
     const place = document.getElementById('slides');
     const pictures = new Map();
     const waits = [];
+    let blank = 0;
     for (const [i, slide] of slides.entries()) {
       const sheet = document.createElement('div');
       sheet.id = `slide${i + 1}`;
@@ -132,6 +133,7 @@ async function open() {
         sheet.append(handle.element);
         waits.push(handle.ready);
       } catch (e) {
+        blank++;
         post('problem', String(e?.message ?? e));
       }
       // Lets the page breathe, so that a long presentation does not count as hung.
@@ -145,6 +147,8 @@ async function open() {
     // Better nothing than the sign of a broken picture, as for TIFF.
     await ready((image) => { image.style.visibility = 'hidden'; });
     settle(place);
+    // Before the sizes: the app must not keep a copy in which slides are missing.
+    if (blank) post('blank', blank);
     post('print', slides.map(() => [width, height]));
   } catch (e) {
     post('error', String(e?.message ?? e ?? 'unknown'));

@@ -278,6 +278,6 @@ window.fdp = {
       post('failed', String(e?.message ?? e));
     }
   },
-  put, show: open, field, latex, groups: GROUPS, numbers: NUMBERS, toDrawing, toMathml, toOmml: (tex) => toOmml(toMathml(tex, true)),
+  put, field, latex, groups: GROUPS, numbers: NUMBERS, toDrawing, toOmml: (tex) => toOmml(toMathml(tex, true)),
 };
 post('loaded');

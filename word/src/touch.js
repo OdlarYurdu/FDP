@@ -57,7 +57,8 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
     const end = at.depth ? blockEnd(at) : d.content.size;
     // Runs and marks count as positions of their own, so the word is searched position by position.
     const letter = (p) => { const t = d.textBetween(p, p + 1, ' ', ' '); return !!t && /[\p{L}\p{N}\p{M}_'’-]/u.test(t); };
-    const skip = (p) => d.textBetween(p, p + 1, '', '') === '';
+    // Where a run or a mark begins or ends. A tab or a picture ends the word.
+    const skip = (p) => { const $ = d.resolve(p); return !$.nodeAfter?.isText && /^(run$|smartTag|structuredContent$|passthroughInline|bookmark|comment|perm)/.test(($.nodeAfter ?? $.parent).type.name); };
     let from = pos;
     let to = pos;
     while (from > start && (letter(from - 1) || skip(from - 1))) from--;
@@ -334,5 +335,5 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
 
   // The text can move without a touch: typing, undo, a new layout.
   const later = () => requestAnimationFrame(update);
-  return { get zoomed() { return zoomed; }, update: later, showCaret, select, get view() { return view(); }, get editor() { return editor(); } };
+  return { get zoomed() { return zoomed; }, update: later, get view() { return view(); }, get editor() { return editor(); } };
 }

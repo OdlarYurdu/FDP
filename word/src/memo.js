@@ -111,6 +111,6 @@ window.fdpMemo = {
   threads: holds((n) => n.marks.some((m) => /^(commentMark|track(Insert|Delete|Format))$/.test(m.type.name))),
   reformatted: holds((n) => !!n.attrs.paragraphProperties?.change),
   controls: holds((n) => /^structuredContent(Block)?$/.test(n.type.name)),
-  json, table, moved,
+  json, table,
   forgetTables() { tables = new WeakMap(); },
 };
