@@ -1042,7 +1042,9 @@ class UiTest {
         }
     }
 
+    /** The document as it is saved. A copy alone would not finish the word that is being written, and its look comes at the end. */
     private fun wordText(): String {
+        ask("fdp.copy(); 1")
         val file = File(target.cacheDir, "saved.docx")
         runBlocking(Dispatchers.Main) { assertTrue(app.word!!.snapshot(file)) }
         return textOf(file)
@@ -1169,7 +1171,8 @@ class UiTest {
         assertTrue("Bold went out in the word", "bold" in onMain { app.word!!.state.on })
         untilPage("a paragraph of two words", "$WORDS.includes('¶hello worldwide¶')")
         // Some keyboards begin it with a capital letter.
-        assertEquals("No other capital letters", "true", ask("/[Hh]ello [Ww]orld[Ww]ide/.test(fdp.touch.editor.state.doc.textContent)"))
+        val written = ask("fdp.touch.editor.state.doc.textContent.match(/hello worldwide/i)[0]")
+        assertTrue("No other capital letters: $written", Regex("\"[Hh]ello [Ww]orld[Ww]ide\"").matches(written))
         assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>[Ww]ide<").containsMatchIn(wordText()))
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
         untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('wide')")
