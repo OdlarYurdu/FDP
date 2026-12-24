@@ -23,7 +23,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 
 **Düsturlar**
 - LibreOffice Math-dakı elementlərlə düstur redaktoru: inteqral, cəm, limit, kəsr, matris, yunan hərfləri və s. (370-dən çox element); PDF-də kəskin çizgi kimi, Word-də əsl Word düsturu kimi saxlanılır və sonra dəyişdirilə bilir
-- PDF mətnini dəyişəndə riyazi işarələr paneli (𝑥, ∫, ∑, ≤ …)
+- PDF mətnini dəyişəndə riyazi işarələr paneli (𝑥, ≤, ∈ …) və mətnin içində düstur: limitli inteqral, cəm, kəsr, kök
 
 **Redaktə (PDF)**
 - Çap olunmuş mətni dəyişmək: sətir və ya bütün abzas; şrift, ölçü, rəng, düzləndirmə saxlanılır, abzas yenidən axıdılır
