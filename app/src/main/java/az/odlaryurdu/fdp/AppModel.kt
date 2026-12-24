@@ -107,7 +107,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             var made: Uri? = null
             try {
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
-                if (opened.isNew) made = opened.uri
+                if (opened.isNew || isStray(opened.uri)) made = opened.uri
                 // Getting the file can take long, and meanwhile one can go on writing in the open one.
                 if (hasUnsaved()) {
                     opened.workFile.delete()
@@ -147,7 +147,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val gone = e is FileNotFoundException || e.cause is SecurityException
                 if (gone && library[source.toString()] != null) library.remove(source.toString())
                 // A copy of what cannot be opened is nowhere to be seen, so nobody could delete it.
-                made?.takeIf { library[it.toString()] == null }?.let { files.forget(it) }
+                made?.takeIf(::isStray)?.let(files::forget)
             } finally {
                 opening = false
             }
@@ -184,6 +184,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Whether [uri] is a copy in the app that is not in the list, like of a document that could not be opened. */
+    private fun isStray(uri: Uri) = files.isOwn(uri) && library[uri.toString()] == null
+
+    /** The user goes on with the document that is open. */
+    fun stay() {
+        openNext?.takeIf(::isStray)?.let(files::forget)
+        openNext = null
+    }
+
     /** Restored work whose password has not been given yet is not lost when something else opens. */
     private fun hasUnsaved() = word?.isDirty == true || reader?.let { it.isDirty && it.phase == ReaderModel.Phase.Ready } == true
 
@@ -202,6 +211,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reader = null
         // Restored work that could not be opened, like without its password, is offered again.
         if (old.isDirty && old.phase != ReaderModel.Phase.Ready) recovery.reader.release()?.let(found::add) else recovery.reader.forget()
+        if (!old.isDirty && old.phase != ReaderModel.Phase.Ready && isStray(old.uri)) files.forget(old.uri)
         if (screen == Screen.READER) screen = Screen.HOME
     }
 

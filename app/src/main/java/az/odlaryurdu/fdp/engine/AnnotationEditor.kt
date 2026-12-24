@@ -11,6 +11,7 @@ import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Rect
 import java.util.Date
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -241,7 +242,13 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             val all = from.get(ANNOTS).let { list -> List(list.size()) { list.get(it) } }
             // Answers to a comment have to be on its page. Its window has its place on the old one; readers make a new one.
             val moving = linkedSetOf(number)
-            while (moving.addAll(all.filter { it.isIndirect && it.get("IRT").run { isIndirect && asIndirect() in moving } }.map { it.asIndirect() })) Unit
+            fun follows(it: PDFObject) = it.isIndirect && it.get(ANSWERS).run { isIndirect && asIndirect() in moving }
+            while (moving.addAll(all.filter { follows(it) && it.get("Subtype").asName() == "Text" && it.get("RT").asName() != "Group" }.map { it.asIndirect() })) Unit
+            // Others that belong to it, like the line through words that it replaces, mean something only where they are.
+            for (it in all.filter { follows(it) && it.asIndirect() !in moving } + listOf(mark)) {
+                it.delete(ANSWERS)
+                it.delete("RT")
+            }
             val windows = all.filter { it.asIndirect() in moving }.map { it.get("Popup") }.filter { it.isIndirect }.map { it.asIndirect() }
             val rest = pdf.newArray()
             val answers = ArrayList<PDFObject>()
@@ -266,23 +273,53 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
                 there.append(one)
             }
             to.put(ANNOTS, there)
+            val turned = turnOf(page) - turnOf(id.page)
             if (shape.info.kind == AnnotKind.FREE_TEXT) mark.let {
-                val turn = Math.floorMod(it.get(ROTATE).turn() - from.getInheritable(ROTATE).turn() + to.getInheritable(ROTATE).turn(), 360)
+                val turn = Math.floorMod(it.get(ROTATE).run { if (isNumber) asInteger() else 0 } + turned, 360)
                 if (turn == 0) it.delete(ROTATE) else it.put(ROTATE, turn)
             }
+            val stands = standing(old)
             session.reloadPage(id.page)
             session.reloadPage(page)
             val moved = AnnotId(page, number, there.size() - 1)
             val annotation = checkNotNull(find(session.pdfPage(page), moved))
             annotation.modificationDate = Date()
             place(annotation, shape, target)
-            annotation.update()
+            update(annotation, stands, turned)
             session.pageChanged(page)
             checkNotNull(get(moved)).id
         }
     }
 
-    private fun PDFObject.turn() = if (isNumber) asInteger() else 0
+    /** How far a page is turned in the file, in degrees. */
+    private fun turnOf(page: Int) = session.pdf!!.findPage(page).getInheritable(ROTATE).let { if (it.isNumber) it.asInteger() else 0 }
+
+    /** The way a stamp stands on its page: the first numbers of the matrix of its drawing. */
+    private fun standing(a: PDFAnnotation): List<Float> {
+        val m = a.`object`.get(APPEARANCE).get("N").get(MATRIX)
+        return if (m.size() == 6) List(4) { m.get(it).asFloat() } else UPRIGHT
+    }
+
+    /**
+     * Has MuPDF draw [a] after a change. It draws every stamp upright for a page that is not turned, so that a stamp has to be
+     * told again how it [stood], and how much further the page is [turned] than the one where it stood like that.
+     */
+    private fun update(a: PDFAnnotation, stood: List<Float> = standing(a), turned: Int = 0) {
+        val rect = a.`object`.get(RECT).let { r -> List(r.size()) { r.get(it).asFloat() } }
+        a.update()
+        if (a.type != PDFAnnotation.TYPE_STAMP) return
+        var (x, y, z, w) = stood
+        repeat(Math.floorMod(turned, 360) / 90) {
+            x = -y.also { y = x }
+            z = -w.also { w = z }
+        }
+        val now = listOf(x, y, z, w)
+        val shape = a.`object`.get(APPEARANCE).get("N")
+        if (!shape.isStream || now == standing(a)) return
+        shape.put(MATRIX, session.pdf!!.newArray().apply { (now + listOf(0f, 0f)).forEach { push(it) } })
+        // For a rubber stamp that lies on its side it has found the place too narrow.
+        if (abs(y) > abs(x)) a.`object`.put(RECT, session.pdf!!.newArray().apply { rect.forEach { push(it) } })
+    }
 
     /** Draws only this annotation, as large as the page is with [scale]. */
     internal fun draw(id: AnnotId, device: Device, scale: Float) {
@@ -391,7 +428,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             a.creationDate = now
             a.modificationDate = now
             init(a)
-            a.update()
+            update(a, UPRIGHT, turnOf(page))
             session.pageChanged(page)
             AnnotId(page, a.`object`.asIndirect(), p.annotations.size - 1)
         }
@@ -401,9 +438,10 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         session.edit(label) {
             val a = find(session.pdfPage(id.page), id) ?: return@edit
             // First, because after any change to a stamp MuPDF would draw it anew.
+            val stands = standing(a)
             a.modificationDate = Date()
             block(a, info)
-            a.update()
+            update(a, stands)
             session.pageChanged(id.page)
         }
     }
@@ -497,6 +535,10 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         const val NOTE_SIZE = 20f
         const val ANNOTS = "Annots"
         const val ROTATE = "Rotate"
+        const val RECT = "Rect"
+        const val MATRIX = "Matrix"
+        const val ANSWERS = "IRT"
+        val UPRIGHT = listOf(1f, 0f, 0f, 1f)
         val UNCOUNTED = setOf("Link", "Popup", "Widget")
         const val APPEARANCE = "AP"
         const val FORMULA = "FDPFormula"

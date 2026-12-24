@@ -278,6 +278,63 @@ class EngineTest {
         }
     }
 
+    /** What is drawn stands upright on every sheet, whether it is put there, comes from another one, or is moved or enlarged. */
+    @Test fun stampsStandUprightOnTurnedPages() {
+        val wide = PRect(200f, 280f, 360f, 320f)
+        val black = 0xFF000000.toInt()
+        // Black only in the left quarter.
+        val formula = Formula("a", 0f, 0f, 4000f, 1000f, "0 0 m 1000 0 l 1000 1000 l 0 1000 l h f")
+        val picture = PDFDocument().run {
+            insertPage(-1, addPage(Rect(0f, 0f, 40f, 10f), 0, newDictionary(), "0 0 10 10 re f"))
+            loadPage(0).toPixmap(com.artifex.mupdf.fitz.Matrix(4f, 4f), ColorSpace.DeviceRGB, false, true).asJPEG(95, false).asByteArray().also { destroy() }
+        }
+        val kinds = mapOf<String, (PdfSession, Int) -> AnnotId>(
+            "formula" to { s, p -> s.annotations.addFormula(p, formula, PPoint(280f, 300f), 40f, black) },
+            "picture" to { s, p -> s.annotations.addImage(p, picture, PPoint(280f, 300f), 160f / s.pageSize(p).width) },
+        )
+        fun PdfSession.ink(page: Int): PRect {
+            val pixels = pixels(page)
+            val w = pageSize(page).width.toInt()
+            val dark = pixels.indices.filter { pixels[it] ushr 24 > 200 && pixels[it] and 255 < 100 }
+            return PRect(dark.minOf { it % w }.toFloat(), dark.minOf { it / w }.toFloat(), dark.maxOf { it % w } + 1f, dark.maxOf { it / w } + 1f)
+        }
+        fun near(message: String, a: PRect, b: PRect) = listOf(a.x0 to b.x0, a.y0 to b.y0, a.x1 to b.x1, a.y1 to b.y1).forEach { (x, y) -> assertEquals("$message $a $b", x, y, 2.5f) }
+        for ((name, add) in kinds) for ((from, to) in listOf(0 to 0, 0 to 90, 0 to 180, 0 to 270, 90 to 0, 90 to 270, 180 to 90)) {
+            val s = session(textPdf(listOf(""), listOf("")))
+            if (from != 0) s.pages.rotate(listOf(0), from)
+            if (to != 0) s.pages.rotate(listOf(1), to)
+            val id = add(s, 0)
+            near("$name put on $from", wide, s.annotations.get(id)!!.rect)
+            near("$name put on $from", PRect(200f, 280f, 240f, 320f), s.ink(0))
+            val moved = s.annotations.moveTo(id, 1, PRect(100f, 100f, 260f, 140f))
+            near("$name $from $to", PRect(100f, 100f, 140f, 140f), s.ink(1))
+            s.annotations.setRect(moved, PRect(100f, 100f, 420f, 180f))
+            near("$name $from $to larger", PRect(100f, 100f, 180f, 180f), s.ink(1))
+            near("$name $from $to saved", PRect(100f, 100f, 180f, 180f), s.savedCopy().ink(1))
+            if (name == "formula") {
+                s.annotations.setStyle(moved, AnnotStyle(0xFF000001.toInt()))
+                near("$name $from $to in colour", PRect(100f, 100f, 180f, 180f), s.ink(1))
+            }
+            s.undo()
+            // Whoever turns the page turns the mark with it, and it stays so when it is moved.
+            s.pages.rotate(listOf(1), 90)
+            val lying = s.annotations.list(1).single()
+            val before = s.ink(1)
+            s.annotations.setRect(lying.id, lying.rect.run { PRect(x0, y0 + 20f, x1, y1 + 20f) })
+            near("$name $from $to page turned", before.run { PRect(x0, y0 + 20f, x1, y1 + 20f) }, s.ink(1))
+        }
+        for (turn in listOf(0, 90, 180, 270)) {
+            val s = session(textPdf(listOf(""), listOf("")))
+            if (turn != 0) s.pages.rotate(listOf(0), turn)
+            val id = s.annotations.addStamp(0, "Approved", PPoint(280f, 300f))
+            val rect = s.annotations.get(id)!!.rect
+            assertEquals("stamp on $turn", 3.8f, rect.width / rect.height, 0.05f)
+            assertEquals("stamp on $turn", 3.8f, s.ink(0).run { width / height }, 0.4f)
+            s.annotations.setContents(id, "x")
+            assertEquals("stamp on $turn", 3.8f, s.savedCopy().ink(0).run { width / height }, 0.4f)
+        }
+    }
+
     /** Files of other programs: marks written straight into the list, among links, and comments with answers. */
     @Test fun marksOfOtherProgramsMoveOnce() {
         val s = session(textPdf(listOf("one"), listOf("two")))
@@ -307,6 +364,19 @@ class EngineTest {
         s.undo()
         s.undo()
         assertEquals(listOf("Link", "Square", "Circle", "Text"), kinds(0))
+
+        // The line through words stays on them when the sign beside it goes.
+        s.edit("Test") { pdf ->
+            val caret = pdf.addIndirect(pdf.findPage(0).get("Annots").get(2).apply { put("Subtype", pdf.newName("Caret")) })
+            val line = pdf.findPage(0).get("Annots").get(3)
+            line.put("Subtype", pdf.newName("StrikeOut"))
+            line.put("RT", pdf.newName("Group"))
+            line.put("IRT", caret)
+            s.reloadPage(0)
+        }
+        val caret = s.annotations.list(0).first { it.kind == AnnotKind.CARET }
+        s.annotations.moveTo(caret.id, 1, caret.rect)
+        assertEquals(listOf("Link", "Square", "StrikeOut"), kinds(0))
     }
 
     @Test fun formulasStaySharpAndCanBeChanged() {

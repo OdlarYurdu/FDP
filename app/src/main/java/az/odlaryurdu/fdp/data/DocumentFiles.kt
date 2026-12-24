@@ -89,7 +89,7 @@ class DocumentFiles(private val context: Context) {
     fun rename(uri: Uri, title: String): Uri? {
         if (!isOwn(uri)) return null
         val old = uri.toFile()
-        if (fileName(title).let { (base, ext) -> base + ext } == old.name) return uri
+        if (title == old.name || fileName(title).let { (base, ext) -> base + ext } == old.name) return uri
         val new = newOwnFile(title)
         if (!old.renameTo(new)) return null
         val to = new.toUri()

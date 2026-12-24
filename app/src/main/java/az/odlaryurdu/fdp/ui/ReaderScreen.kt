@@ -431,7 +431,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             app.closeReader()
             app.open(next)
         }
-        UnsavedDialog({ app.openNext = null }, onDiscard = ::go) { save(::go) }
+        UnsavedDialog(app::stay, onDiscard = ::go) { save(::go) }
     }
 }
 

@@ -13,6 +13,7 @@ FDP now reads PowerPoint presentations, puts your signature on any page, and kee
 
 - A signature, picture or any other mark can be dragged to every page. Hold it at the upper or lower edge and the pages move on under it; when pages are turned one by one, hold it at the side.
 - It is seen under your finger while it moves, and one Undo brings it back.
+- On pages that lie on their side, like some scans, signatures, pictures, formulas and stamps now stand upright.
 
 **File names**
 

@@ -209,7 +209,7 @@ private fun NextDialog(app: AppModel, save: (then: () -> Unit) -> Unit) {
         app.closeWord(reopen = false)
         app.open(next)
     }
-    UnsavedDialog({ app.openNext = null }, onDiscard = ::go) { save(::go) }
+    UnsavedDialog(app::stay, onDiscard = ::go) { save(::go) }
 }
 
 @Composable
