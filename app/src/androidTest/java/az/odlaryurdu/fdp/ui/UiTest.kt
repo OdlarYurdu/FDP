@@ -60,6 +60,8 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Locale
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
@@ -1124,12 +1126,14 @@ class UiTest {
             else for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DEL))
         }
 
-        fun letters() = keyboard.getSelectedText(0)?.length ?: 0
+        /** The web view answers questions only where the system lets keyboards ask them. */
+        private fun <T> asKeyboard(act: () -> T): T = FutureTask(act).also { keyboard.handler!!.post(it) }.get(TIMEOUT, TimeUnit.MILLISECONDS)
 
-        /** What keyboards do with selected text when their delete key is pressed. */
-        fun eraseSelected(letters: Int) {
-            if (letters == 0) keyboard.commitText("", 1)
+        /** What keyboards do with selected text when their delete key is pressed: put nothing there, or delete as many letters. */
+        fun eraseSelected(counted: Boolean) = asKeyboard {
+            if (!counted) keyboard.commitText("", 1)
             else {
+                val letters = keyboard.getSelectedText(0).length
                 val end = keyboard.getExtractedText(ExtractedTextRequest(), 0).run { startOffset + selectionEnd }
                 keyboard.setSelection(end, end)
                 keyboard.deleteSurroundingText(letters, 0)
@@ -1364,8 +1368,8 @@ class UiTest {
                     when (way) {
                         "key" -> erase(asKey = true)
                         "one letter" -> erase(asKey = false)
-                        "nothing instead" -> eraseSelected(0)
-                        else -> eraseSelected(letters())
+                        "nothing instead" -> eraseSelected(counted = false)
+                        else -> eraseSelected(counted = true)
                     }
                 }
                 try {
