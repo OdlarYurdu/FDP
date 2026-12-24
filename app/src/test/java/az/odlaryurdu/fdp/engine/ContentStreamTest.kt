@@ -28,7 +28,7 @@ class ContentStreamTest {
         val stream = "BT /F1 12 Tf 1 0 0 1 50 700 Tm (before) Tj /Span <</ActualText <FEFF0009>>> BDC ( ) Tj EMC ET"
         assertEquals("ET", rest(stream, null))
         val within = "/Span <</ActualText (x)>> BDC BT /F1 12 Tf 1 0 0 1 50 700 Tm (before) Tj ET EMC\n$after"
-        assertEquals(after.trim(), rest(within, null))
+        assertEquals("1 0 0 1 160 700 Tm (after) Tj ET", rest(within, null))
         // Other marks do no harm.
         val plain = "/P <</MCID 0>> BDC BT /F1 12 Tf 1 0 0 1 50 700 Tm (before) Tj ET EMC"
         assertEquals("ET EMC", rest(plain, null))
