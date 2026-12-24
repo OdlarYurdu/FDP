@@ -4,18 +4,18 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
-import android.graphics.Matrix
 import android.os.Build
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import az.odlaryurdu.fdp.engine.PPoint
+import az.odlaryurdu.fdp.engine.Picture
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Picture work for scans and inserted images. All of it is slow: keep it off the main thread. */
 object Images {
@@ -26,6 +26,8 @@ object Images {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = true
+            // Of a damaged file whatever is left is better than nothing.
+            decoder.setOnPartialImageListener { true }
             val k = maxSide.toFloat() / max(info.size.width, info.size.height)
             // Cameras store wide colours; not every PDF reader would show them right.
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
@@ -51,6 +53,63 @@ object Images {
         if (transparent) bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) else bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it)
     }.toByteArray()
 
+    // ---- Whole pages of pictures ----------------------------------------------------------------
+
+    /** How much of a photo goes into a document. */
+    enum class Quality(val maxSide: Int, val jpeg: Int) { SMALL(1600, 72), MEDIUM(2500, 86), ORIGINAL(Int.MAX_VALUE, 95) }
+
+    /**
+     * A picture for a page of its own. A photo that is small enough goes in as it is, without any loss.
+     * @throws IOException when it cannot be read
+     */
+    fun forPage(bytes: ByteArray, quality: Quality): Picture = try {
+        val asIs = Picture.ofJpeg(bytes)?.takeIf { max(it.width, it.height) <= quality.maxSide }
+        if (asIs != null && quality == Quality.ORIGINAL) {
+            // The parts are all there. This tells whether they are a picture, too.
+            decode(bytes, 64)
+            asIs
+        } else {
+            val bitmap = onWhite(decode(bytes, min(quality.maxSide, side(bytes, BIGGEST))))
+            val photo = jpeg(bitmap, quality.jpeg)
+            // Pictures of a screen and drawings are sharper without loss, and often smaller.
+            val exact = if (isLossless(bytes) && bitmap.width * bitmap.height <= EXACT) Picture.ofPixels(pixels(bitmap).data, bitmap.width, bitmap.height) else null
+            when {
+                exact != null && (quality == Quality.ORIGINAL || exact.data.size <= photo.data.size * 1.3f) -> exact
+                asIs != null && asIs.data.size <= photo.data.size * 1.2f -> asIs
+                else -> photo
+            }
+        }
+    } catch (e: ImageDecoder.DecodeException) {
+        throw IOException("Not a readable image", e)
+    }
+
+    fun jpeg(bitmap: Bitmap, quality: Int): Picture = checkNotNull(
+        Picture.ofJpeg(ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()),
+    )
+
+    private const val EXACT = 6_000_000
+    /** Pixels of a picture that is written anew. More do not fit into the memory of every phone. */
+    private const val BIGGEST = 24_000_000
+
+    /** The longer side when the picture has at most [area] pixels. */
+    private fun side(bytes: ByteArray, area: Int): Int {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        val k = sqrt(area / (o.outWidth.toDouble() * o.outHeight).coerceAtLeast(1.0))
+        return if (o.outWidth <= 0 || k >= 1) Int.MAX_VALUE.takeIf { o.outWidth > 0 } ?: MAX_SIDE else (max(o.outWidth, o.outHeight) * k).toInt()
+    }
+
+    private fun isLossless(b: ByteArray) = b.size > 8 && (b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() || b[0] == 'G'.code.toByte() && b[1] == 'I'.code.toByte() || b[0] == 'B'.code.toByte() && b[1] == 'M'.code.toByte())
+
+    private fun onWhite(b: Bitmap): Bitmap {
+        if (!b.hasAlpha()) return b
+        val out = createBitmap(b.width, b.height)
+        out.eraseColor(android.graphics.Color.WHITE)
+        android.graphics.Canvas(out).drawBitmap(b, 0f, 0f, null)
+        out.setHasAlpha(false)
+        return out
+    }
+
     fun isImage(bytes: ByteArray): Boolean {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
@@ -66,56 +125,9 @@ object Images {
 
     // ---- Scanning -----------------------------------------------------------------------------
 
-    enum class Filter { ORIGINAL, DOCUMENT, GRAY, BLACK_WHITE }
-
     val WHOLE = listOf(PPoint(0f, 0f), PPoint(1f, 0f), PPoint(1f, 1f), PPoint(0f, 1f))
 
-    /** Corners of the sheet of paper in the picture as fractions; the [WHOLE] picture when no clear sheet is found. */
-    fun findPaper(source: Bitmap): List<PPoint> = ScanMath.findPaper(pixels(shrink(source, 320))) ?: WHOLE
+    fun pixels(b: Bitmap) = Pixels(b.width, b.height, IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
 
-    fun looksLikeDocument(source: Bitmap) = ScanMath.looksLikeDocument(pixels(shrink(source, 1000)))
-
-    /** Halves the picture until it is small, so that every pixel counts and noise averages out. */
-    private fun shrink(source: Bitmap, maxSide: Int): Bitmap {
-        var b = source
-        while (max(b.width, b.height) >= maxSide * 2) b = b.scale((b.width / 2).coerceAtLeast(1), (b.height / 2).coerceAtLeast(1))
-        val k = maxSide.toFloat() / max(b.width, b.height)
-        return if (k >= 1f) b else b.scale((b.width * k).roundToInt().coerceAtLeast(1), (b.height * k).roundToInt().coerceAtLeast(1))
-    }
-
-    private fun pixels(b: Bitmap) = Pixels(b.width, b.height, IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
-
-    /** Cuts out the quadrilateral [corners] (fractions) and straightens it into a rectangle with the proportions of the sheet. */
-    fun straighten(source: Bitmap, corners: List<PPoint>): Bitmap {
-        if (corners == WHOLE) return source
-        val p = corners.map { PPoint(it.x * source.width, it.y * source.height) }
-        fun side(a: Int, b: Int) = hypot(p[a].x - p[b].x, p[a].y - p[b].y)
-        var w = max(side(0, 1), side(3, 2)).coerceAtLeast(16f)
-        var h = max(side(0, 3), side(1, 2)).coerceAtLeast(16f)
-        val aspect = ScanMath.aspect(p, source.width, source.height)
-        if (w / h < aspect) w = h * aspect else h = w / aspect
-        val k = min(1f, MAX_SIDE / max(w, h))
-        val outW = (w * k).roundToInt().coerceAtLeast(16)
-        val outH = (h * k).roundToInt().coerceAtLeast(16)
-        val m = Matrix()
-        m.setPolyToPoly(
-            floatArrayOf(p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y), 0,
-            floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat()), 0, 4,
-        )
-        val out = createBitmap(outW, outH)
-        out.eraseColor(android.graphics.Color.WHITE)
-        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
-        android.graphics.Canvas(out).drawBitmap(source, m, paint)
-        return out
-    }
-
-    fun enhance(source: Bitmap, filter: Filter): Bitmap {
-        val p = when (filter) {
-            Filter.ORIGINAL -> return source
-            Filter.DOCUMENT -> ScanMath.clean(pixels(source))
-            Filter.GRAY -> ScanMath.gray(pixels(source))
-            Filter.BLACK_WHITE -> ScanMath.blackAndWhite(pixels(source))
-        }
-        return createBitmap(p.w, p.h).also { it.setPixels(p.data, 0, p.w, 0, 0, p.w, p.h) }
-    }
+    fun bitmap(p: Pixels) = createBitmap(p.w, p.h).also { it.setPixels(p.data, 0, p.w, 0, 0, p.w, p.h) }
 }

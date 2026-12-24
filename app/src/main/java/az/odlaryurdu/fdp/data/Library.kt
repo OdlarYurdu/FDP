@@ -55,8 +55,10 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
         return dropped
     }
 
-    fun remove(uri: String) {
-        entries = entries.filter { it.uri != uri }
+    fun remove(uri: String) = remove(setOf(uri))
+
+    fun remove(uris: Set<String>) {
+        entries = entries.filter { it.uri !in uris }
         save()
     }
 

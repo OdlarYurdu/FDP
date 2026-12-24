@@ -14,9 +14,6 @@ dependencyResolutionManagement {
         maven("https://maven.ghostscript.com") {
             content { includeGroup("com.artifex.mupdf") }
         }
-        maven("https://jitpack.io") {
-            content { includeGroupByRegex("cz\\.adaptech.*") }
-        }
     }
 }
 

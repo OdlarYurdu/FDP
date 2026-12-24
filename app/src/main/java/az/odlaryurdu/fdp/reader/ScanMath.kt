@@ -539,47 +539,11 @@ object ScanMath {
     }
 
     /**
-     * Whether most of the picture is paper with something written on it, so that [clean] helps instead
+     * Whether most of the picture is paper with something written on it, so that cleaning helps instead
      * of spoiling a photograph. A white wall has no writing. Wants about 1000 px to see it.
      */
     fun looksLikeDocument(p: Pixels): Boolean {
         val map = PaperMap.of(p)
         return map.share >= 0.5f && map.written >= 0.12f
-    }
-
-    /** Takes shadows and the colour of the light off the paper. Pictures on the page keep their tones. */
-    fun clean(p: Pixels): Pixels {
-        val map = PaperMap.of(p)
-        if (map.share < 0.15f) return p
-        val out = IntArray(p.data.size)
-        // No channel is pushed further than twice, or noise would turn into colour.
-        val cast = map.cast
-        for (y in 0 until p.h) for (x in 0 until p.w) {
-            val i = y * p.w + x
-            val c = p.data[i]
-            val light = map.lightAt(x, y).coerceAtLeast(60f)
-            val paper = map.paperAt(x, y)
-            fun channel(shift: Int, k: Int): Int {
-                val v = (c shr shift and 0xFF) / (light * cast[k].coerceAtLeast(0.5f))
-                // Paper turns white and ink a little darker, with soft ends; elsewhere only the light is evened out.
-                val t = ((v - 0.06f) / 0.86f).coerceIn(0f, 1f)
-                val crisp = t * (0.75f + 0.25f * t * (2f - t))
-                return ((crisp * paper + min(v, 1f) * (1 - paper)) * 255f + 0.5f).toInt().coerceIn(0, 255)
-            }
-            out[i] = (0xFF shl 24) or (channel(16, 0) shl 16) or (channel(8, 1) shl 8) or channel(0, 2)
-        }
-        return Pixels(p.w, p.h, out)
-    }
-
-    fun gray(p: Pixels) = Pixels(p.w, p.h, IntArray(p.data.size) { gray(luma(p.data[it])) })
-
-    fun blackAndWhite(p: Pixels): Pixels {
-        val map = PaperMap.of(p)
-        val out = IntArray(p.data.size)
-        for (y in 0 until p.h) for (x in 0 until p.w) {
-            val i = y * p.w + x
-            out[i] = gray(((luma(p.data[i]) / map.lightAt(x, y).coerceAtLeast(40f) - 0.62f) / 0.16f * 255f + 0.5f).toInt().coerceIn(0, 255))
-        }
-        return Pixels(p.w, p.h, out)
     }
 }

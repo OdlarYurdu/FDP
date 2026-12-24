@@ -32,6 +32,13 @@ class LibraryTest {
         assertTrue(l["u1"] != null && l["u2"] != null)
     }
 
+    @Test fun manyLeaveAtOnce() {
+        val l = Library(file)
+        for (i in 1..5) l.update("u$i", "$i") { it.copy(openedAt = i.toLong()) }
+        l.remove(setOf("u2", "u3", "u5", "nothing"))
+        assertEquals(listOf("u4", "u1"), Library(file).entries.map { it.uri })
+    }
+
     @Test fun aNewNameKeepsWhatIsRemembered() {
         val l = Library(file)
         for (i in 1..3) l.update("u$i", "$i") { it.copy(openedAt = i.toLong(), page = i) }

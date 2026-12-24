@@ -2,54 +2,24 @@ package az.odlaryurdu.fdp.reader
 
 import android.content.Context
 import android.graphics.Bitmap
-import az.odlaryurdu.fdp.data.extractAsset
 import az.odlaryurdu.fdp.engine.OcrWord
 import az.odlaryurdu.fdp.engine.PRect
-import com.googlecode.tesseract.android.TessBaseAPI
+import az.odlaryurdu.fdp.scan.Models
+import az.odlaryurdu.fdp.scan.Scanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/** Text recognition with Tesseract. Works offline: nothing leaves the device. */
-class Ocr(private val context: Context) {
-    private var api: TessBaseAPI? = null
+/** The scanner with the models that come with the app. Everything stays on the device. */
+class Ocr(context: Context) {
+    private val models = Models { name -> context.assets.open(name).use { it.readBytes() } }
+    val scanner = Scanner(models)
 
-    suspend fun start(languages: List<String>) = withContext(Dispatchers.Default) {
-        val data = languages.map { context.extractAsset("tessdata/$it.traineddata") }.first().parentFile!!.parentFile!!
-        val tess = TessBaseAPI()
-        check(tess.init(data.path, languages.joinToString("+"), TessBaseAPI.OEM_LSTM_ONLY)) { "Tesseract did not start" }
-        tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-        api = tess
+    /** @param scale px of [bitmap] per unit of the page, on which the words are placed */
+    suspend fun read(bitmap: Bitmap, scale: Float): List<OcrWord> = withContext(Dispatchers.Default) {
+        scanner.text.read(Images.pixels(bitmap)) { ensureActive() }.map { w -> w.copy(rect = w.rect.run { PRect(x0 / scale, y0 / scale, x1 / scale, y1 / scale) }) }
     }
 
-    /** Words in [image], placed in points; the image has [scale] px per point. */
-    suspend fun read(image: Bitmap, scale: Float): List<OcrWord> = withContext(Dispatchers.Default) {
-        val tess = checkNotNull(api)
-        tess.setImage(image)
-        // Runs the recognition; the iterator below reads its result.
-        tess.utF8Text
-        val words = ArrayList<OcrWord>()
-        val it = tess.resultIterator ?: return@withContext words
-        it.begin()
-        val level = TessBaseAPI.PageIteratorLevel.RIL_WORD
-        do {
-            val text = it.getUTF8Text(level)?.trim().orEmpty()
-            val r = it.getBoundingRect(level) ?: continue
-            if (text.isNotEmpty() && it.confidence(level) > MIN_CONFIDENCE && !r.isEmpty) {
-                words += OcrWord(text, PRect(r.left / scale, r.top / scale, r.right / scale, r.bottom / scale))
-            }
-        } while (it.next(level))
-        it.delete()
-        tess.clear()
-        words
-    }
-
-    suspend fun stop() = withContext(Dispatchers.Default) {
-        api?.recycle()
-        api = null
-    }
-
-    companion object {
-        val LANGUAGES = listOf("aze", "eng", "tur")
-        private const val MIN_CONFIDENCE = 30f
-    }
+    /** Gives back the memory of the models, which are loaded again when they are needed. */
+    suspend fun rest() = withContext(Dispatchers.Default) { models.close() }
 }

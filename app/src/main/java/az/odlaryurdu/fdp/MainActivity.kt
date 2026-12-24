@@ -41,6 +41,7 @@ import az.odlaryurdu.fdp.ui.AboutScreen
 import az.odlaryurdu.fdp.ui.BAR_HEIGHT
 import az.odlaryurdu.fdp.ui.FdpTheme
 import az.odlaryurdu.fdp.ui.HomeScreen
+import az.odlaryurdu.fdp.ui.PicturesScreen
 import az.odlaryurdu.fdp.ui.ReaderScreen
 import az.odlaryurdu.fdp.ui.ScanScreen
 import az.odlaryurdu.fdp.ui.SettingsScreen
@@ -66,7 +67,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         smoothDisplay()
         // After a rotation the document is still open; the intent must not open it again.
-        if (savedInstanceState == null) handle(intent) else app.returnFromCamera()
+        if (savedInstanceState == null) handle(intent) else app.comeBack()
         // Started with a document, FDP shows that at once and not its list first, unless it takes too long.
         val patience = SystemClock.uptimeMillis() + 900
         splash.setKeepOnScreenCondition { (app.opening || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
@@ -93,6 +94,7 @@ class MainActivity : ComponentActivity() {
                             Screen.WORD -> app.word?.let { key(it) { WordScreen(app, it) } }
                             Screen.SETTINGS -> SettingsScreen(app)
                             Screen.ABOUT -> AboutScreen(app)
+                            Screen.PICTURES -> PicturesScreen(app)
                             Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }
                         }
                         if (app.recovered != null) RecoveryDialog(app) else UpdateDialog(app.updates)
@@ -109,6 +111,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent) {
+        if (intent.type?.startsWith("image/") == true && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
+            val pictures = if (intent.action == Intent.ACTION_SEND) listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            else IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            return app.addPictures(pictures.filterNotNull().filter { isForeign(it, packageName) })
+        }
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)

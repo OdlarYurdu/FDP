@@ -1,11 +1,7 @@
 package az.odlaryurdu.fdp.ui
 
 import android.graphics.Bitmap
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,7 +12,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,31 +23,46 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,146 +75,184 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.reader.Images
-import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.reader.ScanMath
+import az.odlaryurdu.fdp.reader.ScanSession
 import az.odlaryurdu.fdp.reader.ScannedPage
+import az.odlaryurdu.fdp.scan.Filter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
+/** The pages scanned so far: how each will look, and what one can do with it. */
 @Composable
 fun ScanScreen(app: AppModel, onClose: () -> Unit) {
     val scan = app.scan
     val pages = scan.pages
-    var current by rememberSaveable { mutableIntStateOf(0) }
+    var camera by rememberSaveable { mutableStateOf(pages.isEmpty() && scan.pending == 0) }
     var cropping by rememberSaveable { mutableStateOf(false) }
+    var arranging by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
-
-    // Not in the scope of this screen: turning the phone would leave out the pictures that are still to come.
-    fun add(sources: List<Uri>) = app.scope.launch {
-        scan.working = true
-        for (uri in sources) {
-            val page = withContext(Dispatchers.IO) {
-                runCatching { scan.prepare(app.files.readBytes(uri)) }.getOrNull()
-            }
-            if (page == null) app.messages.trySend(Message(R.string.msg_bad_image)) else {
-                scan.add(page)
-                current = pages.lastIndex
-            }
-        }
-        scan.working = false
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState { pages.size }
+    val gallery = rememberPicturePickers { uris ->
+        camera = false
+        scan.retaking = null
+        scan.add(uris.map { uri -> { app.files.readBytes(uri) } })
+    }.first
+    fun closeCamera() {
+        camera = false
+        scan.retaking = null
+        if (pages.isEmpty() && scan.pending == 0) onClose()
     }
-
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { _ ->
-        // Some cameras report a failure although the photo is there, so only the file counts.
-        scan.takePhoto()?.let { photo ->
-            add(listOf(photo.toUri())).invokeOnCompletion { photo.delete() }
-        }
+    // A new page is the one to look at, unless one is busy with another.
+    var known by rememberSaveable { mutableIntStateOf(pages.size) }
+    LaunchedEffect(pages.size) {
+        if (pages.size > known && !cropping && !arranging) pager.scrollToPage(pages.lastIndex)
+        known = pages.size
     }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) add(it) }
-    fun shoot() {
-        runCatching { camera.launch(app.files.shareUri(scan.newPhoto())) }.onFailure {
-            scan.takePhoto()
-            app.messages.trySend(Message(R.string.msg_no_app))
-        }
-    }
+    if (camera) return ScanCamera(app, gallery, ::closeCamera)
 
-    BackHandler { if (cropping) cropping = false else if (pages.isNotEmpty()) leaving = true else onClose() }
+    val current = pager.currentPage.coerceIn(0, pages.lastIndex.coerceAtLeast(0))
     val page = pages.getOrNull(current)
+    LaunchedEffect(page) { scan.watched = page }
+    fun leave() { if (pages.isNotEmpty() || scan.pending > 0) leaving = true else onClose() }
+    BackHandler { if (cropping) cropping = false else if (arranging) arranging = false else leave() }
+    val busy = app.making != null
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back) { if (pages.isNotEmpty()) leaving = true else onClose() }
-                Text(stringResource(R.string.scan), Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
-                if (pages.isNotEmpty()) {
-                    val name = stringResource(R.string.scan) + " " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm")) + ".pdf"
-                    Button({
-                        scan.working = true
-                        app.scope.launch {
-                            val list = pages.toList()
-                            val pictures = withContext(Dispatchers.Default) { runCatching { list.map { Images.encode(it.render(3000)) } }.getOrNull() }
-                            scan.working = false
-                            if (pictures == null) return@launch app.messages.trySend(Message(R.string.msg_bad_image)).let { }
-                            app.createFromScan(name, pictures)
-                        }
-                    }, enabled = !scan.working) { Text(stringResource(R.string.create_pdf)) }
+                IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back) { if (arranging) arranging = false else leave() }
+                Text(
+                    if (page == null) stringResource(R.string.scan) else stringResource(R.string.n_of_m, current + 1, pages.size),
+                    Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (pages.size > 1) IconAction(Icons.Rounded.GridView, R.string.arrange, tint = if (arranging) MaterialTheme.colorScheme.primary else null) {
+                    arranging = !arranging
+                    cropping = false
                 }
+                val name = datedName(stringResource(R.string.scan))
+                if (page != null) Button({ app.createFromScan(name) }, enabled = scan.pending == 0 && !busy) { Text(stringResource(R.string.create_pdf)) }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+        if (page != null && arranging) ReorderGrid(pages, pages.toList(), rememberLazyGridState(), "scan-grid", Modifier.weight(1f), scan::move, { it.file.name }) { i, p, place ->
+            Column(place.clip(RoundedCornerShape(8.dp)).clickable { scope.launch { arranging = false; pager.scrollToPage(i) } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Small(scan, p, i, 320, Modifier.fillMaxWidth().aspectRatio(0.75f))
+                Text("${i + 1}", Modifier.padding(4.dp), style = MaterialTheme.typography.labelMedium)
+            }
+        } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             when {
+                page == null && scan.pending > 0 -> CircularProgressIndicator()
                 page == null -> Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Rounded.DocumentScanner, null, Modifier.size(72.dp), MaterialTheme.colorScheme.primary)
                     Text(stringResource(R.string.scan_text), Modifier.padding(top = 16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                 }
                 cropping -> CornerEditor(page) { scan.replace(current, page.copy(corners = it)) }
-                else -> {
-                    val preview by produceState<Bitmap?>(null, page) { value = withContext(Dispatchers.Default) { runCatching { page.render(1400) }.getOrNull() } }
-                    preview?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().padding(16.dp), contentScale = ContentScale.Fit) }
+                else -> HorizontalPager(pager, Modifier.fillMaxSize().testTag("scan-pages"), key = { pages.getOrNull(it)?.file?.name ?: it }) { i ->
+                    val p = pages.getOrNull(i) ?: return@HorizontalPager
+                    val ready = scan.isReady(p)
+                    val preview by produceState<Bitmap?>(null, p, ready) { value = withContext(Dispatchers.Default) { runCatching { scan.picture(p, 1400) }.getOrNull() } ?: value }
+                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                        preview?.let { Image(it.asImageBitmap(), stringResource(R.string.page_n, i + 1), Modifier.fillMaxSize().padding(16.dp), contentScale = ContentScale.Fit) }
+                        if (!ready) Row(Modifier.align(Alignment.BottomCenter).padding(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.inverseSurface).padding(16.dp, 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), MaterialTheme.colorScheme.inversePrimary, 2.dp)
+                            Text(stringResource(R.string.improving), color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
-            if (scan.working) CircularProgressIndicator()
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.navigationBarsPadding().fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-                if (page != null) {
+                if (page != null && !arranging) {
+                    if (page.blurred) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.BlurOn, null, tint = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.scan_blurred), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        TextButton({
+                            scan.retaking = page
+                            camera = true
+                        }) { Text(stringResource(R.string.retake)) }
+                    }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        FilterChip(cropping, { cropping = !cropping }, { Text(stringResource(R.string.crop)) }, leadingIcon = { Icon(Icons.Rounded.CropFree, null, Modifier.size(18.dp)) })
-                        FILTERS.forEach { (f, name) -> FilterChip(page.filter == f, { scan.replace(current, page.copy(filter = f)) }, { Text(stringResource(name)) }) }
-                        IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { scan.replace(current, page.copy(turns = (page.turns + 1) % 4)) }
-                        IconAction(Icons.Rounded.Delete, R.string.delete) {
-                            scan.remove(current)
-                            current = current.coerceAtMost(pages.lastIndex).coerceAtLeast(0)
-                            cropping = false
+                        if (cropping) {
+                            Button({ cropping = false }) { Text(stringResource(R.string.done)) }
+                            FilledTonalButton({ scan.replace(current, page.copy(corners = null)) }, enabled = page.corners != null) { Text(stringResource(R.string.whole_photo)) }
+                        } else {
+                            FILTERS.forEach { (f, name) ->
+                                FilterChip(page.filter == f, {
+                                    app.settings.scanFilter = f
+                                    scan.replace(current, page.copy(filter = f))
+                                }, { Text(stringResource(name)) })
+                            }
+                            if (pages.any { it.filter != page.filter }) AssistChip({ scan.filterAll(page.filter) }, { Text(stringResource(R.string.filter_all)) }, leadingIcon = { Icon(Icons.Rounded.DoneAll, null, Modifier.size(18.dp)) })
                         }
                     }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-                        pages.forEachIndexed { i, p ->
-                            val small by produceState<Bitmap?>(null, p) { value = withContext(Dispatchers.Default) { runCatching { p.render(240) }.getOrNull() } }
-                            val shape = RoundedCornerShape(6.dp)
-                            Box(
-                                Modifier.width(54.dp).height(72.dp).clip(shape).background(Color.White)
-                                    .border(if (i == current) 3.dp else 1.dp, if (i == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
-                                    .clickable { current = i; cropping = false },
-                            ) { small?.let { Image(it.asImageBitmap(), stringResource(R.string.page_n, i + 1), Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                    if (!cropping) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        AssistChip({ cropping = true }, { Text(stringResource(R.string.crop)) }, leadingIcon = { Icon(Icons.Rounded.CropFree, null, Modifier.size(18.dp)) })
+                        FilterChip(page.flatten, { scan.replace(current, page.copy(flatten = !page.flatten)) }, { Text(stringResource(R.string.flatten_page)) })
+                        IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { scan.replace(current, page.copy(turns = (page.turns + 1) % 4)) }
+                        IconAction(Icons.Rounded.Delete, R.string.delete, enabled = !busy) { scan.remove(current) }
+                    }
+                    if (!cropping && pages.size > 1) {
+                        val thumbs = rememberLazyListState()
+                        LaunchedEffect(current) { thumbs.animateScrollToItem((current - 2).coerceAtLeast(0)) }
+                        LazyRow(state = thumbs, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(pages, key = { _, p -> p.file.name }) { i, p ->
+                                val on = i == current
+                                Small(
+                                    scan, p, i, 240,
+                                    Modifier.width(48.dp).height(64.dp).border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+                                        .clickable { scope.launch { pager.scrollToPage(i) } },
+                                )
+                            }
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
-                    Button(::shoot, Modifier.weight(1f), enabled = !scan.working) {
+                if (!cropping) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
+                    Button({ scan.retaking = null; camera = true }, Modifier.weight(1f), enabled = !busy) {
                         Icon(Icons.Rounded.PhotoCamera, null, Modifier.padding(end = 8.dp))
                         Text(stringResource(R.string.camera))
                     }
-                    FilledTonalButton({ gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.weight(1f), enabled = !scan.working) {
+                    FilledTonalButton(gallery, Modifier.weight(1f), enabled = !busy) {
                         Icon(Icons.Rounded.PhotoLibrary, null, Modifier.padding(end = 8.dp))
                         Text(stringResource(R.string.gallery))
                     }
                 }
+                if (scan.pending > 0) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             }
         }
     }
     if (leaving) ConfirmDialog(stringResource(R.string.scan_discard), null, stringResource(R.string.discard), { leaving = false }, dangerous = true) {
-        scan.clear()
+        app.endScan()
         onClose()
+    }
+    MakingDialog(app)
+}
+
+@Composable
+private fun Small(scan: ScanSession, page: ScannedPage, at: Int, side: Int, modifier: Modifier) {
+    val picture by produceState<Bitmap?>(null, page, scan.isReady(page)) { value = withContext(small) { runCatching { scan.picture(page, side) }.getOrNull() } ?: value }
+    Box(modifier.clip(RoundedCornerShape(6.dp)).background(Color.White)) {
+        picture?.let { Image(it.asImageBitmap(), stringResource(R.string.page_n, at + 1), Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }
 
+private val small = Dispatchers.Default.limitedParallelism(1)
+
 private val FILTERS = listOf(
-    Images.Filter.DOCUMENT to R.string.filter_document, Images.Filter.BLACK_WHITE to R.string.filter_bw,
-    Images.Filter.GRAY to R.string.filter_gray, Images.Filter.ORIGINAL to R.string.filter_original,
+    Filter.DOCUMENT to R.string.filter_document, Filter.BLACK_WHITE to R.string.filter_bw,
+    Filter.GRAY to R.string.filter_gray, Filter.ORIGINAL to R.string.filter_original,
 )
 
 /** The whole photo with four corners to drag onto the corners of the paper. */
@@ -210,10 +261,10 @@ private fun CornerEditor(page: ScannedPage, onChange: (List<PPoint>) -> Unit) {
     val picture by produceState<Bitmap?>(null, page.file) { value = withContext(Dispatchers.Default) { runCatching { Images.decode(page.file.readBytes(), 1400) }.getOrNull() } }
     val b = picture ?: return CircularProgressIndicator()
     val image = remember(b) { b.asImageBitmap() }
-    val corners = remember(page.file) { mutableStateListOf<PPoint>().apply { addAll(page.corners) } }
+    val corners = remember(page.file, page.corners == null) { mutableStateListOf<PPoint>().apply { addAll(page.corners ?: Images.WHOLE) } }
     val accent = MaterialTheme.colorScheme.primary
     Canvas(
-        Modifier.fillMaxSize().padding(28.dp).pointerInput(b) {
+        Modifier.fillMaxSize().padding(28.dp).pointerInput(b, corners) {
             val k = minOf(size.width / b.width.toFloat(), size.height / b.height.toFloat())
             val w = b.width * k
             val h = b.height * k

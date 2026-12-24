@@ -1,119 +1,317 @@
 package az.odlaryurdu.fdp.reader
 
 import android.graphics.Bitmap
-import android.graphics.Matrix
+import android.graphics.BitmapFactory
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
+import az.odlaryurdu.fdp.engine.OcrWord
 import az.odlaryurdu.fdp.engine.PPoint
+import az.odlaryurdu.fdp.engine.PRect
+import az.odlaryurdu.fdp.engine.Picture
+import az.odlaryurdu.fdp.scan.Filter
+import az.odlaryurdu.fdp.scan.Flattener
+import az.odlaryurdu.fdp.scan.Scanner
+import az.odlaryurdu.fdp.scan.shrunk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.util.UUID
 
-/** A photographed page before it goes into the document. The picture itself waits in a file. */
-data class ScannedPage(val file: File, val corners: List<PPoint>, val filter: Images.Filter, val turns: Int = 0) {
-    fun render(maxSide: Int): Bitmap {
-        val source = Images.decode(file.readBytes(), maxSide)
-        val flat = Images.enhance(Images.straighten(source, corners), filter)
-        if (turns % 4 == 0) return flat
-        return Bitmap.createBitmap(flat, 0, 0, flat.width, flat.height, Matrix().apply { postRotate(90f * turns) }, true)
-    }
+/**
+ * A photographed page before it goes into the document.
+ * @property file the photo itself
+ * @property corners of the sheet in it as fractions, or null when the photo is the page
+ * @property turns quarters clockwise
+ * @property flatten whether a bent page is to be made flat
+ * @property blurred the photo should better be taken again
+ */
+data class ScannedPage(
+    val file: File, val corners: List<PPoint>?, val filter: Filter, val turns: Int = 0, val flatten: Boolean = true, val blurred: Boolean = false,
+) {
+    /** Tells the finished page from what it was before a change. */
+    internal val key get() = "${file.nameWithoutExtension}-${"$corners $filter $turns $flatten".hashCode().toUInt().toString(16)}"
 }
 
+/** A page as it goes into the document, with the words that can be found on it. */
+class FinishedPage(val picture: Picture, val words: List<OcrWord>)
+
 /**
- * Pages photographed so far. They are kept on disk, because the system often ends the app while the
- * camera is open.
+ * Pages photographed so far. Each is made ready while the next ones are being photographed. All of it is kept on disk,
+ * so that nothing is lost when the system ends the app.
  */
-class ScanSession(private val folder: File) {
+class ScanSession(private val folder: File, private val scanner: Scanner, private val scope: CoroutineScope, private val filter: () -> Filter, private val onBad: () -> Unit) {
     private val index = File(folder, "pages.json")
     private val list = mutableStateListOf<ScannedPage>()
     val pages: List<ScannedPage> get() = list
 
-    /** Pictures are being prepared. */
-    var working by mutableStateOf(false)
-
-    /** Where the camera app is about to put its photo. */
-    var pendingPhoto: File? = null
+    /** Photos whose page has not been found yet. */
+    var pending by mutableIntStateOf(0)
         private set
+
+    /** Which pages are ready, by their [ScannedPage.key]; false for those that failed. */
+    private val ready = mutableStateMapOf<String, Boolean>()
+
+    /** The page that the next photo is to replace. */
+    var retaking: ScannedPage? = null
+
+    /** The page that is looked at comes first. */
+    var watched: ScannedPage? = null
+
+    /** The work needs much memory, so only one thing is done at a time. */
+    private val lane = Mutex()
+    private val shapes = object : LinkedHashMap<String, Flattener.Shape?>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Flattener.Shape?>) = size > 60
+    }
 
     init {
         folder.mkdirs()
         runCatching {
-            val o = JSONObject(index.readText())
-            val saved = o.getJSONArray("pages")
+            val saved = JSONObject(index.readText()).getJSONArray("pages")
             for (i in 0 until saved.length()) read(saved.getJSONObject(i))?.let(list::add)
-            pendingPhoto = o.optString("photo").takeIf { it.isNotEmpty() }?.let { File(folder, it) }
         }
-        val known = list.map { it.file } + index + listOfNotNull(pendingPhoto)
-        folder.listFiles()?.filter { it !in known }?.forEach { it.delete() }
+        list.forEach { if (result(it).exists()) ready[it.key] = true }
+        tidy(atStart = true)
+        // Photos taken just before the end of the last run.
+        photos().forEach(::take)
+        work()
     }
+
+    fun isReady(page: ScannedPage) = page.key in ready
+
+    val isInterrupted get() = pending > 0
+
+    // ---- New pages ----------------------------------------------------------------------------
+
+    /** Where the camera may put a photo. */
+    fun newPhoto(): File = File(folder, "photo-${System.currentTimeMillis()}-${UUID.randomUUID()}.part")
+
+    /** The photo is there, now it becomes a page. */
+    fun taken(photo: File) {
+        val done = File(folder, photo.name.removeSuffix(".part") + ".photo")
+        if (photo.renameTo(done)) take(done) else onBad()
+    }
+
+    private fun photos() = folder.listFiles()?.filter { it.name.endsWith(".photo") }?.sortedBy { it.name }.orEmpty()
+
+    private fun take(photo: File) {
+        add(listOf({ photo.readBytes() })).invokeOnCompletion { photo.delete() }
+    }
+
+    /** Makes pages of pictures. They come in this order after what is there already. */
+    fun add(pictures: List<() -> ByteArray>): Job {
+        pending += pictures.size
+        return scope.launch {
+            for (picture in pictures) {
+                val page = lane.withLock { withContext(Dispatchers.Default) { runCatching { prepare(picture()) }.getOrNull() } }
+                pending--
+                if (page == null) onBad() else {
+                    // Taken again, a page keeps its place.
+                    val old = retaking?.let(list::indexOf) ?: -1
+                    retaking = null
+                    if (old >= 0) list[old] = page else list += page
+                    save()
+                    work()
+                }
+            }
+        }
+    }
+
+    /** Finds the paper and decides whether cleaning up would help. Slow. */
+    fun prepare(bytes: ByteArray): ScannedPage {
+        val bitmap = Images.decode(bytes, PHOTO)
+        val file = File(folder, "page-${UUID.randomUUID()}.jpg")
+        file.writeBytes(Images.encode(bitmap, quality = 93))
+        val photo = Images.pixels(bitmap)
+        bitmap.recycle()
+        val small = photo.shrunk(1000)
+        val corners = scanner.finder.find(small)
+        // A photo that is no document stays exactly as it was taken.
+        if (corners == null && !ScanMath.looksLikeDocument(small)) return ScannedPage(file, null, Filter.ORIGINAL, flatten = false)
+        val page = ScannedPage(file, corners, filter())
+        val flat = scanner.flat(photo, corners, shape(page, photo), 0, Scanner.SIDE)
+        return page.copy(turns = scanner.turnsToUpright(flat), blurred = scanner.isBlurred(flat))
+    }
+
+    private fun shape(page: ScannedPage, photo: Pixels): Flattener.Shape? {
+        val key = "${page.file.name} ${page.corners} ${page.flatten}"
+        synchronized(shapes) { if (key in shapes) return shapes[key] }
+        return scanner.shape(photo, page.corners, page.flatten).also { synchronized(shapes) { shapes[key] = it } }
+    }
+
+    // ---- Making pages ready -------------------------------------------------------------------
+
+    private var worker: Job? = null
+
+    /** Goes on until all pages are ready. Only called on the main thread, as everything that changes the list. */
+    private fun work() {
+        if (worker?.isActive == true) return
+        worker = scope.launch {
+            while (true) {
+                val page = watched?.takeIf { it in list && it.key !in ready } ?: list.firstOrNull { it.key !in ready } ?: break
+                finished(page)
+            }
+        }
+    }
+
+    private class Obsolete : Exception()
+
+    private fun result(page: ScannedPage) = File(folder, page.key + ".page")
+    private fun preview(page: ScannedPage) = File(folder, page.key + ".jpg")
+
+    /** The page as it goes into the document; null when that is not possible. */
+    suspend fun finished(page: ScannedPage): FinishedPage? = withContext(Dispatchers.Default) {
+        if (ready[page.key] == true) runCatching { load(result(page)) }.getOrNull()?.let { return@withContext it }
+        lane.withLock {
+            // Perhaps it has been made while this was waiting.
+            if (ready[page.key] == true) runCatching { load(result(page)) }.getOrNull()?.let { return@withLock it }
+            val goOn = {
+                ensureActive()
+                if (page !in list) throw Obsolete()
+            }
+            val made = try {
+                make(page, page.filter, goOn)
+            } catch (_: Obsolete) {
+                return@withLock null
+            } catch (e: Exception) {
+                ensureActive()
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            } ?: runCatching { make(page.copy(flatten = false), Filter.ORIGINAL, goOn, SMALL) }.getOrNull()
+            ensureActive()
+            ready[page.key] = made != null
+            made
+        }
+    }
+
+    private fun make(page: ScannedPage, filter: Filter, goOn: () -> Unit, side: Int = Scanner.SIDE): FinishedPage {
+        val photo = Images.pixels(Images.decode(page.file.readBytes(), if (side < Scanner.SIDE) side else PHOTO))
+        goOn()
+        val flat = scanner.flat(photo, page.corners, shape(page, photo), page.turns, if (filter == Filter.ORIGINAL && page.corners == null) minOf(side * 2, PHOTO) else side, enlarge = filter != Filter.ORIGINAL)
+        goOn()
+        val made = scanner.finish(flat, filter, goOn)
+        val grey = made.grey
+        val shown = made.pixels ?: Pixels(made.w, made.h, IntArray(made.w * made.h) { (0xff shl 24) or ((checkNotNull(grey)[it].toInt() and 0xff) * 0x010101) })
+        val finished = FinishedPage(if (grey != null) Picture.ofGrey(grey, made.w, made.h) else Images.jpeg(Images.bitmap(shown), 90), made.words)
+        goOn()
+        preview(page).writeBytes(Images.encode(Images.bitmap(shown.shrunk(PREVIEW)), 88))
+        val part = File(folder, page.key + ".tmp")
+        store(finished, part)
+        part.renameTo(result(page))
+        return finished
+    }
+
+    private fun store(p: FinishedPage, file: File) = DataOutputStream(file.outputStream().buffered()).use { out ->
+        with(p.picture) { listOf(width, height, channels, bits, if (isJpeg) 1 else 0, data.size).forEach(out::writeInt) }
+        out.write(p.picture.data)
+        out.writeInt(p.words.size)
+        p.words.forEach { w ->
+            out.writeUTF(w.text)
+            with(w.rect) { listOf(x0, y0, x1, y1).forEach(out::writeFloat) }
+        }
+    }
+
+    private fun load(file: File) = DataInputStream(file.inputStream().buffered()).use { input ->
+        val (w, h, channels, bits, jpeg) = List(5) { input.readInt() }
+        val data = ByteArray(input.readInt()).also(input::readFully)
+        FinishedPage(Picture(w, h, channels, bits, jpeg == 1, data), List(input.readInt()) { OcrWord(input.readUTF(), PRect(input.readFloat(), input.readFloat(), input.readFloat(), input.readFloat())) })
+    }
+
+    /** What to show of a page: how it will be, or, as long as that is not known, the page in the photo. */
+    fun picture(page: ScannedPage, side: Int): Bitmap {
+        if (ready[page.key] == true) {
+            val options = BitmapFactory.Options().apply { if (side <= PREVIEW / 4) inSampleSize = 4 }
+            BitmapFactory.decodeFile(preview(page).path, options)?.let { return it }
+        }
+        val photo = Images.pixels(Images.decode(page.file.readBytes(), side))
+        return Images.bitmap(scanner.rough(photo, page.corners, page.turns, side))
+    }
+
+    // ---- The list -----------------------------------------------------------------------------
 
     private fun read(o: JSONObject): ScannedPage? {
         val file = File(folder, o.getString("file")).takeIf { it.exists() } ?: return null
-        val c = o.getJSONArray("corners")
-        val corners = List(4) { PPoint(c.getDouble(it * 2).toFloat(), c.getDouble(it * 2 + 1).toFloat()) }
-        val filter = Images.Filter.entries.firstOrNull { it.name == o.getString("filter") } ?: Images.Filter.ORIGINAL
-        return ScannedPage(file, corners, filter, o.getInt("turns"))
+        val corners = o.optJSONArray("corners")?.let { c -> List(4) { PPoint(c.getDouble(it * 2).toFloat(), c.getDouble(it * 2 + 1).toFloat()) } }?.takeIf { it != Images.WHOLE }
+        val filter = Filter.entries.firstOrNull { it.name == o.getString("filter") } ?: Filter.ORIGINAL
+        return ScannedPage(file, corners, filter, o.getInt("turns"), o.optBoolean("flatten", true), o.optBoolean("blurred"))
     }
 
     private fun save() {
         val pages = JSONArray()
         for (p in list) {
-            val corners = JSONArray()
-            p.corners.forEach { corners.put(it.x.toDouble()).put(it.y.toDouble()) }
-            pages.put(JSONObject().put("file", p.file.name).put("corners", corners).put("filter", p.filter.name).put("turns", p.turns))
+            val corners = p.corners?.let { c -> JSONArray().apply { c.forEach { put(it.x.toDouble()).put(it.y.toDouble()) } } }
+            pages.put(JSONObject().put("file", p.file.name).put("corners", corners).put("filter", p.filter.name).put("turns", p.turns).put("flatten", p.flatten).put("blurred", p.blurred))
         }
         val part = File(folder, "pages.part")
         runCatching {
-            part.writeText(JSONObject().put("pages", pages).put("photo", pendingPhoto?.name.orEmpty()).toString())
+            part.writeText(JSONObject().put("pages", pages).toString())
             part.renameTo(index)
         }
+        tidy()
     }
 
-    fun newPhoto(): File = File(folder, "photo-${UUID.randomUUID()}.jpg").also {
-        pendingPhoto = it
-        save()
-    }
-
-    /** The photo the camera was asked for, or null when it took none. */
-    fun takePhoto(): File? {
-        val photo = pendingPhoto
-        pendingPhoto = null
-        save()
-        return photo?.takeIf { it.length() > 0 }
-    }
-
-    /** Prepares a picture: finds the paper and decides whether cleaning up would help. Slow. */
-    fun prepare(bytes: ByteArray): ScannedPage {
-        val picture = Images.decode(bytes)
-        val file = File(folder, "page-${UUID.randomUUID()}.jpg")
-        file.writeBytes(Images.encode(picture, quality = 95))
-        val corners = Images.findPaper(picture)
-        // A photo that is no document stays exactly as it was taken.
-        val document = corners != Images.WHOLE || Images.looksLikeDocument(picture)
-        return ScannedPage(file, corners, if (document) Images.Filter.DOCUMENT else Images.Filter.ORIGINAL)
+    /** Deletes what belongs to no page any more. */
+    private fun tidy(atStart: Boolean = false) {
+        val known = list.flatMapTo(HashSet()) { listOf(it.file.name, result(it).name, preview(it).name, it.key + ".tmp") } + index.name
+        folder.listFiles()?.filter { f ->
+            // A photo may be on its way from the camera, and the page of another be just being made.
+            f.name !in known && !f.name.endsWith(".photo") && (atStart || !f.name.endsWith(".part") && (pending == 0 || !f.name.startsWith("page-") || f.name.endsWith(".page")))
+        }?.forEach { it.delete() }
     }
 
     fun add(page: ScannedPage) {
         list += page
         save()
+        work()
     }
 
     fun replace(at: Int, page: ScannedPage) {
         list[at] = page
         save()
+        work()
+    }
+
+    /** All pages are to look alike. */
+    fun filterAll(filter: Filter) {
+        for (i in list.indices) list[i] = list[i].copy(filter = filter)
+        save()
+        work()
+    }
+
+    fun move(from: Int, to: Int) {
+        list.add(to, list.removeAt(from))
+        save()
     }
 
     fun remove(at: Int) {
-        list.removeAt(at).file.delete()
+        list.removeAt(at)
         save()
     }
 
     fun clear() {
-        list.forEach { it.file.delete() }
         list.clear()
+        ready.clear()
+        synchronized(shapes) { shapes.clear() }
         save()
+    }
+
+    private companion object {
+        /** Longer side of the photos that are kept: as much as a page can use. */
+        const val PHOTO = 3600
+        const val PREVIEW = 1400
+        const val SMALL = 1600
     }
 }

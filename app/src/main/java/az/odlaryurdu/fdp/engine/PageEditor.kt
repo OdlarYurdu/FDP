@@ -1,7 +1,6 @@
 package az.odlaryurdu.fdp.engine
 
 import com.artifex.mupdf.fitz.Font
-import com.artifex.mupdf.fitz.Image
 import com.artifex.mupdf.fitz.LinkDestination
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFObject
@@ -57,14 +56,6 @@ class PageEditor internal constructor(private val session: PdfSession) {
                 source.getInheritable(k).let { if (!it.isNull) copy.put(k, it) }
             }
             pdf.insertPage(page + 1, pdf.addIndirect(copy))
-        }
-        session.dropCaches()
-    }
-
-    /** Adds every image (JPEG or PNG file contents) as an A4-sized page of its own. */
-    fun insertImages(at: Int, images: List<ByteArray>) {
-        session.edit("Insert images") { pdf ->
-            images.forEachIndexed { i, bytes -> pdf.insertPage(at + i, imagePage(pdf, bytes)) }
         }
         session.dropCaches()
     }
@@ -137,28 +128,6 @@ class PageEditor internal constructor(private val session: PdfSession) {
         private const val A4_LONG = 842f
 
         private fun open(file: File, password: String?, fonts: FontProvider) = PdfSession.open(file, password, fonts)
-
-        private fun imagePage(pdf: PDFDocument, bytes: ByteArray): PDFObject {
-            val image = Image(bytes)
-            val landscape = image.width > image.height
-            val w = if (landscape) A4_LONG else A4_SHORT
-            val h = w * image.height / image.width
-            val xobjects = pdf.newDictionary().apply { put("Im0", pdf.addImage(image)) }
-            val resources = pdf.newDictionary().apply { put("XObject", xobjects) }
-            return pdf.addPage(Rect(0f, 0f, w, h), 0, resources, "q $w 0 0 $h 0 0 cm /Im0 Do Q")
-        }
-
-        /** Writes a new PDF with one page per image. */
-        fun createFromImages(images: List<ByteArray>, destination: File) {
-            require(images.isNotEmpty())
-            val pdf = PDFDocument()
-            try {
-                images.forEach { pdf.insertPage(-1, imagePage(pdf, it)) }
-                pdf.save(destination.path, "compress")
-            } finally {
-                pdf.destroy()
-            }
-        }
 
         /** Writes a new PDF with [count] empty A4 pages. */
         fun createBlank(destination: File, count: Int = 1) {

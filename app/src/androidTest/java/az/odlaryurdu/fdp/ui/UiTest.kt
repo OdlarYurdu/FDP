@@ -81,6 +81,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import android.Manifest
+import android.content.pm.PackageManager
+import az.odlaryurdu.fdp.engine.PictureLayout
+import az.odlaryurdu.fdp.engine.PicturePdf
+import az.odlaryurdu.fdp.scan.Filter
 
 /**
  * Walks through the app like a user and keeps a picture of every step.
@@ -1136,14 +1141,16 @@ class UiTest {
                 drawText("Aviation electronics 2026", 80f, 320f, paint)
             }
         }
-        onMain { app.closeReader(); app.createFromScan("Skan.pdf", listOf(Images.encode(image))) }
-        until("new document") { app.reader?.phase == ReaderModel.Phase.Ready }
+        onMain { app.closeReader() }
+        val pdf = File(target.cacheDir, "picture.pdf")
+        PicturePdf(pdf.outputStream(), PictureLayout.PICTURE).use { it.add(Images.jpeg(image, 90), 0); it.finish() }
+        open(pdf, "Şəkil.pdf")
         assertTrue(runBlocking { model.plainText(0) }.isBlank())
         tap(R.string.bar_tools)
         tap(R.string.tool_ocr)
         shot("42-ocr")
         tap(R.string.start)
-        until("recognized") { model.isDirty && model.busy == null }
+        until("recognized", SLOW) { model.isDirty && model.busy == null }
         val text = runBlocking { model.plainText(0) }
         assertTrue(text, "Salam" in text && "dünya" in text && "səhifə" in text && "electronics" in text)
         shot("43-ocr-done")
@@ -1242,25 +1249,160 @@ class UiTest {
         shot("73-about")
         device.pressBack()
         device.pressBack()
+        assertEquals(Screen.HOME, onMain { app.screen })
+        assertFalse(onMain { app.reader != null })
+    }
+
+    /** A sheet on a table, as the camera would deliver it. */
+    private fun sheet(title: String, turn: Float = 4f) = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
+        eraseColor(Color.rgb(95, 70, 50))
+        android.graphics.Canvas(this).apply {
+            rotate(turn, 600f, 800f)
+            drawRect(200f, 220f, 1000f, 1350f, android.graphics.Paint().apply { shader = android.graphics.LinearGradient(200f, 220f, 1000f, 1350f, Color.rgb(225, 220, 205), Color.rgb(130, 125, 115), android.graphics.Shader.TileMode.CLAMP) })
+            val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 44f; color = Color.rgb(40, 40, 45) }
+            drawText(title, 270f, 320f, ink)
+            for (i in 1..14) drawText("Qaldırıcı qüvvə və hava axını $i", 270f, 330f + i * 64, ink)
+        }
+    }
+
+    @Test fun scansPagesIntoADocument() {
+        start(Intent(Intent.ACTION_MAIN))
+        onMain { app.endScan(); app.settings.scanFilter = Filter.DOCUMENT }
+        // The camera explains itself before Android asks, and works once it may.
         tap(R.string.scan)
-        shot("74-scan")
-        // A sheet on a table, as the camera would deliver it.
-        val photo = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.rgb(95, 70, 50))
-            android.graphics.Canvas(this).apply {
-                rotate(4f, 600f, 800f)
-                drawRect(200f, 220f, 1000f, 1350f, android.graphics.Paint().apply { color = Color.rgb(205, 200, 185) })
-                val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 44f; color = Color.rgb(40, 40, 45) }
-                for (i in 0..14) drawText("Qaldırıcı qüvvə və hava axını $i", 270f, 340f + i * 64, ink)
+        find(By.res("scan-camera"))
+        val camera = target.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        if (camera && target.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            find(By.text(s(R.string.camera_why)))
+            shot("74-camera-asks")
+            instrumentation.uiAutomation.grantRuntimePermission(target.packageName, Manifest.permission.CAMERA)
+            device.pressHome()
+            start(Intent(Intent.ACTION_MAIN))
+            tap(R.string.scan)
+        }
+        val shutter = if (camera) device.wait(Until.findObject(By.desc(s(R.string.camera_shoot)).enabled(true)), TIMEOUT) else null
+        speed("camera: ${shutter != null}")
+        if (shutter != null) {
+            shot("74-camera")
+            shutter.click()
+            until("a photo", SLOW) { app.scan.pages.size == 1 && app.scan.pending == 0 }
+            find(By.res("scan-count"))
+            shot("74-camera-one")
+            tap(R.string.done)
+            until("the page of the photo", SLOW) { app.scan.pages.all(app.scan::isReady) }
+            onMain { app.scan.remove(0) }
+        } else press(R.string.close)
+
+        onMain {
+            app.screen = Screen.SCAN
+            app.scan.add(listOf("Birinci", "İkinci", "Üçüncü").mapIndexed { i, t -> { Images.encode(sheet(t, 4f - i * 3)) } })
+        }
+        until("three pages", SLOW) { app.scan.pages.size == 3 && app.scan.pending == 0 }
+        val began = System.currentTimeMillis()
+        until("ready pages", SLOW * 2) { app.scan.pages.all(app.scan::isReady) }
+        speed("three scanned pages were ready after ${System.currentTimeMillis() - began} ms more")
+        shot("74-scan-page")
+        assertTrue(onMain { app.scan.pages.all { it.filter == Filter.DOCUMENT && it.corners != null && !it.blurred && it.turns == 0 } })
+        tap(R.string.filter_bw)
+        click(By.text(s(R.string.filter_all)))
+        until("all like Word", SLOW * 2) { app.scan.pages.all { it.filter == Filter.BLACK_WHITE && app.scan.isReady(it) } }
+        shot("74-scan-word")
+        assertEquals("the next scans too", Filter.BLACK_WHITE, onMain { app.settings.scanFilter })
+        tap(R.string.crop)
+        shot("74-scan-corners")
+        tap(R.string.done)
+        press(R.string.arrange)
+        find(By.res("scan-grid"))
+        shot("74-scan-order")
+        onMain { app.scan.move(2, 0) }
+        press(R.string.arrange)
+        until("ready", SLOW) { app.scan.pages.all(app.scan::isReady) }
+        tap(R.string.create_pdf)
+        until("the document", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true && app.making == null }
+        assertEquals(3, onMain { model.pageCount })
+        assertFalse("already saved", onMain { model.isDirty })
+        val texts = runBlocking { (0..2).map { model.plainText(it) } }
+        listOf("Üçüncü", "Birinci", "İkinci").zip(texts).forEach { (title, text) -> assertTrue("$title in $text", title in text && "Qaldırıcı qüvvə" in text) }
+        assertTrue(onMain { app.scan.pages.isEmpty() })
+        shot("74-scan-document")
+        onMain { app.settings.scanFilter = Filter.DOCUMENT }
+    }
+
+    @Test fun makesADocumentOfManyPictures() {
+        val folder = File(target.cacheDir, "share").apply { mkdirs() }
+        val count = 150
+        val pictures = (1..count).map { n ->
+            File(folder, "Şəkil $n.jpg").also { f ->
+                val lying = n % 5 == 0
+                val b = Bitmap.createBitmap(if (lying) 1600 else 1200, if (lying) 1200 else 1600, Bitmap.Config.ARGB_8888)
+                b.eraseColor(Color.HSVToColor(floatArrayOf(n * 360f / count, 0.35f, 0.95f)))
+                android.graphics.Canvas(b).drawText("$n", 200f, 800f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 500f })
+                f.writeBytes(Images.encode(b, 85))
             }
         }
-        val page = app.scan.prepare(Images.encode(photo))
-        onMain { app.scan.add(page) }
-        shot("74-scan-page")
-        assertEquals(Images.Filter.DOCUMENT, page.filter)
-        onMain { app.scan.clear() }
+        start(Intent(Intent.ACTION_MAIN))
+        onMain {
+            app.pictures.change(emptyList())
+            app.settings.pictureQuality = Images.Quality.MEDIUM
+            app.settings.pictureLayout = PictureLayout.PICTURE
+            // In the order in which file managers like to give them.
+            app.addPictures(pictures.sortedBy { it.name }.map(app.files::shareUri))
+        }
+        until("names", SLOW) { app.pictures.items.size == count && app.pictures.items.all { it.size > 0 && it.name.isNotEmpty() } }
+        press(R.string.sort)
+        tap(R.string.sort_name)
+        until("sorted") { app.pictures.items.map { it.name } == (1..count).map { "Şəkil $it.jpg" } }
+        until("size") { device.hasObject(By.res("expected").textContains("B")) }
+        shot("80-pictures")
+        // One is turned, one is left out.
+        click(By.desc(s(R.string.picture_n, 2)))
+        press(R.string.rotate_right)
+        click(By.desc(s(R.string.picture_n, 2)))
+        click(By.desc(s(R.string.picture_n, 1)))
+        shot("81-pictures-chosen")
+        press(R.string.remove)
+        until("one less") { app.pictures.items.size == count - 1 && app.pictures.items[0].turns == 1 }
+        val began = System.currentTimeMillis()
+        tap(R.string.create_pdf)
+        shot("82-pictures-making")
+        until("the document", SLOW * 2) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true && app.making == null }
+        speed("$count pictures in ${System.currentTimeMillis() - began} ms")
+        assertEquals(count - 1, onMain { model.pageCount })
+        assertTrue(onMain { app.pictures.items.isEmpty() })
+        shot("83-pictures-document")
+        val sizes = runBlocking(Engine.dispatcher) { PdfSession.open(File(checkNotNull(onMain { model.uri }.path)), fonts = BundledFonts(target)).use { it.pageSizes() } }
+        sizes.forEachIndexed { i, p -> assertEquals("page ${i + 1}", (i + 2) % 5 == 0 || i == 0, p.width > p.height) }
+        pictures.forEach { it.delete() }
+    }
+
+    /** The user's wish: hold one, choose more, delete them together. */
+    @Test fun choosesManyDocumentsAtHome() {
+        start(Intent(Intent.ACTION_MAIN))
+        onMain { app.library.entries.forEach(app::remove) }
+        for (name in listOf("Birinci", "İkinci", "Üçüncü", "Dördüncü")) {
+            open(demoFile(), "$name.pdf")
+            press(R.string.back)
+            until("home") { app.screen == Screen.HOME }
+        }
+        fun entry(name: String) = settled(find(By.textStartsWith(name)))
+        entry("Birinci").longClick()
+        find(By.text(s(R.string.selected_n, 1)))
+        entry("Üçüncü").click()
+        find(By.text(s(R.string.selected_n, 2)))
+        assertEquals("a tap chooses and does not open", Screen.HOME, onMain { app.screen })
+        shot("84-home-chosen")
+        press(R.string.delete)
+        shot("85-home-delete")
+        assertEquals("nothing goes without a question", 4, onMain { app.library.entries.size })
+        click(By.text(Pattern.compile(Pattern.quote(s(R.string.remove)) + "|" + Pattern.quote(s(R.string.delete)))))
+        until("two left") { app.library.entries.size == 2 }
+        assertEquals(setOf("İkinci", "Dördüncü"), onMain { app.library.entries.map { it.title.substringBefore('.').substringBefore(" (") }.toSet() })
+        entry("İkinci").longClick()
+        press(R.string.select_all)
+        find(By.text(s(R.string.selected_n, 2)))
         device.pressBack()
-        assertFalse(onMain { app.reader != null })
+        assertTrue("back only ends the selection", device.wait(Until.gone(By.text(s(R.string.selected_n, 2))), TIMEOUT))
+        assertEquals(2, onMain { app.library.entries.size })
     }
 
     /** A server on the device plays GitHub. The new version is this app itself, so the last question is answered with no. */

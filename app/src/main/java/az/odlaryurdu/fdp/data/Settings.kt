@@ -6,10 +6,13 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.edit
 import az.odlaryurdu.fdp.engine.AnnotStyle
+import az.odlaryurdu.fdp.engine.PictureLayout
 import az.odlaryurdu.fdp.reader.ColorMode
 import az.odlaryurdu.fdp.reader.FitMode
+import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.Tool
+import az.odlaryurdu.fdp.scan.Filter
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -34,6 +37,12 @@ class Settings(context: Context) {
     var author by string("")
     var speechRate by float(1f)
     var lastStamp by string("Approved")
+    /** How new scans are to look. */
+    var scanFilter by enum(Filter.DOCUMENT)
+    /** Whether the camera takes a photo by itself when a page is held still. */
+    var scanAuto by boolean(true)
+    var pictureQuality by enum(Images.Quality.MEDIUM)
+    var pictureLayout by enum(PictureLayout.PICTURE)
     var checkUpdates by boolean(true)
     /** Version and day on which the user chose to update later. */
     var updatePostponed by string("")

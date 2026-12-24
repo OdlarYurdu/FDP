@@ -89,6 +89,13 @@ class EngineTest {
         return pix.asJPEG(90, false).asByteArray()
     }
 
+    private fun picturePdf(vararg jpegs: ByteArray) = File(dir, "pictures${System.nanoTime()}.pdf").also { f ->
+        PicturePdf(f.outputStream()).use { pdf ->
+            jpegs.forEach { pdf.add(checkNotNull(Picture.ofJpeg(it))) }
+            pdf.finish()
+        }
+    }
+
     private val style = AnnotStyle()
 
     // ---- Reading ------------------------------------------------------------------------------
@@ -1071,7 +1078,7 @@ class EngineTest {
         assertEquals(listOf("B", "B", "", "A"), s.order())
         s.pages.rotate(listOf(0), 90)
         assertEquals(842f, s.pageSizes()[0].width, 0.1f)
-        s.pages.insertImages(4, listOf(jpeg()))
+        s.pages.insertDocument(4, picturePdf(jpeg()))
         assertEquals(5, s.pageCount)
         assertEquals(5, s.savedCopy().pageCount)
         repeat(6) { s.undo() }
@@ -1103,9 +1110,7 @@ class EngineTest {
     }
 
     @Test fun ocrLayerIsSearchableAndInvisible() {
-        val file = File(dir, "scan.pdf")
-        PageEditor.createFromImages(listOf(jpeg(600, 800)), file)
-        val s = session(file)
+        val s = session(picturePdf(jpeg(600, 800)))
         assertFalse(s.hasText(0))
         val before = s.pixels(0)
         val rect = PRect(100f, 200f, 180f, 220f)
@@ -1114,6 +1119,91 @@ class EngineTest {
         val hit = s.savedCopy().search(0, "müqavilə nömrəsi", SearchOptions()).single().quads.first().bounds
         assertEquals(rect.x0, hit.x0, 2f)
         assertTrue("$hit", hit.x1 in 176f..262f && hit.centerY in 195f..225f)
+    }
+
+    @Test fun picturesStandUprightHoweverTheyWereTaken() {
+        val (red, green, blue, yellow) = listOf(0xE02020, 0x20C030, 0x3040E0, 0xF0E030)
+        val quarters = Picture.ofPixels(IntArray(60 * 40) { i -> if (i / 60 < 20) if (i % 60 < 30) red else green else if (i % 60 < 30) blue else yellow }, 60, 40)
+        // What is seen at the top left, top right, bottom right and bottom left.
+        val seen = listOf(
+            listOf(red, green, yellow, blue), listOf(green, red, blue, yellow), listOf(yellow, blue, red, green), listOf(blue, yellow, green, red),
+            listOf(red, blue, yellow, green), listOf(blue, red, green, yellow), listOf(yellow, green, red, blue), listOf(green, yellow, blue, red),
+        )
+        val turned = { o: Int -> quarters.run { Picture(width, height, channels, bits, isJpeg, data, orientation = o) } }
+        for (layout in PictureLayout.entries) {
+            val file = File(dir, "upright-$layout.pdf")
+            PicturePdf(file.outputStream(), layout).use { pdf ->
+                for (o in 1..8) for (turns in 0..3) pdf.add(turned(o), turns)
+                pdf.finish()
+            }
+            val s = session(file)
+            assertEquals(32, s.pageCount)
+            for (o in 1..8) for (turns in 0..3) {
+                val page = (o - 1) * 4 + turns
+                val size = s.pageSizes()[page]
+                assertEquals("$o $turns", if ((o >= 5) xor (turns % 2 == 1)) 595f else 842f, size.width, 0.01f)
+                val w = size.width.toInt()
+                val h = size.height.toInt()
+                val px = s.pixels(page)
+                val found = listOf(0.3f to 0.3f, 0.7f to 0.3f, 0.7f to 0.7f, 0.3f to 0.7f).map { (x, y) -> px[(y * h).toInt() * w + (x * w).toInt()] and 0xffffff }
+                assertEquals("$layout $o $turns", List(4) { seen[o - 1][Math.floorMod(it - turns, 4)] }, found)
+                if (layout == PictureLayout.A4_BORDER) assertEquals("nothing drawn", 0, px[20 * w + 20])
+                if (layout != PictureLayout.PICTURE) assertEquals(595f + 842f, size.width + size.height, 0.01f)
+            }
+        }
+    }
+
+    @Test fun takesJpegsAsTheyAre() {
+        val plain = jpeg(60, 40)
+        // What a camera adds: how it was held, with a place that is nobody's business, and a second picture.
+        val exif = "Exif\u0000\u0000II*\u0000\u0008\u0000\u0000\u0000\u0001\u0000\u0012\u0001\u0003\u0000\u0001\u0000\u0000\u0000\u0006\u0000\u0000\u0000\u0000\u0000\u0000\u0000SECRET".toByteArray(Charsets.ISO_8859_1)
+        val camera = plain.copyOf(2) + byteArrayOf(0xff.toByte(), 0xe1.toByte(), 0, (exif.size + 2).toByte()) + exif + plain.drop(2) + plain
+        val picture = checkNotNull(Picture.ofJpeg(camera))
+        assertEquals(6, picture.orientation)
+        assertEquals(40 to 60, picture.shownWidth to picture.shownHeight)
+        assertTrue(picture.data.size <= plain.size)
+        assertFalse("SECRET" in String(picture.data, Charsets.ISO_8859_1))
+        assertNull("cut off", Picture.ofJpeg(plain.copyOf(plain.size - 40)))
+        assertNull(Picture.ofJpeg("no picture".toByteArray()))
+        val size = session(picturePdf(camera)).pageSizes().single()
+        assertTrue("$size", size.height > size.width)
+    }
+
+    /** Hundreds of photos need no more memory than one, because every picture leaves for the file at once. */
+    @Test fun writesFiveHundredPictures() {
+        val picture = checkNotNull(Picture.ofJpeg(jpeg(600, 800)))
+        val file = File(dir, "many.pdf")
+        PicturePdf(file.outputStream()).use { pdf ->
+            repeat(500) { pdf.add(picture, it) }
+            pdf.finish()
+        }
+        val s = session(file)
+        assertEquals(500, s.pageCount)
+        assertEquals(842f, s.pageSizes()[499].width, 0.01f)
+        s.pages.addTextLayer(mapOf(499 to listOf(OcrWord("sonuncu", PRect(100f, 200f, 180f, 220f)))))
+        assertTrue(s.savedCopy().plainText(499).contains("sonuncu"))
+    }
+
+    @Test fun keepsEveryPixelOfDrawings() {
+        val r = java.util.Random(7)
+        val w = 97
+        val h = 50
+        val colour = IntArray(w * h) { if (it % 3 == 0) r.nextInt(0x1000000) else (it % w) * 0x020102 }
+        val grey = ByteArray(w * h) { (it * 255 / (w * h)).toByte() }
+        val file = File(dir, "exact.pdf")
+        PicturePdf(file.outputStream()).use { pdf ->
+            pdf.add(Picture.ofPixels(colour, w, h))
+            pdf.add(Picture.ofPixels(IntArray(w * h) { (it % 256) * 0x010101 }, w, h))
+            pdf.add(Picture.ofGrey(grey, w, h))
+            pdf.finish()
+        }
+        val doc = com.artifex.mupdf.fitz.Document.openDocument(file.path) as PDFDocument
+        fun pixels(page: Int) = doc.loadImage(doc.findPage(page).get("Resources").get("XObject").get("Im0")).toPixmap()
+        val a = pixels(0)
+        assertEquals(colour.map { listOf(it shr 16 and 0xff, it shr 8 and 0xff, it and 0xff) }.flatten(), a.samples.map { it.toInt() and 0xff })
+        assertEquals(List(w * h) { it % 256 }, pixels(1).samples.map { it.toInt() and 0xff })
+        assertEquals(List(w * h) { ((grey[it].toInt() and 0xff) * 15 + 127) / 255 * 17 }, pixels(2).samples.map { it.toInt() and 0xff })
+        doc.destroy()
     }
 
     // ---- Saving -------------------------------------------------------------------------------
@@ -1144,7 +1234,7 @@ class EngineTest {
             "text" to { s -> s.annotations.addFreeText(0, at, "Şəhər", style) },
             "stamp" to { s -> s.annotations.addStamp(0, "Approved", at) },
             "picture" to { s -> s.annotations.addImage(0, picture, at, 0.3f) },
-            "page" to { s -> s.pages.insertImages(0, listOf(picture)) },
+            "page" to { s -> s.pages.insertDocument(0, picturePdf(picture)) },
         )
         for ((name, step) in steps) {
             val s = session(textPdf(listOf("Hello world", "Second line")))

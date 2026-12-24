@@ -3,15 +3,19 @@ package az.odlaryurdu.fdp.data
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.FileUtils
+import android.os.Process
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.net.toFile
 import androidx.core.net.toUri
 import az.odlaryurdu.fdp.BuildConfig
+import az.odlaryurdu.fdp.reader.PickedPicture
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.WordFile
@@ -147,6 +151,22 @@ class DocumentFiles(private val context: Context) {
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "FDP"
     }
 
+    /** Name, size and time of a picture, for sorting and to say how large the document will be. */
+    fun describe(p: PickedPicture): PickedPicture = runCatching {
+        // Not every provider knows every column, and some refuse to answer when asked for one they do not know.
+        resolver.query(p.uri, null, null, null, null)?.use { c ->
+            if (!c.moveToFirst()) return@use null
+            fun column(vararg names: String) = names.map(c::getColumnIndex).firstOrNull { it >= 0 && !c.isNull(it) }
+            p.copy(
+                name = column(OpenableColumns.DISPLAY_NAME)?.let(c::getString).orEmpty(),
+                size = column(OpenableColumns.SIZE)?.let(c::getLong) ?: 0,
+                time = column(MediaStore.MediaColumns.DATE_TAKEN, DocumentsContract.Document.COLUMN_LAST_MODIFIED)?.let(c::getLong) ?: 0,
+            )
+        }
+    }.getOrNull() ?: p
+
+    fun freeSpace() = ownDir.usableSpace
+
     fun canWrite(uri: Uri): Boolean {
         if (uri.scheme == ContentResolver.SCHEME_FILE) return uri.toFile().canWrite()
         if (resolver.persistedUriPermissions.none { it.uri == uri && it.isWritePermission }) return false
@@ -205,6 +225,13 @@ class DocumentFiles(private val context: Context) {
     fun shareFile(name: String): File {
         val dir = File(shareDir, UUID.randomUUID().toString()).apply { mkdirs() }
         return File(dir, fileName(name).let { (base, ext) -> base + ext })
+    }
+
+    /** The address under which other apps can read a document of the list; null when FDP itself can no longer. */
+    fun forOthers(uri: Uri): Uri? = when {
+        uri.scheme == ContentResolver.SCHEME_FILE -> uri.toFile().takeIf { it.exists() }?.let(::shareUri)
+        context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED -> uri
+        else -> null
     }
 
     fun shareUri(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)

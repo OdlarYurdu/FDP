@@ -137,8 +137,6 @@ class ScanMathTest {
             assertNull(name, ScanMath.findPaper(p))
             assertFalse(name, ScanMath.looksLikeDocument(p))
         }
-        val p = photos.getValue("landscape")
-        assertTrue("cleaning must not touch it", ScanMath.clean(p).data.contentEquals(p.data))
     }
 
     @Test fun doesNotCutAPageThatFillsThePhoto() {
@@ -153,25 +151,6 @@ class ScanMathTest {
         val c = (0 until k * k).map { p.data[(y + it / k) * p.w + x + it % k] }
         rgb(c.sumOf { it shr 16 and 0xFF }.toDouble() / c.size, c.sumOf { it shr 8 and 0xFF }.toDouble() / c.size, c.sumOf { it and 0xFF }.toDouble() / c.size)
     })
-
-    @Test fun cleansThePaperAndKeepsThePicture() {
-        val p = picture(720, 960) { x, y ->
-            val light = (1 - 0.35 * x) * if (x > 0.7) 0.65 else 1.0
-            page(x, y).let { doubleArrayOf(it[0] * light, it[1] * light * 0.95, it[2] * light * 0.8) }
-        }
-        val c = ScanMath.clean(p)
-        fun mean(u: ClosedFloatingPointRange<Double>, v: ClosedFloatingPointRange<Double>): List<Double> {
-            val all = (0 until p.w * p.h).filter { (it % p.w + 0.5) / p.w in u && (it / p.w + 0.5) / p.h in v }.map { c.data[it] }
-            return listOf(16, 8, 0).map { s -> all.sumOf { it shr s and 0xFF }.toDouble() / all.size }
-        }
-        // Lit and shaded margins are both white, without the yellow of the lamp.
-        for (margin in listOf(mean(0.01..0.06, 0.1..0.9), mean(0.94..0.99, 0.1..0.9))) assertTrue("$margin", margin.all { it > 245 })
-        // The sky in the picture stays blue and does not fade.
-        val sky = mean(0.15..0.55, 0.45..0.5)
-        assertEquals(110.0 * 255 / 236, sky[0], 22.0)
-        assertEquals(165.0 * 255 / 236, sky[1], 22.0)
-        assertEquals(225.0 * 255 / 236, sky[2], 22.0)
-    }
 
     private companion object {
         const val A4 = 0.7071

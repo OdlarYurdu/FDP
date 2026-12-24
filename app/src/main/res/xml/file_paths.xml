@@ -2,5 +2,4 @@
 <paths>
     <cache-path name="share" path="share/" />
     <files-path name="documents" path="documents/" />
-    <files-path name="scan" path="scan/" />
 </paths>

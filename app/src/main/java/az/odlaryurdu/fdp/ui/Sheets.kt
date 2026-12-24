@@ -109,7 +109,6 @@ import az.odlaryurdu.fdp.engine.FormField
 import az.odlaryurdu.fdp.engine.StyleOverride
 import az.odlaryurdu.fdp.reader.ColorMode
 import az.odlaryurdu.fdp.reader.FitMode
-import az.odlaryurdu.fdp.reader.Ocr
 import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.STAMP_NAMES
@@ -254,28 +253,16 @@ fun StampSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, str
 
 @Composable
 fun OcrSheet(app: AppModel, model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stringResource(R.string.tool_ocr)) {
-    var chosen by remember { mutableStateOf(setOf("aze", "eng")) }
     var all by remember { mutableStateOf(true) }
     Text(stringResource(R.string.ocr_text), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyMedium)
-    SheetSection(R.string.ocr_languages)
-    Row(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
-        Ocr.LANGUAGES.forEach { l ->
-            val name = when (l) {
-                "aze" -> R.string.lang_az
-                "tur" -> R.string.lang_tr
-                else -> R.string.lang_en
-            }
-            FilterChip(l in chosen, { chosen = if (l in chosen) chosen - l else chosen + l }, { Text(stringResource(name)) })
-        }
-    }
     SheetSection(R.string.ocr_pages)
     Choice(listOf(true to R.string.all_pages, false to R.string.this_page), all) { all = it }
     Button(
         {
             onDismiss()
-            model.recognizeText(app.ocr, Ocr.LANGUAGES.filter(chosen::contains), if (all) (0 until model.pageCount).toList() else listOf(model.currentPage))
+            model.recognizeText(app.ocr, if (all) (0 until model.pageCount).toList() else listOf(model.currentPage))
         },
-        Modifier.fillMaxWidth().padding(24.dp, 20.dp, 24.dp, 0.dp), enabled = chosen.isNotEmpty(),
+        Modifier.fillMaxWidth().padding(24.dp, 20.dp, 24.dp, 0.dp),
     ) { Text(stringResource(R.string.start)) }
 }
 

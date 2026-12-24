@@ -3,13 +3,14 @@ package az.odlaryurdu.fdp.ui
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
@@ -39,7 +41,9 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ColorScheme
@@ -56,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -74,11 +79,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +98,7 @@ import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.Screen
 import az.odlaryurdu.fdp.data.LibraryEntry
 import az.odlaryurdu.fdp.data.Names
+import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import kotlinx.coroutines.Dispatchers
@@ -112,18 +122,35 @@ fun HomeScreen(app: AppModel) {
             super.createIntent(context, input).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
     }) { it?.let(app::open) }
     val newTitle = stringResource(R.string.new_document) + ".pdf"
-    val images = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) app.createFromImages(newTitle, it) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val pictures = rememberPicturePickers(app::addPictures)
     val entries = app.library.entries
     val finding = !query.isNullOrBlank()
     // What was read last is the likeliest to be wanted again.
     val last = if (finding) null else entries.maxByOrNull { it.openedAt }
     val shown = entries.filter { if (finding) it.title.contains(query!!, ignoreCase = true) else it != last }
     val list = rememberLazyGridState()
+    // Addresses, because the list changes its order whenever something is opened.
+    var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val chosen = entries.filter { it.uri in picked }
+    val selecting = chosen.isNotEmpty()
+    var removingMany by rememberSaveable { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    fun toggle(e: LibraryEntry) { picked = if (e.uri in picked) picked - e.uri else picked + e.uri }
+    fun hold(e: LibraryEntry) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        toggle(e)
+    }
+    // Also with a search, whose words stay while files are chosen from what it finds.
+    BackHandler(selecting || query != null) { if (selecting) picked = emptyList() else query = null }
     val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (selecting) SelectionBar(app, chosen, all = (if (finding) shown else entries).all { it.uri in picked }, onAll = { on ->
+                val these = (if (finding) shown else entries).map { it.uri }
+                picked = if (on) (picked + these).distinct() else picked - these.toSet()
+            }, onDelete = { removingMany = true }, onClose = { picked = emptyList() }) else TopAppBar(
                 title = {
                     val q = query
                     if (q == null) Text("FDP", fontWeight = FontWeight.Bold)
@@ -144,7 +171,7 @@ fun HomeScreen(app: AppModel) {
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, { open.launch(OPEN_TYPES) }, expanded = atTop)
+            if (!selecting) ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, { open.launch(OPEN_TYPES) }, expanded = atTop)
         },
     ) { padding ->
         val whole: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
@@ -153,11 +180,11 @@ fun HomeScreen(app: AppModel) {
             PaddingValues(16.dp, 4.dp, 16.dp, 96.dp + padding.calculateBottomPadding()),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (last != null) item("last", whole) { LastCard(app, last, Modifier.animateItem(), onRemove = { removing = last }) }
+            if (last != null) item("last", whole) { LastCard(app, last, Modifier.animateItem(), if (selecting) last.uri in picked else null, { toggle(last) }, { hold(last) }, onRemove = { removing = last }) }
             if (!finding) item("quick", whole) {
                 Row(Modifier.animateItem(), Arrangement.spacedBy(10.dp)) {
                     Quick(Icons.Rounded.DocumentScanner, R.string.scan, Modifier.weight(1f)) { app.screen = Screen.SCAN }
-                    Quick(Icons.Rounded.Image, R.string.images_to_pdf, Modifier.weight(1f)) { images.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    Quick(Icons.Rounded.Image, R.string.images_to_pdf, Modifier.weight(1f)) { if (app.pictures.items.isEmpty()) adding = true else app.screen = Screen.PICTURES }
                     Quick(Icons.Rounded.NoteAdd, R.string.new_document, Modifier.weight(1f)) { creating = true }
                 }
             }
@@ -165,14 +192,31 @@ fun HomeScreen(app: AppModel) {
             else if (shown.isNotEmpty()) item("recent", whole) {
                 Text(stringResource(R.string.recent), Modifier.padding(top = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
             }
-            items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), onRemove = { removing = e }) }
+            items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), if (selecting) e.uri in picked else null, { toggle(e) }, { hold(e) }, onRemove = { removing = e }) }
         }
         if (app.opening) Waiting()
     }
 
+    if (adding) AddPicturesSheet({ adding = false }, pictures)
     if (creating) Sheet({ creating = false }, stringResource(R.string.new_document)) {
         ChoiceCard(Icons.Rounded.PictureAsPdf, stringResource(R.string.new_pdf), stringResource(R.string.new_pdf_hint)) { creating = false; app.createBlank(newTitle) }
         ChoiceCard(Icons.Rounded.Description, stringResource(R.string.new_word), stringResource(R.string.new_word_hint)) { creating = false; app.createWord(newTitle.removeSuffix(".pdf") + ".docx") }
+    }
+
+    if (removingMany && selecting) {
+        val own = chosen.count { app.files.isOwn(it.uri.toUri()) }
+        val text = listOfNotNull(
+            if (own > 0) stringResource(R.string.delete_many_text, own) else null,
+            if (own < chosen.size) stringResource(R.string.remove_many_text, chosen.size - own) else null,
+        ).joinToString("\n\n")
+        ConfirmDialog(
+            stringResource(if (own > 0) R.string.delete_many else R.string.remove_many), text, stringResource(if (own > 0) R.string.delete else R.string.remove),
+            { removingMany = false }, dangerous = own > 0,
+        ) {
+            removingMany = false
+            picked = emptyList()
+            app.remove(chosen)
+        }
     }
 
     removing?.let { e ->
@@ -182,6 +226,27 @@ fun HomeScreen(app: AppModel) {
             stringResource(if (own) R.string.delete else R.string.remove), { removing = null }, dangerous = own,
         ) { app.remove(e) }
     }
+}
+
+/** In place of the title while documents are chosen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionBar(app: AppModel, chosen: List<LibraryEntry>, all: Boolean, onAll: (Boolean) -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    TopAppBar(
+        { Text(stringResource(R.string.selected_n, chosen.size), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = { IconAction(Icons.Rounded.Close, R.string.cancel, onClick = onClose) },
+        actions = {
+            IconAction(Icons.Rounded.SelectAll, R.string.select_all) { onAll(!all) }
+            IconAction(Icons.Rounded.Share, R.string.share) {
+                val files = chosen.mapNotNull { e -> app.files.forOthers(e.uri.toUri())?.let { it to fileType(e.title) } }
+                if (files.size < chosen.size) app.messages.trySend(Message(R.string.msg_not_shared, chosen.size - files.size))
+                if (files.isNotEmpty()) runCatching { share(context, files) }.onSuccess { onClose() }.onFailure { app.messages.trySend(Message(R.string.msg_no_app)) }
+            }
+            IconAction(Icons.Rounded.Delete, R.string.delete, onClick = onDelete)
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    )
 }
 
 @Composable
@@ -248,8 +313,9 @@ private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
             DropdownMenuItem({ Text(stringResource(if (e.pinned) R.string.unpin else R.string.pin)) }, { menu = false; app.togglePin(e) }, leadingIcon = { Icon(Icons.Rounded.PushPin, null) })
             DropdownMenuItem({ Text(stringResource(R.string.share)) }, {
                 menu = false
-                val uri = e.uri.toUri()
-                runCatching { share(context, if (uri.scheme == "file") app.files.shareUri(java.io.File(uri.path!!)) else uri, fileType(e.title)) }
+                val uri = app.files.forOthers(e.uri.toUri())
+                if (uri == null) app.messages.trySend(Message(R.string.msg_not_shared, 1))
+                else runCatching { share(context, uri, fileType(e.title)) }.onFailure { app.messages.trySend(Message(R.string.msg_no_app)) }
             }, leadingIcon = { Icon(Icons.Rounded.Share, null) })
             // Files in other places belong to other apps, which may still look for them there.
             if (own) DropdownMenuItem({ Text(stringResource(R.string.rename)) }, { menu = false; naming = true }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) })
@@ -262,14 +328,23 @@ private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
     if (naming) PromptDialog(stringResource(R.string.rename), Names.withoutExtension(e.title), { naming = false }, allowEmpty = false) { naming = false; app.rename(e, it) }
 }
 
+/** A tap opens the document; holding it starts choosing several, and then taps choose. */
+private fun Modifier.card(chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onOpen: () -> Unit) =
+    combinedClickable(onLongClick = onHold, onClick = if (chosen == null) onOpen else onToggle).semantics { if (chosen != null) selected = chosen }
+
+@Composable
+private fun Tick(on: Boolean) = Box(Modifier.size(48.dp), Alignment.Center) {
+    if (on) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary) else Icon(Icons.Rounded.RadioButtonUnchecked, null)
+}
+
 /** The document read last, one tap away. */
 @Composable
-private fun LastCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRemove: () -> Unit) {
+private fun LastCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onRemove: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(26.dp)
     CompositionLocalProvider(LocalContentColor provides scheme.onPrimaryContainer) {
         Row(
-            modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer))).clickable { app.open(e.uri.toUri()) }.padding(14.dp),
+            modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer))).card(chosen, onToggle, onHold) { app.open(e.uri.toUri()) }.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Thumbnail(app, e, Modifier.width(81.dp).height(108.dp))
@@ -282,16 +357,16 @@ private fun LastCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRemov
                 Text(timeAgo(e.openedAt), Modifier.padding(top = 2.dp), scheme.onPrimaryContainer.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
                 if (e.pageCount > 0) Progress(e, Modifier.padding(top = 10.dp), scheme.onPrimaryContainer.copy(alpha = 0.18f))
             }
-            EntryMenu(app, e, onRemove)
+            if (chosen == null) EntryMenu(app, e, onRemove) else Tick(chosen)
         }
     }
 }
 
 @Composable
-private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRemove: () -> Unit) {
+private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onRemove: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(20.dp)
-    Row(modifier.fillMaxWidth().clip(shape).background(scheme.card).clickable { app.open(e.uri.toUri()) }.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().clip(shape).background(if (chosen == true) scheme.secondaryContainer else scheme.card).card(chosen, onToggle, onHold) { app.open(e.uri.toUri()) }.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Thumbnail(app, e, Modifier.width(48.dp).height(64.dp))
         CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) {
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -302,7 +377,7 @@ private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRem
                 Text(timeAgo(e.openedAt), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall)
                 if (e.pageCount > 0) Progress(e, Modifier.padding(top = 6.dp), scheme.outlineVariant.copy(alpha = 0.6f))
             }
-            EntryMenu(app, e, onRemove)
+            if (chosen == null) EntryMenu(app, e, onRemove) else Tick(chosen)
         }
     }
 }

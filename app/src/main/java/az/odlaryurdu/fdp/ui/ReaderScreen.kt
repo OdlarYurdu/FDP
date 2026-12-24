@@ -625,6 +625,15 @@ fun share(context: Context, uri: Uri, type: String) {
     context.startActivity(Intent.createChooser(send, null))
 }
 
+/** Several files at once, each with its type. */
+fun share(context: Context, files: List<Pair<Uri, String>>) {
+    if (files.size == 1) return share(context, files[0].first, files[0].second)
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType(files.map { it.second }.distinct().singleOrNull() ?: "*/*")
+        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.map { it.first })).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri(null, files[0].first).apply { files.drop(1).forEach { addItem(ClipData.Item(it.first)) } }
+    context.startActivity(Intent.createChooser(send, null))
+}
+
 fun shareText(context: Context, text: String) =
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
 

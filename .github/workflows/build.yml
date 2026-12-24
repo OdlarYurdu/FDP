@@ -91,7 +91,7 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
-          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back emulated
           disable-animations: true
           # A slow emulator's own programs show "isn't responding" over the app; a crash of FDP still fails its test.
           script: |

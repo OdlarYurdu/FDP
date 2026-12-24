@@ -45,6 +45,7 @@ import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.PageLink
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.engine.PdfSession
+import az.odlaryurdu.fdp.engine.PicturePdf
 import az.odlaryurdu.fdp.engine.SearchHit
 import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.engine.SignatureInfo
@@ -1018,10 +1019,24 @@ class ReaderModel(
     fun duplicatePage(page: Int) = edit { pages.duplicate(page) }
 
     fun insertImages(at: Int, sources: List<Uri>) = longTask(R.string.busy_adding) {
-        val images = withContext(Dispatchers.IO) { sources.map { Images.forPdf(files.readBytes(it)) } }
-        engine { pages.insertImages(at, images) }
-        structureChanged()
-        refreshState()
+        val file = files.newWorkFile("insert.pdf")
+        try {
+            var missing = 0
+            withContext(Dispatchers.IO) {
+                PicturePdf(file.outputStream()).use { pdf ->
+                    workAhead(sources, 2, { runCatching { Images.forPage(files.readBytes(it), Images.Quality.MEDIUM) }.getOrNull() }) { _, p -> if (p == null) missing++ else pdf.add(p) }
+                    if (missing < sources.size) pdf.finish()
+                }
+            }
+            if (missing < sources.size) {
+                engine { pages.insertDocument(at, file) }
+                structureChanged()
+                refreshState()
+            }
+            if (missing > 0) say(R.string.msg_pictures_left_out, missing)
+        } finally {
+            file.delete()
+        }
     }
 
     /** Puts the pages of another PDF in front of page [at]. */
@@ -1090,13 +1105,12 @@ class ReaderModel(
         }
     }
 
-    fun recognizeText(ocr: Ocr, languages: List<String>, which: List<Int>) = longTask(R.string.busy_ocr, cancellable = true) {
+    fun recognizeText(ocr: Ocr, which: List<Int>) = longTask(R.string.busy_ocr, cancellable = true) {
         val todo = which.filter { engine { hasText(it) } == false }
         if (todo.isEmpty()) return@longTask say(R.string.msg_already_text)
         var words = 0
         val layers = LinkedHashMap<Int, List<OcrWord>>()
         try {
-            ocr.start(languages)
             todo.forEachIndexed { i, page ->
                 val size = pageSizes[page]
                 val scale = minOf(300f / 72f, 4000f / maxOf(size.width, size.height))
@@ -1113,7 +1127,7 @@ class ReaderModel(
         } finally {
             // Whatever has been read before a cancel is kept.
             withContext(NonCancellable) {
-                ocr.stop()
+                ocr.rest()
                 if (words > 0) {
                     engine { pages.addTextLayer(layers) }
                     structureChanged()
