@@ -489,6 +489,7 @@ private class PageGestures(
             onDragRect(result)
         }
         onDragRect(null)
+        if (moved == null) return true
         if (moved) result?.let(model::moveSelected)
         // A tap on the selected annotation deselects it.
         else model.deselect()
@@ -700,11 +701,12 @@ private class PageGestures(
         while (awaitPointerEvent().changes.any { it.pressed }) Unit
     }
 
-    /** Follows one finger until it lifts. Returns whether it moved noticeably. */
-    private suspend fun AwaitPointerEventScope.drag(down: PointerInputChange, onMove: AwaitPointerEventScope.(PointerInputChange) -> Unit): Boolean {
+    /** Follows one finger until it lifts. Returns whether it moved noticeably, or null when the touch was taken away. */
+    private suspend fun AwaitPointerEventScope.drag(down: PointerInputChange, onMove: AwaitPointerEventScope.(PointerInputChange) -> Unit): Boolean? {
         var moved = false
         while (true) {
             val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return moved
+            if (c.isTakenAway) return null
             if (!moved && (c.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) moved = true
             if (!c.pressed) return moved
             if (moved) onMove(c)
