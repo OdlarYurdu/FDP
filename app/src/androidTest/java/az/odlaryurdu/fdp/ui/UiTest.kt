@@ -174,12 +174,17 @@ class UiTest {
     /** A key of the formula editor. Web views name their buttons in the text or in the description. */
     private fun webKey(label: String, press: Boolean = true) {
         val end = System.currentTimeMillis() + SLOW
+        fun look() = device.findObject(By.text(label)) ?: device.findObject(By.desc(label))
         while (true) {
-            val key = device.findObject(By.text(label)) ?: device.findObject(By.desc(label))
+            val key = look()
             if (key != null) try {
+                if (!press) return
                 // Right after a panel has changed, older web views tell places where its keys do not stand.
-                if (press) device.waitForIdle(1500)
-                return if (press) settled(key).click() else Unit
+                device.waitForIdle(1500)
+                val at = settled(key).visibleBounds
+                Thread.sleep(400)
+                val again = look()
+                if (again?.visibleBounds == at) return again.click()
             } catch (_: StaleObjectException) {
                 // The page was drawn anew in the meantime: the key is looked for again.
             }
