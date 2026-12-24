@@ -12,17 +12,19 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Fasiləsiz sürüşdürmə və ya kitab kimi vərəqləmə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
 - Mündəricat, miniatürlər, qeydlər, əlfəcinlər, qatlar, əlavə fayllar
 - Bütün sənəddə axtarış: böyük/kiçik hərf, diakritiksiz, müntəzəm ifadə
-- 4 rəng rejimi (adi, mavi işığı kəsən göz qoruma, tərsinə, kontrast), OLED tema, kənarların kəsilməsi
+- 4 rəng rejimi: adi, mavi işığı kəsən göz qoruma, OLED (tam qara kağız, ağ hərflər, şəkillər öz rəngində) və kontrast; tətbiqin özü üçün açıq, tünd və OLED mövzu; kənarların kəsilməsi
 - Səsli oxu, təqdimat rejimi (ekranda çəkməklə), çap
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
 
 **Word (DOCX)**
 - DOCX fayllar PDF kimi, səhifə-səhifə oxunur
 - Word kimi redaktə: stillər, şrift ölçüsü, rəng, düzləndirmə, siyahılar, cədvəllər, şəkillər, keçidlər; DOCX və ya PDF kimi saxlamaq
+- DOCX-in özü redaktə olunur, PDF-dən yenidən düzəldilmir: kolontitullar, şəkillər və stillər yerində qalır
 - PDF → Word: abzaslar, başlıqlar, siyahılar, cədvəllər, sütunlar, kolontitullar və şəkillər; PDF-in özü dəyişmir
 
 **PowerPoint (PPTX)**
 - PPTX və PPSX fayllar PDF kimi oxunur: hər slayd bir səhifə, öz şriftləri, mövzusu, cədvəlləri, diaqramları və SmartArt-ı ilə; mətn axtarılır, seçilir, səslə oxunur
+- PPTX → Word: hər slayd bir səhifə olur, fonu arxada, mətni üstdə və redaktə edilən
 - Slaydlara qeyd və imza qoymaq, çap etmək, PDF kimi saxlamaq olur; təqdimatın özü dəyişmir
 
 **Düsturlar**
@@ -30,7 +32,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - PDF mətnini dəyişəndə riyazi işarələr paneli (𝑥, ≤, ∈ …) və mətnin içində düstur: limitli inteqral, cəm, kəsr, kök
 
 **Redaktə (PDF)**
-- Çap olunmuş mətni dəyişmək: sətir və ya bütün abzas; şrift, ölçü, rəng, düzləndirmə saxlanılır, abzas yenidən axıdılır
+- Çap olunmuş mətni dəyişmək: sətir və ya bütün abzas; şrift, ölçü, rəng, düzləndirmə saxlanılır, abzas yenidən axıdılır, altındakı mətn, cədvəl və şəkillər aşağı sürüşüb yer açır
 - Vurğulama, altdan və üstdən xətt, qələm, pozan, mətn qutusu, qeyd, ox, fiqurlar, möhürlər
 - Səhifələr: yerini dəyişmək, döndərmək, silmək, surətini çıxarmaq, boş səhifə, şəkil və başqa PDF əlavə etmək, ayrı fayla çıxarmaq
 - Formalar, əllə çəkilmiş imza, şəkil yerləşdirmək; onları istənilən səhifəyə sürüşdürmək
@@ -59,7 +61,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 ## Təhlükəsizlik
 
 - Şəbəkə: yalnız GitHub-un dörd ünvanı, yalnız HTTPS. Yeniləməni Android ancaq eyni açarla imzalanıbsa qəbul edir.
-- Kamera yalnız skan ekranında, icazə ilə işləyir; şəkillər və tanınan mətn telefondan çıxmır.
+- Cəmi üç icazə var: internet və quraşdırma (yalnız yeniləmə üçün) və kamera. Kamera yalnız skan ekranında işləyir; şəkillər və tanınan mətn telefondan çıxmır.
 - Başqa proqram FDP-yə öz sənədini verə bilər, amma FDP-nin şəxsi fayllarını açdıra bilməz.
 - Sənəddəki keçid yalnız veb, e-poçt və telefon ünvanına aparır, həmişə əvvəlcə soruşulur. PDF-dəki skriptlər işə salınmır.
 - Word sənədi və təqdimat şəbəkəsiz, faylsız, ayrıca prosesdə göstərilir; yaddaşı doldurmaq üçün düzəldilmiş fayllar rədd edilir.
@@ -128,6 +130,6 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 ## English
 
-FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper with its own camera (live edges, photos taken by themselves, bent pages made flat, black letters on white paper), recognizes text offline in languages with Latin letters, and makes one PDF of hundreds of pictures. Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. PowerPoint presentations (PPTX) are read like a PDF too, one slide per page. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the Word editor has no network access at all. The camera is used only on the scan screen.
+FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow that moves what stands below out of the way, reads at night on black paper with pictures in their own colours, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper with its own camera (live edges, photos taken by themselves, bent pages made flat, black letters on white paper), recognizes text offline in languages with Latin letters, and makes one PDF of hundreds of pictures. Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. PowerPoint presentations (PPTX) are read like a PDF too, one slide per page. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the Word editor has no network access at all. The camera is used only on the scan screen.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

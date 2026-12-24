@@ -1,27 +1,39 @@
 A free reader and editor of PDF and Word documents for Android 12 and newer. It reads PowerPoint presentations too.
 
 ## What's new
-A new scanner for bent and shadowed pages, PDFs of hundreds of pictures, and choosing many files at once.
+Black pages with real pictures, text that makes room for itself, and presentations that become proper Word documents.
 
-**Scanning**
+**OLED reading mode**
 
-- FDP has its own camera now. It shows the edges of the page live and takes the photo by itself when the page is held still. Turn the page and it goes on.
-- Bent pages, like those of a thick book, are made flat. Shadows and creases disappear.
-- "Like Word" gives pure white paper with black letters, as if the page had been exported from Word. "Document" keeps the colours.
-- Text is recognized by itself on every page, so a scan can be searched and copied at once. It reads Azerbaijani, Turkish, English and other languages with Latin letters.
-- Pages that stand on their head are turned, and blurred photos are pointed out so that you can take them again.
-- All of this happens on your phone. FDP asks for the camera only when you scan, and no picture leaves the device.
+- Takes the place of Inverted. The page is truly black and the letters are white, but photos, logos and diagrams keep their own colours. It works in PDF, Word and PowerPoint files.
 
-**Images to PDF**
+**Editing a PDF**
 
-- 500 pictures and more in one PDF.
-- Before it is made you can change the order, sort by name or date, turn, remove or add pictures, and choose the page size and the quality. The expected file size is shown.
-- With original quality, JPEG photos go into the PDF exactly as they are. Hidden data such as the place where they were taken stays out.
-- Pictures can be shared to FDP from the gallery.
+- When what you write needs more room, everything below moves down, and the page gets longer if it has to. Letters no longer run into each other, and a full paragraph no longer refuses new words.
 
-**Home screen**
+**PowerPoint to Word**
 
-- Hold a document to choose it, then tap others or choose all, and delete or share them together.
+- Every slide becomes one page that looks like the slide: its background behind, its text on top and ready to be edited. No words are lost, doubled or thrown together.
+
+**Look and movement**
+
+- What you read last waits at the bottom of the home screen, near your thumb.
+- Themes are chosen by small pictures of them.
+- Screens, bars and cards move more smoothly, and the side panel can be pushed away with a finger.
+- On a phone held sideways the scanner, the picture list and the Word editor use the space better.
+
+**Safety**
+
+- FDP asks for one permission less. What is left: internet and installing, only for updates, and the camera, only for scanning.
+- If saving a document fails, the old one is put back. If unsaved changes cannot be kept safe, FDP says so.
+- Scanned pages that could not be put into the PDF stay in the scanner instead of getting lost.
+
+**Also better**
+
+- Undo draws only the pages that changed, and long documents open and search faster.
+- A form field that is on several pages changes on all of them.
+- In the Word editor a picture no longer disappears when an equation was touched before, and holding a word next to a tab selects only that word.
+- Screen readers can move pages and pictures and name every colour.
 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone
