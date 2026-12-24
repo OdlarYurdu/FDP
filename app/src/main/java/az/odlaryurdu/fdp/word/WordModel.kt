@@ -165,6 +165,7 @@ class WordModel(
                 isDirty = true
             }
             "password" -> phase = Phase.Password(wrong = value == "password-invalid")
+            "finished" -> page.restartKeyboard()
             "keyboard" -> {
                 if (state.selected) clipboardMenu = true
                 showKeyboard()
@@ -260,7 +261,7 @@ class WordModel(
     fun canSaveInPlace() = !protected && uri?.let(files::canWrite) == true
 
     /** Writes the document as it is now to a private file. Returns which of the [changes] it has. */
-    private suspend fun writeTo(file: File): Int = saving.withLock {
+    private suspend fun writeTo(file: File, quietly: Boolean = false): Int = saving.withLock {
         if (phase is Phase.Failed) {
             // The last copy is all there is.
             withContext(Dispatchers.IO) { source.copyTo(file, overwrite = true) }
@@ -270,7 +271,7 @@ class WordModel(
         val answer = CompletableDeferred<String?>()
         saved = answer
         try {
-            page.save(file)
+            page.save(file, quietly)
             withTimeout(60_000) { answer.await() }?.let { throw IOException(it) }
             withContext(Dispatchers.IO) {
                 if (!WordFile.isWord(file)) throw IOException("The document could not be written")
@@ -362,7 +363,7 @@ class WordModel(
         if (!isDirty || phase != Phase.Ready && phase !is Phase.Failed) return false
         val part = File(file.path + ".part")
         return runCatching {
-            writeTo(part)
+            writeTo(part, quietly = true)
             part.renameTo(file)
         }.getOrDefault(false)
     }

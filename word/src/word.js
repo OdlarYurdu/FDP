@@ -209,33 +209,37 @@ function finishWord() {
 
 const CHUNK = 1 << 20;
 
+/** Hands the document to the app in pieces, because one long text could take too much memory. */
+async function save(id) {
+  try {
+    failure = null;
+    saving = true;
+    const has = changes;
+    const blob = await doc.export({ triggerDownload: false, exportType: ['docx'] }).finally(() => { saving = false; });
+    if (failure) throw failure;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    for (let at = 0; at < bytes.length; at += CHUNK) {
+      const part = bytes.subarray(at, at + CHUNK);
+      let text = '';
+      for (let i = 0; i < part.length; i += 8192) text += String.fromCharCode.apply(null, part.subarray(i, i + 8192));
+      app.data(id, btoa(text));
+    }
+    post('saved', { id, size: bytes.length, changes: has });
+  } catch (e) {
+    post('saved', { id, error: String(e?.message ?? e) });
+  }
+}
+
 window.fdp = {
   open,
+  save,
+  /** Like save, for a copy that nobody asked for: the word that is being written stays with the keyboard. */
+  keep: save,
   /** Called when the formula editor opens, so that the finished equation appears at once. */
   prepareMath: () => void loadMath().catch(() => {}),
   run: (id, value) => toolbar.execute(id, value ?? undefined),
   fitText,
   getZoom: () => doc.getZoom(),
-  /** Hands the document to the app in pieces, because one long text could take too much memory. */
-  async save(id) {
-    try {
-      failure = null;
-      saving = true;
-      const has = changes;
-      const blob = await doc.export({ triggerDownload: false, exportType: ['docx'] }).finally(() => { saving = false; });
-      if (failure) throw failure;
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      for (let at = 0; at < bytes.length; at += CHUNK) {
-        const part = bytes.subarray(at, at + CHUNK);
-        let text = '';
-        for (let i = 0; i < part.length; i += 8192) text += String.fromCharCode.apply(null, part.subarray(i, i + 8192));
-        app.data(id, btoa(text));
-      }
-      post('saved', { id, size: bytes.length, changes: has });
-    } catch (e) {
-      post('saved', { id, error: String(e?.message ?? e) });
-    }
-  },
   /** What is selected, for the clipboard of the phone. */
   copy() {
     const { view } = touch.editor;
@@ -330,6 +334,12 @@ window.fdp = {
 };
 for (const name of ['prepareMath', 'run', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
   const act = window.fdp[name];
-  window.fdp[name] = function (...args) { finishWord(); return act.apply(this, args); };
+  window.fdp[name] = function (...args) {
+    const writing = touch?.editor?.view?.composing;
+    finishWord();
+    // The keyboard would go on with the word it knows, and write it twice.
+    if (writing) post('finished');
+    return act.apply(this, args);
+  };
 }
 post('loaded');

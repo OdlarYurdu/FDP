@@ -318,12 +318,12 @@ private class Motion(
 
     private fun land(row: Int) = if (row == vp.row) vp.swipe = 0f else vp.showRow(row)
 
-    fun finishSwipe(vx: Float) {
+    fun finishSwipe(vx: Float, mayTurn: Boolean = true) {
         val shift = vp.swipe
         val other = neighbour(shift)
         val onward = if (shift < 0) -vx else vx
         // Pushed back with some speed, the page falls back, however far it had come.
-        val turns = other != null && (onward > MIN_TURN || abs(shift) > vp.width * 0.3f && onward > -MIN_TURN)
+        val turns = mayTurn && other != null && (onward > MIN_TURN || abs(shift) > vp.width * 0.3f && onward > -MIN_TURN)
         val end = if (!turns) 0f else if (shift < 0) -vp.width.toFloat() else vp.width.toFloat()
         val goal = if (turns) other!! else vp.row
         animate {
@@ -424,6 +424,7 @@ private class PageGestures(
                 return true
             }
             val c = e.changes.firstOrNull { it.id == down.id } ?: return true
+            if (c.isTakenAway) return true
             tracker.addPointerInputChange(c)
             c.consume()
             val moved = c.position - down.position
@@ -535,6 +536,12 @@ private class PageGestures(
                 return true
             }
             val c = e.changes.firstOrNull { it.id == down.id } ?: break
+            if (c.isTakenAway) {
+                onLive(null)
+                onDragRect(null)
+                model.clearSelection()
+                return true
+            }
             if ((c.position - down.position).getDistance() > slop) far = true
             fun add(at: Offset) {
                 val p = clip(vp.toPage(box, at.x, at.y), box.crop)
@@ -600,7 +607,7 @@ private class PageGestures(
             moved = c.position - down.position
             if (!c.pressed) {
                 // A touch that stops the scrolling is not meant as a tap.
-                if (!wasMoving && !held) tapped(down)
+                if (!wasMoving && !held && !c.isTakenAway) tapped(down)
                 return
             }
             if (moved.getDistance() > slop) break
@@ -619,6 +626,10 @@ private class PageGestures(
                 return transform(e)
             }
             val c = e.changes.firstOrNull { it.id == down.id } ?: break
+            if (c.isTakenAway) {
+                if (vp.swipe != 0f) motion.finishSwipe(0f, mayTurn = false)
+                return
+            }
             tracker.addPointerInputChange(c)
             if (!c.pressed) break
             pan(c.positionChange(), c.position.y)
@@ -745,6 +756,9 @@ private class PageGestures(
         val MAX_SPEED = 9000.dp
     }
 }
+
+/** The system took the touch for itself, as for the gesture that goes back: the finger did not lift, and nothing was meant for the page. */
+private val PointerInputChange.isTakenAway get() = !pressed && isConsumed
 
 private fun Offset.distanceTo(o: Offset) = hypot(x - o.x, y - o.y)
 

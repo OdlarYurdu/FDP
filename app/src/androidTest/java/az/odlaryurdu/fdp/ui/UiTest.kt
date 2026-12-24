@@ -420,6 +420,23 @@ class UiTest {
         }
     }
 
+    /** A finger that goes [by] px to the left until the system takes it. */
+    private fun takenAway(x: Float, y: Float, by: Float) {
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int, part: Float) {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x - by * part, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.uiAutomation.injectInputEvent(event, true)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0f)
+        if (by > 0) for (i in 1..10) {
+            SystemClock.sleep(8)
+            send(MotionEvent.ACTION_MOVE, i / 10f)
+        }
+        send(MotionEvent.ACTION_CANCEL, 1f)
+    }
+
     /** The button with the page number lies where the thumb starts to turn a page. */
     @Test fun theNumberButtonLeavesSwipesToThePage() {
         open(demoFile())
@@ -431,7 +448,8 @@ class UiTest {
             }
             fun button() = find(By.text("${onMain { model.currentPage } + 1}")).visibleBounds
             var at = button()
-            device.swipe(at.centerX(), at.centerY(), device.displayWidth / 4, at.centerY(), 20)
+            // Further to the right the swipe would belong to Android and go back.
+            device.swipe(at.left + 6, at.centerY(), device.displayWidth / 4, at.centerY(), 20)
             until("turned from the button") { model.viewport.swipe == 0f && model.currentPage == 5 }
             at = button()
             device.swipe(at.centerX(), at.centerY(), at.centerX(), at.centerY() + device.displayHeight / 4, 40)
@@ -441,6 +459,21 @@ class UiTest {
             find(By.clazz("android.widget.EditText")).text = "3"
             tap(R.string.ok)
             until("went to the page") { model.currentPage == 2 }
+
+            // Android takes a touch away when it becomes its own gesture. That is no tap, no swipe and no stroke of the pen.
+            find(By.text(s(R.string.bar_tools)))
+            at = button()
+            takenAway(at.exactCenterX(), at.exactCenterY(), 0f)
+            val y = at.exactCenterY() - 200
+            takenAway(device.displayWidth * 0.8f, y, device.displayWidth * 0.5f)
+            onMain { model.choose(Tool.INK) }
+            takenAway(device.displayWidth * 0.7f, y, device.displayWidth * 0.2f)
+            onMain { model.choose(Tool.VIEW) }
+            Thread.sleep(1_000)
+            assertFalse("The button was not tapped", device.hasObject(By.clazz("android.widget.EditText")))
+            assertEquals(2, onMain { model.currentPage })
+            assertEquals(0f, onMain { model.viewport.swipe })
+            assertFalse(onMain { model.isDirty })
         } finally {
             onMain {
                 app.settings.continuous = true
@@ -1090,6 +1123,7 @@ class UiTest {
 
     /** The same with the keyboard that is on the phone, touched key by key. */
     @Test fun writesWithTheKeysOfThePhone() {
+        arguments.getString("trial")?.let { az.odlaryurdu.fdp.word.WordPage.trial = it.toInt() }
         open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
         tap(R.string.bar_edit_text)
         until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }

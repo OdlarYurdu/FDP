@@ -7,6 +7,7 @@ import android.util.Base64
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputMethodManager
 import az.odlaryurdu.fdp.web.OfflinePage
 import java.io.File
 import java.io.InputStream
@@ -41,11 +42,19 @@ class WordPage(
         else -> null
     }
 
-    /** Stores the document in [to]. The answer comes as the event "saved". */
-    fun save(to: File) {
+    /**
+     * Stores the document in [to]. The answer comes as the event "saved". A copy that is stored [quietly] leaves the
+     * word that is being written to the keyboard.
+     */
+    fun save(to: File, quietly: Boolean = false) {
         to.delete()
         saving = to
-        call("save", to.name)
+        call(if (quietly) "keep" else "save", to.name)
+    }
+
+    /** The word that the keyboard was writing has been finished by the page. It must begin anew. */
+    fun restartKeyboard() {
+        if (trial > 0) context.getSystemService(InputMethodManager::class.java).restartInput(this)
     }
 
     /** Whether the caret is in a word. */
@@ -59,6 +68,7 @@ class WordPage(
         val connection = super.onCreateInputConnection(outAttrs) ?: return null
         android.util.Log.i("fdpime", "create inWord=$inWord caps=${outAttrs.initialCapsMode} type=${outAttrs.inputType} sel=${outAttrs.initialSelStart} before=${outAttrs.getInitialTextBeforeCursor(12, 0)}")
         if (inWord) outAttrs.initialCapsMode = 0
+        if (inWord && trial == 2) outAttrs.inputType = outAttrs.inputType and android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES.inv()
         return object : InputConnectionWrapper(connection, true) {
             override fun getCursorCapsMode(reqModes: Int): Int = super.getCursorCapsMode(reqModes).let {
                 android.util.Log.i("fdpime", "caps inWord=$inWord was=$it")
@@ -78,4 +88,6 @@ class WordPage(
         if (id == "caret") inWord = part.isNotEmpty()
         saving?.takeIf { it.name == id }?.appendBytes(Base64.decode(part, Base64.DEFAULT))
     }
+
+    companion object { @JvmField var trial = 1 }
 }

@@ -34,6 +34,7 @@ Both ways of editing got better.
 - Reading aloud that is stopped while it starts stays stopped.
 - A swipe that starts on the page number at the right edge turns the page too.
 - A swipe is no longer lost when the phone is busy for a moment.
+- Going back with a swipe from the edge no longer taps, turns or draws on the page.
 
 **Unsaved work**
 
