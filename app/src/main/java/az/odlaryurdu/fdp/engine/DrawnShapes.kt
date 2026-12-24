@@ -119,6 +119,13 @@ internal class DrawnShapes : QuietDevice() {
         if (masks == 0 && alpha > 0.02f) clip?.let { shades += it }
     }
 
+    /** Some programs print a line as a picture of nothing but ink that is stretched to its length. */
+    override fun fillImageMask(image: Image?, ctm: Matrix?, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
+        if (masks > 0 || alpha < 0.02f || ctm == null || image == null || image.width.toLong() * image.height > SMALL) return
+        val box = PRect.bounding(listOf(0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f).map { (u, v) -> PPoint(u * ctm.a + v * ctm.c + ctm.e, u * ctm.b + v * ctm.d + ctm.f) })
+        if (min(box.width, box.height) < LINE && max(box.width, box.height) > min(box.width, box.height) * 3) add(box, colorOf(cs, color), stroked = false, rectangle = true)
+    }
+
     /** MuPDF itself translates the colour, whatever ink or profile it is meant for. */
     private fun colorOf(cs: ColorSpace?, color: FloatArray?): Int {
         if (cs == null || color == null || color.isEmpty()) return 0
@@ -154,4 +161,10 @@ internal class DrawnShapes : QuietDevice() {
         masks++
     }
     override fun endMask() { masks = max(0, masks - 1) }
+
+    private companion object {
+        /** The thickest line and the most dots that the picture of a line has. */
+        const val LINE = 2f
+        const val SMALL = 4096
+    }
 }

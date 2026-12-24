@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.engine.word
 
 import az.odlaryurdu.fdp.engine.PRect
+import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -181,6 +182,17 @@ internal class BlockBuilder(private val page: PageItems) {
                     result += table(item, left).also { it.before = gap(item.box.y0) }
                     y = item.box.y1
                 }
+                is FormulaItem -> {
+                    flushPictures()
+                    flushText()
+                    var above = item.box.y0
+                    for ((formula, number) in item.lines) {
+                        result += equation(formula, number, left, right, if (y.isNaN()) 0f else max(0f, min(formula.box.y0, above) - y - formula.size * 0.2f))
+                        y = formula.box.y1
+                        above = Float.MAX_VALUE
+                    }
+                    y = item.box.y1
+                }
                 is RuleItem -> lines += item
             }
         }
@@ -189,6 +201,25 @@ internal class BlockBuilder(private val page: PageItems) {
         // Pictures without text next to them any more.
         beside.forEach { result += ParagraphBlock(listOf(PictureRun(it.picture, min(it.box.width, right - left), it.box.height * min(1f, (right - left) / it.box.width))), size = 11f) }
         return result
+    }
+
+    /** An equation in the middle of the column, or as far from its edge as it was printed. */
+    private fun equation(formula: Formula, number: Segment?, left: Float, right: Float, before: Float): Block {
+        val box = formula.box
+        val centered = abs(box.centerX - (left + right) / 2) < max(formula.size * 2f, (right - left) * 0.07f) || box.width > (right - left) * 0.8f
+        val align = if (centered) Align.CENTER else Align.LEFT
+        fun line(indent: Float) = ParagraphBlock(listOf(MathRun(formula, alone = true)), align, left = if (centered) 0f else indent, size = formula.size)
+        if (number == null) return line(max(0f, box.x0 - left)).also { it.before = before }
+        // Word has no place for a number beside an equation, so both stand in cells without borders.
+        val room = number.x1 - number.x0 + formula.size * 0.6f
+        val first = number.x0 < box.x0
+        val other = if (centered) min(room, max(2f, right - left - room - box.width - formula.size)) else 2f
+        val columns = (if (first) listOf(room, right - left - room - other, other) else listOf(other, right - left - room - other, room))
+        val text = ParagraphBlock(runs(number.chars, number.size), if (first) Align.LEFT else Align.RIGHT, size = number.size)
+        val bare = Borders(null, null, null, null)
+        fun cell(at: Int, blocks: List<Block>) = Cell(0, at, 1, 1, blocks, null, bare, middle = true)
+        val equation = line(max(0f, box.x0 - left - columns[0]))
+        return TableBlock(0f, columns, listOf(box.height), if (first) listOf(cell(0, listOf(text)), cell(1, listOf(equation)), cell(2, emptyList())) else listOf(cell(0, emptyList()), cell(1, listOf(equation)), cell(2, listOf(text))), before, margin = 0f)
     }
 
     private fun PRect.contains(item: Item) = item.box.centerX in x0..x1 && item.box.centerY in y0..y1
@@ -426,6 +457,8 @@ val rightIndent = if (align == Align.CENTER) inset else if (align != Align.RIGHT
                 val before = chars.getOrNull(chars.size - 2)
                 if (last != null && last.c == 0xAD) chars.removeAt(chars.lastIndex)
                 else if (last != null && last.c == '-'.code && before != null && Character.isLetter(before.c) && Character.isLowerCase(next.c)) chars[chars.lastIndex] = SourceChar(HYPHEN.code, last.x0, last.x1, last.base, last.size, last.look, last.underline, last.strike)
+                // A dash between two names has no space after it, wherever the line ends.
+                else if (last != null && last.c == 0x2013 && before != null && Character.isLetter(before.c)) Unit
                 else if (last != null && !isCjk(last.c, next.c)) chars += SourceChar(32, last.x1, last.x1, last.base, last.size, last.look, last.underline && next.underline, false)
             }
             parts.forEachIndexed { i, part ->
@@ -539,6 +572,13 @@ val rightIndent = if (align == Align.CENTER) inset else if (align != Align.RIGHT
             from = until
         }
         chars.forEachIndexed { i, c ->
+            c.formula?.let {
+                put(i)
+                from = i + 1
+                look = null
+                result += MathRun(it, alone = false)
+                return@forEachIndexed
+            }
             c.picture?.let { (box, image) ->
                 put(i)
                 from = i + 1
@@ -562,11 +602,18 @@ val rightIndent = if (align == Align.CENTER) inset else if (align != Align.RIGHT
                 put(i)
                 look = now
             }
-            text.appendCodePoint(symbol(c.c))
+            if (c.mark == 0) text.appendCodePoint(symbol(c.c))
+            else text.append(accented(c))
         }
         put(chars.size)
         return result
     }
+
+    /** A letter with its accent, as one letter where there is such. */
+    private fun accented(c: SourceChar) = buildString {
+        appendCodePoint(when (c.c) { 0x131 -> 'i'.code; 0x237 -> 'j'.code; else -> c.c })
+        appendCodePoint(c.mark)
+    }.let { Normalizer.normalize(it, Normalizer.Form.NFC) }
 
     // ---- Tables -------------------------------------------------------------------------------
 

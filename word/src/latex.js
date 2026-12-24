@@ -62,7 +62,7 @@ export function toLatex(omml, toMathml) {
       const plain = range ? c.normalize('NFKC') : c;
       const letter = /[\p{L}\d]/u.test(plain);
       const look = range?.[2] || (letter && !(range && !range[2]) && !(/\d/.test(plain) && style === '\\mathrm') ? style : '');
-      const tex = SPACES[plain] ?? ESCAPED[plain] ?? table.get(plain) ?? plain;
+      const tex = SPACES[plain] ?? ESCAPED[plain] ?? table.get(plain) ?? (NARY[plain] ? `${NARY[plain]} ` : plain);
       if (group && group.with !== look) flush();
       if (look) group = { with: look, text: (group?.text ?? '') + tex };
       else out += tex;
@@ -72,12 +72,12 @@ export function toLatex(omml, toMathml) {
   }
 
   function run(e) {
-    const s = kids(e).filter((c) => c.name === 'm:t').flatMap((c) => c.elements ?? []).map((t) => t.text ?? '').join('');
+    const s = kids(e).filter((c) => c.name === 'm:t').flatMap((c) => c.elements ?? []).map((t) => t.text ?? '').join('').replace(/\u2061/g, '');
     if (!s) return '';
     const own = child(e, 'rPr');
     const get = (name) => { const c = child(own, name); return c?.attributes?.['m:val'] ?? c?.attributes?.val; };
     const upright = get('sty') === 'p' || child(own, 'nor');
-    const word = s.replace(/\u2061/g, '').trim();
+    const word = s.trim();
     if (upright && [...word].every((c) => !OWN[c] && c.codePointAt(0) < 0x1D400) && /^\p{L}{2,}([ \u2006\u2009]\p{L}+)*$/u.test(word)) {
       if (KNOWN.test(word)) return `\\${word} `;
       if (/^lim.(sup|inf)$/u.test(word)) return `\\lim${word.slice(-3)} `;
@@ -106,12 +106,17 @@ export function toLatex(omml, toMathml) {
 
   const lines = (e) => kids(e).filter((c) => c.name === 'm:e').map(all).join(' \\\\ ');
 
+  /** Words and signs under which TeX would put an index. Beside them it is written only with this. */
+  const LIMITS = /^\\(lim|limsup|liminf|max|min|sup|inf|det|gcd|Pr|sum|prod|coprod|big[a-z]+)$/;
+  const beside = (s) => (LIMITS.test(s) ? `${s}\\nolimits` : base(s));
+
   function limit(e, low) {
     const inner = kids(child(e, 'e'));
     const on = arg(e, 'e');
     const lim = arg(e, 'lim');
     const brace = inner.length === 1 && inner[0].name === 'm:groupChr';
     if (brace || /^\\(lim|limsup|liminf|max|min|sup|inf|det|gcd|Pr)$/.test(on)) return `${on}${low ? '_' : '^'}{${lim}}`;
+    if (/^\\(sum|prod|coprod|big[a-z]+|i*int|oi*int)(\\limits[_^]\{.*\})?$/.test(on)) return `${on}${on.includes('\\limits') ? '' : '\\limits'}${low ? '_' : '^'}{${lim}}`;
     return low ? `\\underset{${lim}}{${on}}` : `\\overset{${lim}}{${on}}`;
   }
 
@@ -121,7 +126,7 @@ export function toLatex(omml, toMathml) {
       case 'm:acc': {
         const on = arg(e, 'e');
         const [one, wide] = ACCENTS[setting(e, 'chr', '\u0302')] ?? ['\\hat'];
-        return `${wide && !/^(\\[a-zA-Z]+|\\[a-zA-Z]+\{[^{}]\}|.)$/u.test(on) ? wide : one}{${on}}`;
+        return `${wide && !/^(\\[a-zA-Z]+|\\[a-zA-Z]+\{([^{}]|\\[a-zA-Z]+ ?)\}|.)$/u.test(on) ? wide : one}{${on}}`;
       }
       case 'm:bar': return `\\${setting(e, 'pos', 'bot') === 'top' ? 'overline' : 'underline'}{${arg(e, 'e')}}`;
       case 'm:d': return brackets(e);
@@ -146,9 +151,9 @@ export function toLatex(omml, toMathml) {
       }
       case 'm:phant': return flag(e, 'show') || setting(e, 'show', null) === null ? all(child(e, 'e')) : `\\phantom{${arg(e, 'e')}}`;
       case 'm:rad': { const deg = flag(e, 'degHide') ? '' : arg(e, 'deg'); return `\\sqrt${deg ? `[${deg}]` : ''}{${arg(e, 'e')}}`; }
-      case 'm:sSub': return `${base(arg(e, 'e'))}_{${arg(e, 'sub')}}`;
-      case 'm:sSup': return `${base(arg(e, 'e'))}^{${arg(e, 'sup')}}`;
-      case 'm:sSubSup': return `${base(arg(e, 'e'))}_{${arg(e, 'sub')}}^{${arg(e, 'sup')}}`;
+      case 'm:sSub': return `${beside(arg(e, 'e'))}_{${arg(e, 'sub')}}`;
+      case 'm:sSup': return `${beside(arg(e, 'e'))}^{${arg(e, 'sup')}}`;
+      case 'm:sSubSup': return `${beside(arg(e, 'e'))}_{${arg(e, 'sub')}}^{${arg(e, 'sup')}}`;
       case 'm:sPre': return `{}_{${arg(e, 'sub')}}^{${arg(e, 'sup')}}${arg(e, 'e')}`;
       case 'm:borderBox': {
         const up = flag(e, 'strikeBLTR'); const down = flag(e, 'strikeTLBR');

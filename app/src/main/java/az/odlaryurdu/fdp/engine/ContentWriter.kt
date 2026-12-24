@@ -11,6 +11,7 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
 
     private val ops = StringBuilder()
     private val fontNames = HashMap<Font, String>()
+    private val shared = HashMap<String, String>()
     /** What the glyphs written with each font resource stand for. */
     private val meanings = HashMap<String, HashMap<Int, Int>>()
 
@@ -40,6 +41,12 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         return name
     }
 
+    /** Makes a font that is already in the document available on the page as it is, and returns its resource name. */
+    fun share(reference: PDFObject): String = shared.getOrPut(reference.toString()) {
+        val fonts = resourceDictionary("Font")
+        generateSequence(1) { it + 1 }.map { "FDP$it" }.first { fonts.get(it).isNull }.also { fonts.put(it, reference) }
+    }
+
     /** Notes that [glyph] of the font [name] was written for the letter [c]. */
     fun means(name: String, glyph: Int, c: Int) {
         meanings.getOrPut(name) { HashMap() }[glyph] = c
@@ -48,15 +55,20 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
     /**
      * Writes glyphs at [origin] (baseline, page space) running along [direction].
      * @param stretch horizontal scale, 1 = natural width
+     * @param gaps room to add after each glyph
+     * @param continues whether this belongs to the text written just before; readers tell words apart by that
+     * @param narrow whether the font has codes of one byte instead of two
      */
     fun text(
         fontName: String, glyphs: IntArray, size: Float, origin: PPoint, direction: PPoint,
         toPdf: Affine, color: Int, invisible: Boolean = false, stretch: Float = 1f,
+        gaps: FloatArray? = null, narrow: Boolean = false, continues: Boolean = false,
     ) {
         if (glyphs.isEmpty()) return
         // Text space has y up, page space has y down, so "up" is the direction turned by -90 degrees.
         val m = Affine(direction.x, direction.y, direction.y, -direction.x, origin.x, origin.y).then(toPdf)
-        ops.append("q BT /").append(fontName).append(' ').num(size).append("Tf ")
+        if (continues && ops.endsWith(END)) ops.setLength(ops.length - END.length) else ops.append("q BT")
+        ops.append(" /").append(fontName).append(' ').num(size).append("Tf ")
         if (invisible) {
             ops.append("3 Tr ")
         } else {
@@ -65,9 +77,23 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         }
         if (stretch != 1f) ops.num(stretch * 100).append("Tz ")
         listOf(m.a, m.b, m.c, m.d, m.e, m.f).forEach { ops.num(it) }
-        ops.append("Tm <")
-        glyphs.forEach { ops.append(String.format(Locale.ROOT, "%04X", it and 0xFFFF)) }
-        ops.append("> Tj ET Q\n")
+        ops.append("Tm ")
+        val spread = gaps != null && gaps.any { it != 0f }
+        ops.append(if (spread) "[<" else "<")
+        glyphs.forEachIndexed { i, glyph ->
+            ops.append(if (narrow) String.format(Locale.ROOT, "%02X", glyph and 0xFF) else String.format(Locale.ROOT, "%04X", glyph and 0xFFFF))
+            if (spread && gaps!![i] != 0f && i < glyphs.lastIndex) ops.append("> ").num(-gaps[i] / size * 1000).append('<')
+        }
+        ops.append(if (spread) ">] TJ" else "> Tj").append(END)
+    }
+
+    /** Fills the area between [corners], given in page space. */
+    fun area(corners: List<PPoint>, toPdf: Affine, color: Int) {
+        ops.append("q ")
+        color.toRgbFloats().forEach { ops.num(it) }
+        ops.append("rg ")
+        corners.map(toPdf::apply).forEachIndexed { i, p -> ops.num(p.x).num(p.y).append(if (i == 0) "m " else "l ") }
+        ops.append("h f Q\n")
     }
 
     /** Puts everything written so far at [slot] of the page's single content stream. */
@@ -137,6 +163,10 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
         }
         if (!resources.get(kind).isDictionary) resources.put(kind, pdf.newDictionary())
         return resources.get(kind)
+    }
+
+    private companion object {
+        const val END = " ET Q\n"
     }
 
     private fun StringBuilder.num(v: Float): StringBuilder {

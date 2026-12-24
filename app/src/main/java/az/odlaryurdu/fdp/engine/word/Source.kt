@@ -14,9 +14,24 @@ class SourceChar(
     val math: Boolean = false,
     /** A small formula in the line, with its place on the page; [c] is [PICTURE] then. */
     val picture: Pair<PRect, Picture>? = null,
+    /** Where there is ink. Only known for the letters of formulas. */
+    val ink: PRect? = null,
+    /** The accent over the letter, as a combining sign, or 0. */
+    val mark: Int = 0,
+    /** A small formula in the line that can be edited; [c] is [PICTURE] then, too. */
+    val formula: Formula? = null,
 ) {
-    fun looking(like: Look) = if (like == look) this else SourceChar(c, x0, x1, base, size, like, underline, strike, math, picture)
-    fun lined(under: Boolean, through: Boolean) = if (under == underline && through == strike) this else SourceChar(c, x0, x1, base, size, look, under, through, math, picture)
+    private fun copy(
+        c: Int = this.c, x0: Float = this.x0, x1: Float = this.x1, base: Float = this.base, look: Look = this.look, underline: Boolean = this.underline, strike: Boolean = this.strike,
+        math: Boolean = this.math, ink: PRect? = this.ink, mark: Int = this.mark,
+    ) = SourceChar(c, x0, x1, base, size, look, underline, strike, math, picture, ink, mark, formula)
+
+    fun looking(like: Look) = if (like == look) this else copy(look = like)
+    fun lined(under: Boolean, through: Boolean) = if (under == underline && through == strike) this else copy(underline = under, strike = through)
+    fun marked(accent: Int, over: PRect?) = copy(mark = accent, ink = if (over == null) ink else ink?.union(over))
+    fun inked(where: PRect) = copy(ink = where)
+    /** The same sign, now that it is known what it means and where it stands. */
+    fun known(sign: Int, on: Float, where: PRect) = copy(c = sign, base = on, ink = where, math = true)
 
     companion object {
         const val PICTURE = 0xFFFC

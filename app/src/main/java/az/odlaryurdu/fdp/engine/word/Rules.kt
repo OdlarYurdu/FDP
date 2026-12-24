@@ -23,7 +23,11 @@ internal object Rules {
     /** Double lines count as one. */
     private const val WIDE = 4.5f
 
-    class Found(val horizontal: List<Rule>, val vertical: List<Rule>, val fills: List<SourceVector>)
+    class Found(
+        val horizontal: List<Rule>, val vertical: List<Rule>, val fills: List<SourceVector>,
+        /** The horizontal ones as they were drawn, not yet put together. */
+        val single: List<Rule> = horizontal,
+    )
 
     fun sort(page: SourcePage): Found {
         val h = ArrayList<Rule>()
@@ -46,7 +50,7 @@ internal object Rules {
             }
         }
         // White lines are gaps, not lines.
-        return Found(join(h.filter { !isWhite(it.color) }), join(v.filter { !isWhite(it.color) }), fills)
+        return Found(join(h.filter { !isWhite(it.color) }), join(v.filter { !isWhite(it.color) }), fills, h.filter { !isWhite(it.color) })
     }
 
     fun isWhite(color: Int) = (color shr 16 and 0xFF) > 250 && (color shr 8 and 0xFF) > 250 && (color and 0xFF) > 250

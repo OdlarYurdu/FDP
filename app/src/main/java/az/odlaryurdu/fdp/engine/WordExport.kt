@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.engine
 import az.odlaryurdu.fdp.engine.word.DocxWriter
 import az.odlaryurdu.fdp.engine.word.FontNames
 import az.odlaryurdu.fdp.engine.word.Look
+import az.odlaryurdu.fdp.engine.word.MathSigns
 import az.odlaryurdu.fdp.engine.word.PageItems
 import az.odlaryurdu.fdp.engine.word.PageReader
 import az.odlaryurdu.fdp.engine.word.Picture
@@ -17,6 +18,7 @@ import com.artifex.mupdf.fitz.DrawDevice
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Image
 import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Page
 import com.artifex.mupdf.fitz.Pixmap
 import com.artifex.mupdf.fitz.Point
@@ -53,10 +55,11 @@ class WordExport(private val folder: File) : Closeable {
         try {
             val walker = Walker()
             text.walk(walker)
+            val lines = if (walker.lines.none { l -> l.any(::fromFormula) }) walker.lines else known(page, walker)
             val bounds = page.bounds
             val shapes = shapes(page)
             val source = SourcePage(
-                bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, walker.lines, shapes,
+                bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, lines, shapes,
                 walker.images.map { (box, matrix, image) -> SourceImage(box) { load(image, matrix) } },
                 page.links.orEmpty().mapNotNull { l -> l.uri?.takeIf { l.isExternal }?.let { SourceLink(l.bounds.toPRect(), it) } },
                 walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) },
@@ -73,6 +76,39 @@ class WordExport(private val folder: File) : Closeable {
     override fun close() {
         folder.listFiles()?.forEach { it.delete() }
         folder.delete()
+    }
+
+    // ---- Formulas -----------------------------------------------------------------------------
+
+    private val ink = PrintedInk.Shapes()
+    private val names = GlyphNames()
+
+    private fun fromFormula(c: SourceChar) = c.math || c.c == UNKNOWN || c.c > 32 && MathSigns.accent(c.c) != 0 && c.c > 127
+
+    private fun isCombining(c: Int) = c in 0x300..0x36F || c in 0x20D0..0x20F0
+
+    /** Finds out where the letters of formulas have their ink and what the signs are that have no letter. */
+    private fun known(page: Page, walker: Walker): List<List<SourceChar>> {
+        val printed = PrintedInk(ink)
+        try {
+            page.run(printed, Matrix(), null)
+            printed.close()
+        } finally {
+            printed.destroy()
+        }
+        (page as? PDFPage)?.let { names.read(it.`object`) { font -> MathSigns.isLarge(font) || font in walker.unknown } }
+        return walker.lines.map { line ->
+            line.map { c ->
+                val font = walker.fonts[c].orEmpty()
+                val glyph = if (c.c <= 32) null else if (isCombining(c.c)) printed.accent(c.c, c.x0, c.base, font, c.size) else printed.at(c.x0, c.base, font, c.c)
+                val where = glyph?.ink ?: return@map c
+                val large = MathSigns.isLarge(glyph.font)
+                val sign = if (c.c == UNKNOWN || large) names.of(glyph.font, glyph.number)?.let(MathSigns::ofName)?.takeIf { it != 0 } ?: MathSigns.usual(c.c) else MathSigns.letter(glyph.font, c.c)
+                // Large signs hang from the line; their middle is as high as that of a minus.
+                val on = if (large && MathSigns.accent(sign) == 0) where.centerY + c.size * MathSigns.AXIS else c.base
+                if (sign == c.c && !large) c.inked(where) else c.known(sign, on, where)
+            }
+        }
     }
 
     private fun shapes(page: Page): List<SourceVector> {
@@ -150,6 +186,9 @@ class WordExport(private val folder: File) : Closeable {
         val lines = ArrayList<List<SourceChar>>()
         val images = ArrayList<Triple<PRect, Matrix, Image>>()
         val turned = ArrayList<PRect>()
+        /** Fonts with signs that have no letter, and the font of every letter. */
+        val unknown = HashSet<String>()
+        val fonts = java.util.IdentityHashMap<SourceChar, String>()
         var hidden = 0
         var shown = 0
         private var line = ArrayList<SourceChar>()
@@ -177,13 +216,16 @@ class WordExport(private val folder: File) : Closeable {
                 Look(
                     FontNames.family(name, font.isMono, font.isSerif),
                     bold = flags and BOLD != 0 || font.isBold || "bold" in low || low.endsWith("medi"),
-                    italic = font.isItalic || "italic" in low || "oblique" in low || low.endsWith("ital"), color,
+                    italic = font.isItalic || "cmmi" in low || "txmi" in low || "italic" in low || "oblique" in low || low.endsWith("ital"), color,
                 )
             }.also { fontOf = Triple(font, color or (flags and BOLD shl 24), it) }
-            line += SourceChar(
+            if (c == UNKNOWN) unknown += name
+            val letter = SourceChar(
                 if (c == 0xA0) 32 else c, min(quad.ll_x, quad.ul_x), max(quad.lr_x, quad.ur_x), origin.y, (size * 100 + 0.5f).toInt() / 100f, look,
                 math = FontNames.isMath(name, c),
             )
+            fonts[letter] = name
+            line += letter
         }
 
         override fun onImageBlock(bbox: Rect?, transform: Matrix?, image: Image?) {
@@ -199,6 +241,7 @@ class WordExport(private val folder: File) : Closeable {
     }
 
     private companion object {
+        const val UNKNOWN = 0xFFFD
         const val BOLD = 8
         const val FILLED = 16
         const val STROKED = 32

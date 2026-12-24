@@ -99,7 +99,8 @@ internal class ContentStream(private val bytes: ByteArray) {
                 val along = ((anchor.x - origin.x) * local.a + (anchor.y - origin.y) * local.b) / length
                 val across = kotlin.math.abs(((anchor.x - origin.x) * local.b - (anchor.y - origin.y) * local.a) / length)
                 if (across < BASELINE_TOLERANCE && along > -BASELINE_TOLERANCE && along <= bestDistance + 0.01f) {
-                    bestDistance = along
+                    // An accent can begin a little behind its letter. The letter comes later and is the one that counts.
+                    bestDistance = along.coerceAtLeast(0f)
                     pending = true
                 } else {
                     // Belongs to something else; a slot found so far stays where it is.

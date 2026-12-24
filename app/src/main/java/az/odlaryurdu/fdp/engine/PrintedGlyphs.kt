@@ -18,12 +18,13 @@ internal class PrintedGlyphs : QuietDevice() {
     fun of(font: String): Map<Int, Int> = fonts[font].orEmpty().filterValues { it != AMBIGUOUS }
 
     private val walker = object : TextWalker {
-        private var last: Pair<HashMap<Int, Int>, Int>? = null
+        private var last: Triple<HashMap<Int, Int>, Int, Int?>? = null
 
         override fun showGlyph(font: Font, trm: Matrix, glyph: Int, unicode: Int, wmode: Boolean) {
             if (glyph < 0) {
-                // The glyph before stands for several letters.
-                last?.let { (glyphs, c) -> glyphs[c] = AMBIGUOUS }
+                // The glyph before stands for several letters, so it tells nothing about its first one.
+                last?.let { (glyphs, c, before) -> if (before == null) glyphs.remove(c) else glyphs[c] = before }
+                last = null
                 return
             }
             last = null
@@ -31,7 +32,7 @@ internal class PrintedGlyphs : QuietDevice() {
             val glyphs = fonts.getOrPut(font.name.orEmpty()) { HashMap() }
             val known = glyphs[unicode]
             glyphs[unicode] = if (known == null || known == glyph) glyph else AMBIGUOUS
-            last = glyphs to unicode
+            last = Triple(glyphs, unicode, known)
         }
     }
 

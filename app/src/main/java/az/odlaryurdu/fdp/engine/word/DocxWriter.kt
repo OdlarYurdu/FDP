@@ -191,6 +191,13 @@ internal class DocxWriter(private val content: WordContent, private val title: S
                 x.append("""<w:r>$l<w:fldChar w:fldCharType="begin"/></w:r><w:r>$l<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r>$l<w:fldChar w:fldCharType="separate"/></w:r><w:r>$l<w:t>1</w:t></w:r><w:r>$l<w:fldChar w:fldCharType="end"/></w:r>""")
             }
             is PictureRun -> picture(r)
+            is MathRun -> {
+                val size = (r.formula.size * 2).roundToInt()
+                val look = (if (r.formula.color != content.body.look.color) """<w:color w:val="${hex(r.formula.color)}"/>""" else "") +
+                    """<w:sz w:val="$size"/><w:szCs w:val="$size"/>"""
+                val equation = "<m:oMath>${r.formula.omml(look)}</m:oMath>"
+                x.append(if (!r.alone) equation else """<m:oMathPara><m:oMathParaPr><m:jc m:val="${if (p.align == Align.CENTER) "center" else "left"}"/></m:oMathParaPr>$equation</m:oMathPara>""")
+            }
         }
         x.append("</w:p>")
     }
@@ -334,7 +341,7 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         private const val OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006"
         private const val DRAWING = "http://schemas.openxmlformats.org/drawingml/2006"
         private const val TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml"
-        private const val NAMESPACES = """xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="$OFFICE/relationships" xmlns:wp="$DRAWING/wordprocessingDrawing""""
+        private const val NAMESPACES = """xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="$OFFICE/relationships" xmlns:wp="$DRAWING/wordprocessingDrawing" xmlns:m="$OFFICE/math""""
         private val LINKS = listOf("http://", "https://", "mailto:")
 
         /** Points; about a third of a page. */

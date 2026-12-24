@@ -15,6 +15,8 @@ data class TextRun(val text: String, val look: RunLook) : Inline
 /** A jump to the next stop of the paragraph's [ParagraphBlock.tabs]. */
 data object TabRun : Inline
 data object PageNumber : Inline
+/** An equation. [alone] when it has the line for itself. */
+class MathRun(val formula: Formula, val alone: Boolean) : Inline
 /** A picture in the line, or one that text flows around when [float] is set. */
 class PictureRun(
     val picture: Picture, val width: Float, val height: Float, val float: Float2? = null,

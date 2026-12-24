@@ -18,16 +18,16 @@ internal object FontNames {
     private val SERIF = listOf("serif", "cmr", "cmb", "cmti", "sfrm", "lmroman", "minion", "garamond", "book", "roman", "baskerville", "charter", "utopia", "merriweather", "playfair", "libertine", "stix", "newtx", "ptserif", "song", "ming")
     private val SANS = listOf("sans", "gothic", "cmss", "lmsans", "inter", "ubuntu", "myriad", "frutiger", "futura", "univers", "poppins", "nunito", "raleway", "helv", "grotesk", "ptsans")
 
-    private val MATH = listOf("cmmi", "cmsy", "cmex", "cmbsy", "msam", "msbm", "math", "mtsy", "mtex", "txsy", "txex", "txmi", "stixsize", "eufm", "rsfs", "bbm")
+    private val MATH = listOf("cmmi", "cmsy", "cmex", "cmbsy", "msam", "msbm", "math", "mtsy", "mtex", "txsy", "txex", "txmi", "stixsize", "eufm", "rsfs", "bbm", "standardsyml", "esint", "euex", "eurm", "pxsy", "pxmi", "pxex")
 
     /** Whether letter [c] of this font belongs to a formula. */
     fun isMath(pdfName: String, c: Int) = c in 0x2200..0x22FF || c in 0x1D400..0x1D7FF || pdfName.lowercase().let { n -> MATH.any(n::contains) }
 
-    /** Font with the large signs of formulas; it only marks them until they have become pictures. */
-    const val LARGE_SIGNS = "Cambria Math"
+    /** Font for the signs of formulas. */
+    const val SIGNS = "Cambria Math"
 
     fun family(pdfName: String, mono: Boolean, serif: Boolean): String {
-        if ("cmex" in pdfName.lowercase()) return LARGE_SIGNS
+        if (MathSigns.isLarge(pdfName)) return SIGNS
         val plain = pdfName.substringAfter('+').substringBefore(',').substringBefore('-')
         val key = plain.lowercase().filter(Char::isLetter)
         KNOWN[key]?.let { return it }

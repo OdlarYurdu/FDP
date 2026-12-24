@@ -24,6 +24,23 @@ const patches = [
     'const { width, height, mathSize } = estimateMathDimensions(textContent, node.attrs?.originalXml ?? null, context.defaultSize);\n\tconst pos = positions.get(node);\n\tconst mathRun = {\n\t\tmathSize,'],
   ['const mathEl = convertOmmlToMathml(run.ommlJson, context.doc);\n\tif (mathEl) wrapper',
     'const mathEl = window.fdpMath ? null : convertOmmlToMathml(run.ommlJson, context.doc);\n\tif (window.fdpMath) window.fdpMath.draw(wrapper, run);\n\telse if (mathEl) wrapper'],
+  // SuperDoc leaves out equations that stand alone in the cell of a table.
+  ['if (childNode.type === "image" && context.converters?.imageNodeToBlock) {', `if (childNode.type === "mathBlock") {
+			handleMathBlockNode(childNode, { blocks, nextBlockId: context.nextBlockId, positions: context.positions, converterContext: cellConverterContext });
+			continue;
+		}
+		if (childNode.type === "image" && context.converters?.imageNodeToBlock) {`],
+  // Room below the paragraph before a table has nothing to do with the paragraph after it.
+  ['columnWidth: getCurrentColumnWidth(),\n\t\t\t\tensurePage: paginator.ensurePage,\n\t\t\t\tadvanceColumn: paginator.advanceColumn,\n\t\t\t\tcolumnX\n\t\t\t});\n\t\t\tcontinue;',
+    `columnWidth: getCurrentColumnWidth(),
+				ensurePage: paginator.ensurePage,
+				advanceColumn: paginator.advanceColumn,
+				columnX
+			});
+			if (!block.anchor?.isAnchored && states.length) states[states.length - 1].trailingSpacing = 0;
+			continue;`],
+  // Spaces alone between the signs of an equation are lost when a file is read. A sign that is never seen keeps them.
+  ['"$1[[sdspace]]$2[[sdspace]]$3");', '"$1[[sdspace]]$2[[sdspace]]$3").replace(/(<m:t(?:\\s[^>]*)?>)(\\s+)(<\\/m:t>)/g, "$1\\u2061$2$3");'],
   // A Word file need not list its links and pictures when it has none. SuperDoc could open such a file but not save it.
   ['fieldsHighlightColor, preserveSdtWrappers = false) {\n\t\tthis.exportWarnings = [];', `fieldsHighlightColor, preserveSdtWrappers = false) {
 		this.exportWarnings = [];

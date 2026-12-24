@@ -38,15 +38,20 @@ internal object PageReader {
     fun read(page: SourcePage): PageItems {
         val found = Rules.sort(page)
         val area = page.width * page.height
-        val text = rows(small(page, found)).flatMap(::split).map { mark(it, found) }
+        val lines = FormulaFinder.tidy(FormulaFinder.joinAccents(page.lines))
+        fun segments(of: List<List<SourceChar>>) = rows(of).flatMap(::split)
+        val all = segments(lines)
+        val plain = Rules.grids(found, page) { false }.filter { it.cells.size > 1 }.map { it.box }
+        val formulas = FormulaFinder.displays(lines, found, plain, if (page.vectors.any { !it.rectangle }) drawings(page, all) else emptyList(), ::segments)
+        val text = segments(small(page, formulas.rest, found)).map { mark(it, found) }
         val fixed = ArrayList<PictureItem>()
 
-        val formulas = formulas(text, found)
-        val drawings = drawings(page, text).filter { d -> formulas.none { it.intersects(d) } } + formulas
+        val shown = formulas.pictures
+        val drawings = drawings(page, text).filter { d -> shown.none { it.intersects(d) } && formulas.items.none { it.box.intersects(d) } } + shown
         val pictures = ArrayList<PictureItem>()
         var remaining = text
         for (d in drawings) {
-            val box = if (d in formulas) d.inset(-1.5f).within(page) ?: continue else withLabels(d, remaining)
+            val box = if (d in shown) d.inset(-1.5f).within(page) ?: continue else withLabels(d, remaining)
             val image = page.render(box) ?: continue
             pictures += PictureItem(box, image)
             remaining = remaining.filter { !box.contains(it.box.centerX, it.box.centerY) }
@@ -105,13 +110,14 @@ internal object PageReader {
             items += GridItem(g, cellTexts.getValue(g), own)
         }
         items += pictures.filter { it !in inCells }
-        items += shapes(page, found, empty, remaining, drawings + items.filterIsInstance<GridItem>().map { it.box } + pictures.map { it.box })
+        items += shapes(page, found, empty, remaining, drawings + formulas.items.map { it.box } + items.filterIsInstance<GridItem>().map { it.box } + pictures.map { it.box })
         for (t in page.turned) {
             val box = t.inset(-1f).within(page) ?: continue
             if (drawings.any { it.contains(box.centerX, box.centerY) } || remaining.any { it.box.intersects(box) }) continue
             page.render(box)?.let { fixed += PictureItem(box, it) }
         }
-        items += lines(found, page, grids, drawings, remaining)
+        items += formulas.items
+        items += lines(found, page, grids, drawings + formulas.items.map { it.box.inset(-1f) }, remaining)
         val paper = found.fills.lastOrNull { it.box.width > page.width * 0.93f && it.box.height > page.height * 0.93f }?.color?.takeIf { !Rules.isWhite(it) }
         return PageItems(page.width, page.height, items.sortedBy { it.box.y0 }, found.fills, page.links, fixed, paper)
     }
@@ -154,68 +160,122 @@ internal object PageReader {
     }
 
     /** Fractions and roots within running text become little pictures in the line. */
-    private fun small(page: SourcePage, found: Rules.Found): List<List<SourceChar>> {
-        val odd = page.lines.flatten().filter { it.c == 0xFFFD }
-        val bars = if (page.lines.none { l -> l.any { it.math } }) emptyList() else found.horizontal.filter { it.length in 3f..150f && it.thick < 1.5f }
-        var lines = page.lines
+    private fun small(page: SourcePage, all: List<List<SourceChar>>, found: Rules.Found): List<List<SourceChar>> {
+        val odd = all.flatten().filter { it.c == 0xFFFD }
+        val bars = if (all.none { l -> l.any { it.math || it.mark != 0 } }) emptyList() else found.single.filter { it.length in 3f..150f && it.thick < 1.5f }
+        var lines = all
         /** Replaces [parts] by a picture in the line whose letters stand on [base]. */
-        fun replace(parts: Set<SourceChar>, box: PRect, base: Float): Boolean {
+        fun replace(parts: Set<SourceChar>, box: PRect, base: Float, bars: List<Rule> = emptyList(), known: Formula? = null): Boolean {
             fun near(c: SourceChar) = min(abs(c.x1 - box.x0), abs(c.x0 - box.x1))
             val like = lines.flatten().filter { it.c > 32 && it !in parts && abs(it.base - base) < it.size * 0.32f }.minByOrNull(::near) ?: return false
             if (near(like) > like.size * 2) return false
             val line = lines.first { like in it }
             val main = line.filter { it.c > 32 && it !in parts }.maxBy { it.size }
-            val image = page.render(box.inset(-0.4f)) ?: return false
-            lines = lines.map { l -> l.filter { it !in parts } }.filter { it.isNotEmpty() } + listOf(listOf(SourceChar(SourceChar.PICTURE, box.x0, box.x1, main.base, main.size, main.look, math = true, picture = box to image)))
+            val formula = known ?: FormulaReader.read(parts.toList(), bars + found.single.filter { r -> r !in bars && bars.isNotEmpty() && r.thick < 1.5f && r.from > box.x0 - 1 && r.to < box.x1 + 1.5f && r.at > box.y0 - 1.5f && r.at < box.y1 })?.singleOrNull()
+            val image = if (formula != null) null else page.render(box.inset(-0.4f)) ?: return false
+            // Spaces that made room for what is gone go too.
+            lines = lines.map { l -> l.filter { it !in parts && !(it.c == 32 && it.centerX in box.x0..box.x1 && it.base in box.y0..box.y1 + main.size * 0.3f) } }.filter { it.isNotEmpty() } + listOf(listOf(SourceChar(SourceChar.PICTURE, box.x0, box.x1, main.base, main.size, main.look, math = true, picture = image?.let { box to it }, formula = formula)))
             return true
         }
         for (bar in bars) {
             val letters = lines.flatten().filter { it.c > 32 && it.c != SourceChar.PICTURE }
             val inside = letters.filter { it.centerX in bar.from - 1..bar.to + 1 }
             val below = inside.filter { it.base - bar.at in it.size * 0.55f..it.size * 1.45f }
+            /** Letters with the small ones that hang below them. */
+            fun withIndices(all: List<SourceChar>): List<SourceChar> {
+                val size = all.maxOfOrNull { it.size } ?: return all
+                return all + inside.filter { s -> s !in all && s.size < size * 0.85f && all.any { l -> s.base - l.base in 0f..l.size * 0.4f && s.x0 - l.x1 in -l.size * 0.2f..l.size * 0.9f } }
+            }
             val root = letters.firstOrNull { it.c == 0x221A && abs(it.x1 - bar.from) < it.size * 0.5f && it.base > bar.at - it.size * 1.2f && it.base < bar.at + it.size * 1.6f }
-            val above = if (root != null) emptyList() else inside.filter { bar.at - it.base in -it.size * 0.05f..it.size * 0.75f }
+            val above = if (root != null) emptyList() else inside.filter { bar.at - it.base in -it.size * 0.05f..it.size * 0.75f }.let { all ->
+                // Letters of the line above can come down as far as a small fraction reaches up.
+                all.filter { big -> all.none { it.size < big.size * 0.85f && it.base - big.base > big.size * 0.35f } }
+            }
             if (below.isEmpty() || root == null && above.isEmpty()) continue
             val signs = if (root != null) listOf(root) else letters.filter { it.c == 0x221A && it.x0 > bar.from - 2 && it.x1 < bar.to + 2 && abs(it.base - bar.at) < it.size * 1.6f }
-            val parts = (above + below + signs).toSet()
+            val parts = (withIndices(above) + withIndices(below) + signs).toSet()
             // Letters that go on beyond the bar belong to a line of text above a rule.
-            if (parts.none { it.math } || parts.any { it !== root && (it.x0 < bar.from - 2.5f || it.x1 > bar.to + 2.5f) }) continue
+            // Digits of a formula can come from the font of the text, but then they are smaller.
+            val little = root == null && parts.all { p -> p.size < 0.85f * (letters.filter { it !in parts && abs(it.base - bar.at) < it.size * 0.6f && min(abs(it.x0 - bar.to), abs(it.x1 - bar.from)) < it.size * 2 }.maxOfOrNull { it.size } ?: 0f) }
+            if (parts.none { it.math } && !little || parts.any { it !== root && (it.x0 < bar.from - 2.5f || it.x1 > bar.to + 2.5f) }) continue
             val usual = letters.filter { it !in parts }.maxOfOrNull { c -> if (abs(c.base - bar.at) < c.size * 1.2f) c.size else 0f } ?: 0f
             if (parts.size > 24 && parts.any { it.size > usual * 0.85f }) continue
             var box = parts.map { PRect(it.x0, it.base - it.size * 0.8f, it.x1, it.base + it.size * 0.25f) }.reduce(PRect::union).union(PRect(bar.from, bar.at - 0.5f, bar.to, bar.at + 0.5f))
             if (root != null) box = PRect(box.x0, bar.at - 0.6f, box.x1, box.y1)
-            replace(parts, box, if (root != null) below.maxOf { it.base } else bar.at + usual * 0.25f)
+            replace(parts, box, if (root != null) below.maxOf { it.base } else bar.at + usual * 0.25f, listOf(bar))
+        }
+        if (bars.isNotEmpty() || all.any { l -> l.any { it.math || it.mark != 0 } }) for (i in inLine(lines)) {
+            replace(i.parts.toSet(), i.parts.map { PRect(it.x0, it.base - it.size * 0.8f, it.x1, it.base + it.size * 0.25f) }.reduce(PRect::union), i.base, known = i.formula)
         }
         // Signs without a known letter behind them, unless the whole text is like that.
-        if (odd.size <= max(3, page.lines.sumOf { it.size } / 40)) for (c in odd) {
-            val large = c.look.font == FontNames.LARGE_SIGNS
-            replace(setOf(c), if (large) PRect(c.x0, c.base - c.size * 0.1f, c.x1, c.base + c.size) else PRect(c.x0, c.base - c.size * 0.85f, c.x1, c.base + c.size * 0.25f), if (large) c.base + c.size * 0.75f else c.base)
+        if (odd.size <= max(3, all.sumOf { it.size } / 40)) for (c in odd) {
+            replace(setOf(c), PRect(c.x0, c.base - c.size * 0.85f, c.x1, c.base + c.size * 0.25f), c.base)
         }
         return lines
     }
 
-    /** Formulas with fractions, roots and large signs. Nothing but a picture keeps them as they are. */
-    private fun formulas(text: List<Segment>, found: Rules.Found): List<PRect> {
-        fun share(s: Segment) = s.visible.count { it.math }.toFloat() / s.visible.size
-        val signs = text.filter { share(it) >= 0.2f && it.visible.size < 90 }.toMutableList()
-        val result = ArrayList<PRect>()
-        while (signs.isNotEmpty()) {
-            val group = arrayListOf(signs.removeAt(0))
-            var box = group[0].box
-            while (true) {
-                val near = text.firstOrNull { s -> s !in group && s.visible.size < 90 && (share(s) >= 0.2f || s.visible.size <= 12) && s.box.intersects(PRect(box.x0 - s.size, box.y0 - s.size * 0.05f, box.x1 + s.size, box.y1 + s.size * 0.05f)) } ?: break
-                group += near
-                signs -= near
-                box = box.union(near.box)
+    private class Inline(val parts: List<SourceChar>, val base: Float, val formula: Formula)
+
+    /**
+     * What a line of text cannot show with raised and lowered letters alone, with the line it stands on: arrows over
+     * letters, an index right below a power, and integrals or sums with their limits.
+     */
+    private fun inLine(lines: List<List<SourceChar>>): List<Inline> {
+        val all = lines.flatten().filter { it.c > 32 && it.c != SourceChar.PICTURE }
+        val main = all.filter { it.math && MathSigns.isOperator(it.c) || Character.isLetter(it.c) || it.c == ')'.code }
+        val little = all.filter { c -> c.size < 11f }.sortedBy { it.x0 }
+        val places = little.groupBy { (it.base / 10f).toInt() }
+        /** The small letters that begin at [x] and go on without a gap. */
+        fun run(x: ClosedFloatingPointRange<Float>, base: ClosedFloatingPointRange<Float>, size: Float): List<SourceChar> {
+            val near = ((base.start / 10f).toInt()..(base.endInclusive / 10f).toInt()).flatMap { places[it].orEmpty() }.filter { it.size < size && it.base in base }.sortedBy { it.x0 }
+            val result = ArrayList<SourceChar>()
+            for (c in near) {
+                val last = result.lastOrNull()
+                if (last == null && c.x0 in x || last != null && c.x0 - last.x1 in -c.size * 0.3f..c.size * 0.25f && abs(c.base - last.base) < (if (c.size < last.size * 0.9f || c.size > last.size * 1.1f) c.size * 0.55f else c.size * 0.1f)) result += c
             }
-            val bars = found.horizontal.filter { it.length > 4f && it.from > box.x0 - 3 && it.to < box.x1 + 3 && it.at in box.y0..box.y1 }
-            val stacked = group.any { a -> group.any { b -> a !== b && a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && abs(a.base - b.base) < max(a.size, b.size) * 0.95f } }
-            if (group.sumOf { g -> g.visible.count { it.math } } < 3 || !stacked && bars.isEmpty()) continue
-            // Signs in the middle of running text stay text.
-            if (text.any { it !in group && (it.box.intersects(box.inset(1.5f)) || it.visible.size > 12 && it.base in box.y0..box.y1) }) continue
-            for (c in group.flatMap { it.visible }) box = box.union(c.picture?.first ?: PRect(c.x0, c.base - c.size * 0.9f, c.x1, c.base + c.size * 0.35f))
-            val number = text.filter { s -> s !in group && s.visible.size <= 7 && s.base in box.y0..box.y1 && s.x0 > box.x1 }
-            result += number.fold(box) { b, s -> b.union(s.box) }
+            return result
+        }
+        val before = HashMap<SourceChar, SourceChar>()
+        for (l in lines) for (i in 1 until l.size) before[l[i]] = l[i - 1]
+        /** The upright letters that end with [m], such as those of dist. */
+        fun word(m: SourceChar): List<SourceChar> {
+            val result = arrayListOf(m)
+            while (!m.look.italic && result.size < 12) {
+                val last = before[result.last()] ?: break
+                if (!Character.isLetter(last.c) || last.look != m.look || last.base != m.base || result.last().x0 - last.x1 > m.size * 0.1f) break
+                result += last
+            }
+            return result.reversed()
+        }
+        val used = HashSet<SourceChar>()
+        val result = ArrayList<Inline>()
+        for (m in main) {
+            if (m in used) continue
+            val small = m.size * 0.85f
+            var own: Formula? = null
+            var base = m.base
+            val parts = if (MathSigns.isOperator(m.c)) {
+                val signs = main.filter { it.c == m.c && it !in used && abs(it.base - m.base) < 1f && it.x0 >= m.x0 && it.x0 - m.x0 < m.size * 1.6f }
+                val ink = signs.map { it.ink ?: PRect(it.x0, it.base - it.size * 0.8f, it.x1, it.base + it.size * 0.2f) }.reduce(PRect::union)
+                val end = ink.x1 - m.size * 0.55f..ink.x1 + m.size * 0.25f
+                val up = run(end, ink.y0 - 1..ink.centerY, small)
+                val down = run(end, ink.centerY..ink.y1 + m.size * 0.35f, small)
+                own = FormulaReader.operator(signs, up, down)
+                base = all.filter { it.size >= small && it !in signs && it.x0 > m.x0 && it.x0 - m.x1 < m.size * 2 && abs(it.base - m.base) < m.size }.minByOrNull { it.x0 }?.base ?: base
+                signs + up + down
+            } else {
+                val at = m.x1 - m.size * 0.12f..m.x1 + m.size * 0.2f
+                val up = run(at, m.base - m.size * 0.6f..m.base - m.size * 0.2f, small)
+                val down = if (up.isEmpty()) up else run(at, m.base + m.size * 0.08f..m.base + m.size * 0.4f, small)
+                if (up.isNotEmpty() && down.isNotEmpty() && Character.isLetter(m.c)) word(m) + up + down
+                else if (m.mark != 0 && java.text.Normalizer.normalize(String(Character.toChars(m.c)) + String(Character.toChars(m.mark)), java.text.Normalizer.Form.NFC).length > 1 && m.mark !in 0x300..0x36F) listOf(m)
+                else continue
+            }
+            if (parts.any { it in used || it.c == 0xFFFD }) continue
+            // Only as a formula. What cannot be read stays as it is.
+            val formula = own ?: if (MathSigns.isOperator(m.c)) continue else FormulaReader.read(parts, emptyList())?.singleOrNull() ?: continue
+            used += parts
+            result += Inline(parts, base, formula)
         }
         return result
     }
@@ -246,14 +306,15 @@ internal object PageReader {
         }
         return result.map { r ->
             if (r.parts == 1 || r.chars.any { it.c in 0x590..0x8FF }) r.chars else {
-                val letters = r.chars.filter { it.c > 32 }.sortedBy { it.x0 }
+                // The second letter of a ligature has no width and begins where the next one does.
+                val letters = r.chars.filter { it.c > 32 }.sortedBy { if (it.x1 - it.x0 < 0.01f) it.x0 - it.size * 0.2f else it.x0 }
                 // Spaces that had only made room for the other letters are dropped.
                 val spaces = r.chars.filter { s -> s.c <= 32 && letters.none { it.x0 < s.x1 - s.size * 0.08f && it.x1 > s.x0 + s.size * 0.08f } }
-                val all = (letters + spaces).sortedBy { it.x0 }
+                val all = if (spaces.isEmpty()) letters else (letters + spaces).sortedBy { if (it.x1 - it.x0 < 0.01f) it.x0 - it.size * 0.2f else it.x0 }
                 // Parts that were apart had no space between them.
                 all.flatMapIndexed { i, c ->
                     val last = all.getOrNull(i - 1)
-                    if (last != null && last.c > 32 && c.c > 32 && c.x0 - last.x1 > max(c.size, last.size) * 0.17f) listOf(SourceChar(32, last.x1, c.x0, last.base, last.size, last.look), c) else listOf(c)
+                    if (last != null && last.c > 32 && c.c > 32 && c.x0 - last.x1 > max(c.size, last.size) * (if (MathSigns.isPunctuation(c.c) || c.c == ')'.code) 0.3f else 0.17f)) listOf(SourceChar(32, last.x1, c.x0, last.base, last.size, last.look), c) else listOf(c)
                 }
             }
         }
