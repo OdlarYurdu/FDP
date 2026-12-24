@@ -55,7 +55,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -98,6 +100,20 @@ import kotlinx.coroutines.launch
 /** What the finger is drawing right now, before it becomes part of the document. */
 private class LiveMark(val page: Int, val tool: Tool, val style: AnnotStyle, val points: List<PPoint>)
 
+/**
+ * Where the button with the page number is. The page takes its touches along with its own, because a swipe that
+ * happens to start on the button has to turn the page all the same.
+ */
+class MarkerPlace {
+    /** On the screen; null while the button is hidden. */
+    var bounds: Rect? = null
+    var page = Offset.Zero
+    /** How far the button goes from the first page to the last. */
+    var track = 0f
+
+    fun contains(at: Offset, reach: Float) = bounds?.inflate(reach)?.contains(at + page) == true
+}
+
 /** The document: scrolls, zooms, and turns touches into reading or editing. */
 @Composable
 fun PageView(
@@ -107,6 +123,8 @@ fun PageView(
     colors: PageColors,
     onLink: (String) -> Unit,
     onTapEmpty: () -> Unit,
+    marker: MarkerPlace,
+    onMarker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val vp = model.viewport
@@ -118,6 +136,7 @@ fun PageView(
     var dragRect by remember(model) { mutableStateOf<PRect?>(null) }
     val link by rememberUpdatedState(onLink)
     val tapEmpty by rememberUpdatedState(onTapEmpty)
+    val tapMarker by rememberUpdatedState(onMarker)
 
     LaunchedEffect(model) {
         snapshotFlow { planFor(model, motion) }.collect(model.renderer::update)
@@ -140,7 +159,8 @@ fun PageView(
 
     val gestures = remember(model) {
         PageGestures(
-            model, motion,
+            model, motion, marker,
+            onMarker = { tapMarker() },
             onLive = { live = it },
             onDragRect = { dragRect = it },
             onLink = { link(it) },
@@ -157,6 +177,7 @@ fun PageView(
             .clipToBounds()
             .testTag("page")
             .semantics { contentDescription = resources.getString(R.string.page_of, model.currentPage + 1, model.pageCount) + words.value }
+            .onGloballyPositioned { marker.page = it.positionInRoot() }
             .onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }
             .pointerInput(model) { awaitEachGesture { with(gestures) { run() } } }
             .pointerInput(model) { scrollWheel(vp) },
@@ -363,6 +384,8 @@ private suspend fun PointerInputScope.scrollWheel(vp: Viewport) = awaitPointerEv
 private class PageGestures(
     private val model: ReaderModel,
     private val motion: Motion,
+    private val marker: MarkerPlace,
+    private val onMarker: () -> Unit,
     private val onLive: (LiveMark?) -> Unit,
     private val onDragRect: (PRect?) -> Unit,
     private val onLink: (String) -> Unit,
@@ -379,10 +402,46 @@ private class PageGestures(
         motion.moving = true
         try {
             if (down.type == PointerType.Stylus) model.hasPen = true
-            val handled = selectionHandle(down) || annotHandle(down) || drawing(down)
+            val handled = markerTouch(down, speed) || selectionHandle(down) || annotHandle(down) || drawing(down)
             if (!handled) panOrTap(down, wasMoving, speed)
         } finally {
             if (!motion.isAnimating) motion.moving = false
+        }
+    }
+
+    /** On the button with the page number: up and down goes through the pages, sideways turns the page as anywhere. */
+    private suspend fun AwaitPointerEventScope.markerTouch(down: PointerInputChange, speed: Float): Boolean {
+        if (!marker.contains(down.position, MARKER_REACH.toPx())) return false
+        val slop = viewConfiguration.touchSlop
+        val tracker = VelocityTracker().apply { addPointerInputChange(down) }
+        val last = model.pageCount - 1
+        val start = marker.track * model.currentPage / last.coerceAtLeast(1)
+        var drags = false
+        while (true) {
+            val e = awaitPointerEvent()
+            if (!drags && e.changes.count { it.pressed } > 1) {
+                transform(e)
+                return true
+            }
+            val c = e.changes.firstOrNull { it.id == down.id } ?: return true
+            tracker.addPointerInputChange(c)
+            c.consume()
+            val moved = c.position - down.position
+            if (!c.pressed) {
+                if (!drags) onMarker()
+                return true
+            }
+            if (!drags && moved.getDistance() > slop) {
+                if (abs(moved.x) > abs(moved.y)) {
+                    move(down, tracker, moved, speed)
+                    return true
+                }
+                drags = true
+            }
+            if (drags && marker.track > 0) {
+                val page = ((start + moved.y) / marker.track * last).roundToInt().coerceIn(0, last)
+                if (page != model.currentPage) vp.restore(vp.position().copy(page = page, fraction = 0f))
+            }
         }
     }
 
@@ -546,8 +605,13 @@ private class PageGestures(
             }
             if (moved.getDistance() > slop) break
         }
+        move(down, tracker, moved, speed)
+    }
+
+    /** Follows a finger that has begun to move the page. */
+    private suspend fun AwaitPointerEventScope.move(down: PointerInputChange, tracker: VelocityTracker, moved: Offset, speed: Float) {
         // The way the finger went unnoticed is left out, or the page would start with a jump.
-        pan(moved * (1 - slop / moved.getDistance()), down.position.y)
+        pan(moved * (1 - viewConfiguration.touchSlop / moved.getDistance()), down.position.y)
         while (true) {
             val e = awaitPointerEvent()
             if (e.changes.count { it.pressed } > 1) {
@@ -671,6 +735,7 @@ private class PageGestures(
     private companion object {
         /** How much longer to wait for movements that a busy phone still holds (ms). */
         const val BUSY = 64L
+        val MARKER_REACH = 6.dp
         val HANDLE_REACH = 26.dp
         val LIFT = 14.dp
         val TAP_REACH = 10.dp

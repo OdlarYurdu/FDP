@@ -369,9 +369,10 @@ class UiTest {
         try {
             val page = find(By.res("page")).visibleBounds
             var start = SystemClock.uptimeMillis()
-            var y = 0.4f
+            // The page is seen only between the bars, but its touches count from the top of the screen.
+            var y = page.top + page.height() * 0.4f
             fun send(action: Int, part: Float, wait: Boolean) {
-                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (0.8f - 0.5f * part), page.top + page.height() * y, 0)
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, page.left + page.width() * (0.8f - 0.5f * part), y, 0)
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 instrumentation.uiAutomation.injectInputEvent(event, wait)
                 event.recycle()
@@ -401,7 +402,7 @@ class UiTest {
 
             // Below the page there is nothing to select, however long the finger rests there before it moves.
             onMain { model.viewport.applyFit(FitMode.PAGE) }
-            y = onMain { val vp = model.viewport; val box = vp.visibleBoxes().single(); (vp.toScreen(box, box.crop).y1 + 12) / vp.height }
+            y = onMain { val vp = model.viewport; val box = vp.visibleBoxes().single(); vp.toScreen(box, box.crop).y1 + 12 }
             start = SystemClock.uptimeMillis()
             send(MotionEvent.ACTION_DOWN, 0f, wait = true)
             SystemClock.sleep(900)
@@ -411,6 +412,35 @@ class UiTest {
             }
             send(MotionEvent.ACTION_UP, 1f, wait = true)
             until("turned from below") { model.viewport.swipe == 0f && model.currentPage == 5 }
+        } finally {
+            onMain {
+                app.settings.continuous = true
+                model.relayout()
+            }
+        }
+    }
+
+    /** The button with the page number lies where the thumb starts to turn a page. */
+    @Test fun theNumberButtonLeavesSwipesToThePage() {
+        open(demoFile())
+        goTo(4)
+        try {
+            onMain {
+                app.settings.continuous = false
+                model.relayout()
+            }
+            fun button() = find(By.text("${onMain { model.currentPage } + 1}")).visibleBounds
+            var at = button()
+            device.swipe(at.centerX(), at.centerY(), device.displayWidth / 4, at.centerY(), 20)
+            until("turned from the button") { model.viewport.swipe == 0f && model.currentPage == 5 }
+            at = button()
+            device.swipe(at.centerX(), at.centerY(), at.centerX(), at.centerY() + device.displayHeight / 4, 40)
+            until("went through the pages") { model.currentPage > 6 }
+            at = button()
+            device.click(at.centerX(), at.centerY())
+            find(By.clazz("android.widget.EditText")).text = "3"
+            tap(R.string.ok)
+            until("went to the page") { model.currentPage == 2 }
         } finally {
             onMain {
                 app.settings.continuous = true

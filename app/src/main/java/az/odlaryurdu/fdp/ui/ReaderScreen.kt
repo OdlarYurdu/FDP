@@ -18,7 +18,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -85,11 +84,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -152,6 +156,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     var searching by rememberSaveable { mutableStateOf(false) }
     var annotating by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    val marker = remember { MarkerPlace() }
     var settleFirst by remember { mutableStateOf(false) }
     var signatureField by remember { mutableStateOf<FormField?>(null) }
     var openLink by remember { mutableStateOf<String?>(null) }
@@ -238,8 +243,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                     model, top, bottom, pageColors(model.settings.colorMode),
                     onLink = { if (isWebLink(it)) openLink = it else model.say(R.string.msg_link_blocked) },
                     onTapEmpty = { if (!annotating && !searching) chrome = !chrome },
+                    marker = marker, onMarker = { overlay = Overlay.GO_TO },
                 )
-                PageMarker(model, showChrome) { overlay = Overlay.GO_TO }
+                PageMarker(model, showChrome, marker) { overlay = Overlay.GO_TO }
                 SelectionBar(model, app.speech, onSearch = {
                     searching = true
                     model.find(it)
@@ -506,7 +512,7 @@ private fun ModeHint(tool: Tool, onDone: () -> Unit) {
 
 /** Page number that doubles as a handle for fast scrolling. */
 @Composable
-private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, onClick: () -> Unit) {
+private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: MarkerPlace, onClick: () -> Unit) {
     val vp = model.viewport
     if (model.pageCount < 2 || !vp.isReady) return
     val density = LocalDensity.current
@@ -515,21 +521,19 @@ private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, onClick: (
     if (track <= 0) return
     AnimatedVisibility(visible, Modifier.align(Alignment.TopEnd), fadeIn(), fadeOut()) {
         val at = if (model.pageCount > 1) model.currentPage / (model.pageCount - 1f) else 0f
-        Surface(
+        DisposableEffect(place) { onDispose { place.bounds = null } }
+        // Without a touch handler of its own: see MarkerPlace.
+        Box(
             Modifier.statusBarsPadding().padding(top = BAR_HEIGHT + 12.dp).offset { androidx.compose.ui.unit.IntOffset(0, (track * at).toInt()) }
-                .pointerInput(model) {
-                    var pos = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { pos = track * model.currentPage / (model.pageCount - 1f) },
-                    ) { change, dy ->
-                        change.consume()
-                        pos = (pos + dy).coerceIn(0f, track)
-                        val page = (pos / track * (model.pageCount - 1) + 0.5f).toInt()
-                        if (page != model.currentPage) vp.restore(vp.position().copy(page = page, fraction = 0f))
-                    }
+                .onGloballyPositioned {
+                    place.bounds = it.boundsInRoot()
+                    place.track = track
                 }
-                .clickable(onClickLabel = name, onClick = onClick),
-            RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp), MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.82f),
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    onClick(name) { onClick(); true }
+                }
+                .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.82f), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)),
         ) {
             Text("${model.currentPage + 1}", Modifier.padding(horizontal = 14.dp, vertical = 9.dp), MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
         }
