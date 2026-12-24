@@ -42,7 +42,7 @@ class SourceChar(
 }
 
 /** A line or area drawn on the page. [rectangle] is false for everything slanted or curved. */
-class SourceVector(val box: PRect, val color: Int, val stroked: Boolean, val rectangle: Boolean)
+class SourceVector(val box: PRect, val color: Int, val stroked: Boolean, val rectangle: Boolean, val gradient: Boolean = false)
 
 /** A picture on the page. [load] is called at most once, while the page is being read. */
 class SourceImage(val box: PRect, val load: () -> Picture?)
@@ -74,4 +74,6 @@ class SourcePage(
     val scanned: Boolean = false,
     /** Draws a part of the page as a picture. */
     val render: (PRect) -> Picture? = { null },
+    /** Draws only the colours a part of the page has as its background. */
+    val ground: (PRect) -> Picture? = { null },
 )

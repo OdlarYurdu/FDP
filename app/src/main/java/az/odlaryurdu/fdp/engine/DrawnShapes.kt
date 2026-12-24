@@ -28,6 +28,8 @@ internal class DrawnShapes : QuietDevice() {
 
     private val clips = ArrayList<PRect?>()
     private var masks = 0
+    /** How much a transparent group, and those around it, let through. */
+    private val groups = ArrayList<Float>()
     private val clip get() = clips.lastOrNull()
 
     private fun push(box: PRect?) {
@@ -96,13 +98,20 @@ internal class DrawnShapes : QuietDevice() {
 
     override fun fillPath(path: Path, evenOdd: Boolean, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
         if (masks > 0 || alpha < 0.02f) return
-        val rgb = colorOf(cs, color)
+        val pure = colorOf(cs, color)
         for (figure in figures(path, ctm, close = true)) {
             val box = figure.map { it.box }.reduce(PRect::union)
+            val rgb = (alpha * (groups.lastOrNull() ?: 1f)).let { a -> if (a > 0.98f) pure else over(pure, a, box) }
             // All corners of a rectangle are corners of the box around it.
             val rectangle = figure.all { p -> p.level && (abs(p.x1 - box.x0) < 0.05f || abs(p.x1 - box.x1) < 0.05f) && (abs(p.y1 - box.y0) < 0.05f || abs(p.y1 - box.y1) < 0.05f) }
             add(box, rgb, stroked = false, rectangle = rectangle)
         }
+    }
+
+    /** What is seen where a colour lets the one below shine through. */
+    private fun over(color: Int, alpha: Float, box: PRect): Int {
+        val below = vectors.lastOrNull { !it.stroked && it.rectangle && it.box.x0 <= box.centerX && it.box.x1 >= box.centerX && it.box.y0 <= box.centerY && it.box.y1 >= box.centerY }?.color ?: 0xFFFFFF
+        return listOf(16, 8, 0).fold(0) { sum, k -> sum or (((color shr k and 255) * alpha + (below shr k and 255) * (1 - alpha) + 0.5f).toInt().coerceIn(0, 255) shl k) }
     }
 
     override fun strokePath(path: Path, stroke: StrokeState, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
@@ -155,6 +164,8 @@ internal class DrawnShapes : QuietDevice() {
     override fun clipText(text: Text?, ctm: Matrix?) = push(null)
     override fun clipStrokeText(text: Text?, stroke: StrokeState?, ctm: Matrix?) = push(null)
     override fun clipImageMask(image: Image?, ctm: Matrix?) = push(null)
+    override fun beginGroup(area: Rect?, cs: ColorSpace?, isolated: Boolean, knockout: Boolean, blendmode: Int, alpha: Float) { groups += alpha * (groups.lastOrNull() ?: 1f) }
+    override fun endGroup() { groups.removeLastOrNull() }
     override fun popClip() { clips.removeLastOrNull() }
     override fun beginMask(area: Rect?, luminosity: Boolean, cs: ColorSpace?, backdrop: FloatArray?, cp: Int) {
         push(null)

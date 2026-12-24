@@ -75,4 +75,4 @@ class TableBlock(val left: Float, val columns: List<Float>, val rows: List<Float
 
 /** A strip of the page: one column over the whole width, or several next to each other. */
 class Band(val columns: List<ColumnBlocks>)
-class ColumnBlocks(val left: Float, val right: Float, val blocks: List<Block>)
+class ColumnBlocks(val left: Float, val right: Float, val blocks: List<Block>, val bottom: Float = Float.MAX_VALUE)

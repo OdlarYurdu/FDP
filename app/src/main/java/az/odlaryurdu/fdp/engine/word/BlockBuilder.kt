@@ -51,7 +51,7 @@ internal class BlockBuilder(private val page: PageItems) {
                 val b = part.filter { it.box.centerX >= inner.x }
                 listOf(a to (edges.first to a.maxOf { it.box.x1 }), b to (b.minOf { it.box.x0 } to edges.second))
             }
-        }.map { (p, e) -> ColumnBlocks(e.first, e.second, blocks(p, e.first, e.second, y)) }
+        }.map { (p, e) -> ColumnBlocks(e.first, e.second, blocks(p, e.first, e.second, y), p.maxOf { it.box.y1 }) }
         return above + Band(columns) + bands(items.subList(cut.to, items.size), left, right, inside.maxOf { it.box.y1 })
     }
 
@@ -59,6 +59,7 @@ internal class BlockBuilder(private val page: PageItems) {
     private class Cut(val x: Float, val from: Int, val to: Int, val even: Boolean, val score: Float)
 
     private fun columns(items: List<Item>, left: Float, right: Float): Cut? {
+        titled(items)?.let { return it }
         if (items.size < 6) return null
         val width = right - left
         var best: Cut? = null
@@ -74,6 +75,21 @@ internal class BlockBuilder(private val page: PageItems) {
             x += 3f
         }
         return best
+    }
+
+    /** A large title at the left with a few lines of text at its right side. */
+    private fun titled(items: List<Item>): Cut? {
+        val first = items.indexOfFirst { it is TextItem }
+        val texts = items.drop(max(first, 0)).takeWhile { it is TextItem }.map { (it as TextItem).segment }
+        if (first < 0 || texts.size < 3) return null
+        val big = texts.maxOf { it.size }
+        val n = texts.indexOfLast { it.size == big } + 1
+        val title = texts.filter { it.size == big }
+        val text = texts.filter { it.size < big * 0.8f }
+        val x0 = text.minOfOrNull { it.x0 } ?: return null
+        if (title.size > 3 || text.size < 2 || title.size + text.size != texts.size || n == 0 || text.any { it.x0 - x0 > 2 || it.size != text[0].size } || text.none { it.visible.size > 25 }) return null
+        if (x0 - title.maxOf { it.x1 } < big * 0.6f || title.none { t -> t.box.y1 > text.minOf { it.box.y0 } && t.box.y0 < text.maxOf { it.box.y1 } }) return null
+        return Cut((x0 + title.maxOf { it.x1 }) / 2, first, first + texts.size, false, 1f)
     }
 
     private fun cut(items: List<Item>, start: Int, end: Int, x: Float): Cut? {
@@ -145,6 +161,8 @@ internal class BlockBuilder(private val page: PageItems) {
         }
         val pictures = items.filterIsInstance<PictureItem>()
         val floating = pictures.filter { p -> items.count { it is TextItem && it.box.centerY in p.box.y0..p.box.y1 && !p.box.contains(it) } >= 2 && p.box.width < (right - left) * 0.75f }.toSet()
+        // Room above the text beside a picture counts from the upper edge of the picture.
+        if (y.isNaN() && items.first() in floating) y = items.first().box.y0
         var row = ArrayList<PictureItem>()
         fun flushPictures() {
             if (row.isEmpty()) return
@@ -366,7 +384,9 @@ internal class BlockBuilder(private val page: PageItems) {
             if (next.x0 > first.x0 + size * 0.7f && next.x0 < first.x0 + size * 2.2f && abs(first.x0 - column.left) < 2f && first.x1 >= column.right - size * 2 && column.justified) return false
         }
         // The line had room for the next word: it was ended on purpose.
-        return last.x1 + next.firstWord + room > edge
+        if (last.x1 + next.firstWord + room > edge) return true
+        // Lines are not equally long in ragged text; a sentence that is not over goes on.
+        return last.visible.size > 20 && last.x1 - last.x0 > (edge - last.x0) * 0.6f && Character.isLetter(last.visible.last().c) && Character.isLowerCase(next.visible.first().c)
     }
 
     // ---- List markers -------------------------------------------------------------------------
@@ -378,7 +398,8 @@ internal class BlockBuilder(private val page: PageItems) {
         val first = chars.first()
         val rest = chars.drop(1).firstOrNull { it.c > 32 } ?: return null
         val gap = rest.x0 - first.x1
-        if (first.c in BULLETS && gap > first.size * 0.15f) return Marker(null, NumberFormat.BULLET, String(Character.toChars(symbol(first.c))), "", 1)
+        // An arrow is more often a sign between two words. In front of a list there is a wider gap behind it.
+        if (first.c in BULLETS && gap > first.size * (if (first.c in ARROWS) 0.4f else 0.15f)) return Marker(null, NumberFormat.BULLET, String(Character.toChars(symbol(first.c))), "", 1)
         val head = buildString { for (c in chars.take(9)) appendCodePoint(c.c) }
         val m = NUMBERED.find(head) ?: return null
         val end = m.groupValues[1].length + m.groupValues[2].length + m.groupValues[3].length
@@ -442,7 +463,11 @@ val rightIndent = if (align == Align.CENTER) inset else if (align != Align.RIGHT
 
         val tabs = ArrayList<TabStop>()
         val runs = ArrayList<Inline>()
-        for (p in pictures) runs += PictureRun(p.picture, p.box.width, p.box.height, Float2(p.box.x0 - left, p.box.y0 - first.top))
+        for (p in pictures) {
+            // Text that is indented past the picture, or ends before it, needs not flow around it.
+            val clear = indent + left >= p.box.x1 - 1 || rows.all { it.x1 < p.box.x0 - size * 3 }
+            runs += PictureRun(p.picture, p.box.width, p.box.height, if (clear) Float2(p.box.x0, p.box.y0, behind = true, page = true) else Float2(p.box.x0 - left, p.box.y0 - first.top))
+        }
         val look = first.visible.first()
         val chars = ArrayList<SourceChar?>()
         rows.forEachIndexed { r, row ->
@@ -764,7 +789,8 @@ val rightIndent = if (align == Align.CENTER) inset else if (align != Align.RIGHT
 
         /** Stands for a hyphen at the end of a line until the whole text is known. */
         const val HYPHEN = '\uE0FF'
-        private val BULLETS = "•◦▪▫■□●○‣⁃∙·–—-*➢✓✔►❖➤◆◇".map { it.code }.toSet() + (0xF000..0xF0FF)
+        private val ARROWS = "→➔➜".map { it.code }.toSet()
+        private val BULLETS = "•◦▪▫■□●○‣⁃∙·–—-*➢✓✔►❖➤◆◇".map { it.code }.toSet() + (0xF000..0xF0FF) + ARROWS
         private val NUMBERED = Regex("""^(\(?)(\d{1,3}|[a-zA-Z]|[ivx]{2,5})([.)])""")
         private val ROMAN = listOf("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx")
         /** Letters of the old Symbol and Wingdings fonts, which have no meaning outside of them. */

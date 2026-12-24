@@ -51,7 +51,9 @@ internal object PageReader {
         val fixed = ArrayList<PictureItem>()
 
         val shown = formulas.pictures
-        val drawings = drawings(page, text).filter { d -> shown.none { it.intersects(d) } && formulas.items.none { it.box.intersects(d) } } + shown
+        val charts = Rules.grids(found, page) { false }.filter { Rules.chart(it, found, page) != null }.map { it.box.inset(-1f) } + Rules.openCharts(found, page)
+        val drawn = (drawings(page, text) + charts).filter { d -> shown.none { it.intersects(d) } && formulas.items.none { it.box.intersects(d) } }
+        val drawings = (if (charts.isEmpty()) drawn else merge(drawn)).map { panel(it, page, text, area) }.let { if (it.size > 1) merge(it) else it } + shown
         val pictures = ArrayList<PictureItem>()
         var remaining = text
         for (d in drawings) {
@@ -75,6 +77,11 @@ internal object PageReader {
             if (background || letters > 0 && !drawnOver) fixed += PictureItem(box, picture) else pictures += PictureItem(box, picture)
         }
 
+        val grounds = page.vectors.filter { v ->
+            (v.gradient || !v.stroked && !v.rectangle && !Rules.isWhite(v.color)) && v.box.width * v.box.height > area * 0.3f && drawings.none { it.intersects(v.box) && it.width * it.height > area * 0.2f } &&
+                remaining.any { v.box.contains(it.box.centerX, it.box.centerY) }
+        }
+        merge(grounds.map { it.box }).forEach { b -> b.within(page)?.let { box -> page.ground(box)?.let { fixed += PictureItem(box, it) } } }
         val grids = Rules.grids(found, page) { box -> drawings.any { it.intersects(box) && it.width * it.height > box.width * box.height * 0.2f } }
         val items = ArrayList<Item>()
         val cellTexts = grids.associateWith { LinkedHashMap<GridCell, MutableList<Segment>>() }
@@ -123,7 +130,7 @@ internal object PageReader {
         items += formulas.items
         items += lines(found, page, grids, drawings + formulas.items.map { it.box.inset(-1f) }, remaining)
         val paper = found.fills.lastOrNull { it.box.width > page.width * 0.93f && it.box.height > page.height * 0.93f }?.color?.takeIf { !Rules.isWhite(it) }
-        return PageItems(page.width, page.height, items.sortedBy { it.box.y0 }, found.fills, page.links, fixed, paper)
+        return PageItems(page.width, page.height, items.sortedBy { it.box.y0 }, found.fills.filter { it !in grounds }, page.links, fixed, paper)
     }
 
     private fun PRect.contains(x: Float, y: Float) = x in x0..x1 && y in y0..y1
@@ -332,7 +339,9 @@ internal object PageReader {
         return result.map { r ->
             if (r.parts == 1 || r.chars.any { it.c in 0x590..0x8FF }) r.chars else {
                 // The second letter of a ligature has no width and begins where the next one does.
-                val letters = r.chars.filter { it.c > 32 }.sortedBy { if (it.x1 - it.x0 < 0.01f) it.x0 - it.size * 0.2f else it.x0 }
+                val sorted = r.chars.filter { it.c > 32 }.sortedBy { if (it.x1 - it.x0 < 0.01f) it.x0 - it.size * 0.2f else it.x0 }
+                // The same word printed twice at one place, to look bolder.
+                val letters = sorted.filterIndexed { i, c -> (max(0, i - 3) until i).none { k -> sorted[k].let { it.c == c.c && abs(it.x0 - c.x0) < c.size * 0.17f && abs(it.base - c.base) < c.size * 0.12f && it.size == c.size } } }
                 // Spaces that had only made room for the other letters are dropped.
                 val spaces = r.chars.filter { s -> s.c <= 32 && letters.none { it.x0 < s.x1 - s.size * 0.08f && it.x1 > s.x0 + s.size * 0.08f } }
                 val all = if (spaces.isEmpty()) letters else (letters + spaces).sortedBy { if (it.x1 - it.x0 < 0.01f) it.x0 - it.size * 0.2f else it.x0 }
@@ -465,6 +474,11 @@ internal object PageReader {
         }
     }
 
+    /** The coloured area a chart with its names stands on, when there is no running text on it. */
+    private fun panel(d: PRect, page: SourcePage, text: List<Segment>, area: Float): PRect =
+        page.vectors.filter { f -> !f.stroked && !Rules.isWhite(f.color) && f.box.inset(-1f).let { it.x0 <= d.x0 && it.y0 <= d.y0 && it.x1 >= d.x1 && it.y1 >= d.y1 } && f.box.width * f.box.height < area * 0.75f }
+            .minByOrNull { it.box.width * it.box.height }?.box?.takeIf { b -> d.width * d.height > b.width * b.height * 0.3f && text.none { it.visible.size > 40 && b.contains(it.box.centerX, it.box.centerY) } } ?: d
+
     private val CAPTION = Regex("""^\s*(fig|figure|table|şəkil|cədvəl|tablo|şekil|рис|табл)\b""", RegexOption.IGNORE_CASE)
 
     /** Numbers and names at the axes of a chart are part of it. */
@@ -474,7 +488,7 @@ internal object PageReader {
         // A line at the edge of the running text belongs to it.
         fun running(s: Segment) = s.size > usual * 0.93f && text.count { abs(it.x0 - s.x0) < 1.5f && it.visible.size > 20 } >= 3
         repeat(2) {
-            val reach = box.inset(-9f)
+            val reach = box.inset(-max(9f, usual * 1.3f))
             text.filter { s ->
                 !CAPTION.containsMatchIn(s.text) && !running(s) && s.visible.size <= 40 && s.box.intersects(reach) &&
                     s.box.width < box.width * 0.8f && !(box.x0 <= s.box.x0 && box.x1 >= s.box.x1 && box.y0 <= s.box.y0 && box.y1 >= s.box.y1)

@@ -136,6 +136,46 @@ class ConversionTest {
         assertEquals(rows, word.all("w:tr", table).map { r -> word.all("w:tc", r).map(word::text) })
     }
 
+    /** The lines of a chart look like those of a table. */
+    @Test fun aChartStaysAPicture() {
+        val word = convert(paper {
+            paragraph(first, 57f, 100f)
+            for (r in 0..5) rule(80f, 200f + r * 30, 420f, 200.5f + r * 30)
+            for (c in 0..4) rule(80f + c * 85, 200f, 80.5f + c * 85, 350.5f)
+            listOf(90f, 47f, 118f, 71f).forEachIndexed { i, h ->
+                vectors += SourceVector(PRect(105f + i * 85, 350f - h, 140f + i * 85, 350f), 0xF2545B, stroked = false, rectangle = true)
+                line("${h.toInt()}", 112f + i * 85, 346f - h, 8f)
+                line("Rüb ${i + 1}", 108f + i * 85, 362f, 8f)
+            }
+            paragraph(second, 57f, 420f)
+        })
+        assertEquals(0, word.all("w:tbl").size)
+        assertEquals(1, word.all("w:drawing").size)
+        assertEquals(listOf(first, second), word.paragraphs)
+    }
+
+    @Test fun aWordPrintedTwiceToLookBolderIsReadOnce() {
+        val word = convert(paper {
+            line("Aviasiya", 57f, 100f, 16f)
+            line("Aviasiya", 57.6f, 100f, 16f)
+            paragraph(first, 57f, 130f)
+            line("Uçuşun qeydləri: 1100 və 2233", 57f, 200f)
+        })
+        assertEquals(listOf("Aviasiya", first, "Uçuşun qeydləri: 1100 və 2233"), word.paragraphs)
+    }
+
+    @Test fun arrowsBeginAListOnlyWithAGapBehindThem() {
+        val word = convert(paper {
+            paragraph(first, 57f, 100f)
+            listOf("Qanad", "Quyruq").forEachIndexed { i, s -> line("→", 75f, 180f + i * 15); line(s, 90f, 180f + i * 15) }
+            paragraph(second, 57f, 230f)
+            line("Nümunə: opoepnnt", 57f, 300f)
+            line("→", 57f, 330f); line("opponent.", 65f, 330f)
+        })
+        for (item in listOf("Qanad", "Quyruq")) assertTrue(item, word.has(word.paragraph(item), "w:numPr"))
+        assertTrue(word.paragraphs.toString(), word.paragraphs.any { it.startsWith("→") })
+    }
+
     @Test fun readsTwoColumns() {
         val word = convert(paper {
             for (k in 0..4) paragraph(first, 57f, 100f + k * 100, columns = 40)
@@ -158,6 +198,13 @@ class ConversionTest {
         val footer = word.parts.filterKeys { "footer" in it && it.endsWith(".xml") }.values.joinToString { it.decodeToString() }
         assertTrue(header, "Bort avadanlığı" in header)
         assertTrue(footer, "Səhifə" in footer && " PAGE " in footer)
+    }
+
+    @Test fun pageNumbersMayBeginWithAZero() {
+        val word = convert(*Array(4) { n -> paper { paragraph(if (n % 2 == 0) first else second, 57f, 100f); line("0${n + 1}", 520f, 810f, 9f) } })
+        val footer = word.parts.filterKeys { "footer" in it && it.endsWith(".xml") }.values.joinToString { it.decodeToString() }
+        assertTrue(footer, " PAGE " in footer)
+        assertFalse(word.paragraphs.toString(), word.paragraphs.any { it.startsWith("0") })
     }
 
     @Test fun keepsLinksLinesAndPictures() {

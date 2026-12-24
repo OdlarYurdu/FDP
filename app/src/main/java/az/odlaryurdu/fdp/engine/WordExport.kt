@@ -65,7 +65,7 @@ class WordExport(private val folder: File) : Closeable {
                 bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, lines, shapes,
                 walker.images.map { (box, matrix, image) -> SourceImage(box) { load(image, matrix) } },
                 page.links.orEmpty().mapNotNull { l -> l.uri?.takeIf { l.isExternal }?.let { SourceLink(l.bounds.toPRect(), it) } },
-                walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) },
+                walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) }, ground = { box -> draw(page, box, 1f, box.width * box.height * 0.3f, ::encode) },
             )
             letters += walker.lines.sumOf { l -> l.count { it.c > 32 } }
             pages += PageReader.read(source)
@@ -136,7 +136,7 @@ class WordExport(private val folder: File) : Closeable {
             draw(page, box, scale) { pix ->
                 val s = pix.samples
                 fun mean(k: Int) = (k until s.size step 3).sumOf { s[it].toInt() and 255 } / (s.size / 3)
-                SourceVector(box, (mean(0) shl 16) or (mean(1) shl 8) or mean(2), stroked = false, rectangle = true)
+                SourceVector(box, (mean(0) shl 16) or (mean(1) shl 8) or mean(2), stroked = false, rectangle = true, gradient = true)
             }
         }
         return shades + device.vectors
@@ -162,7 +162,9 @@ class WordExport(private val folder: File) : Closeable {
 
     private fun render(page: Page, box: PRect): Picture? = draw(page, box, min(SCALE, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), ::encode)
 
-    private fun <T> draw(page: Page, box: PRect, scale: Float, use: (Pixmap) -> T): T? {
+    private fun <T> draw(page: Page, box: PRect, scale: Float, use: (Pixmap) -> T): T? = draw(page, box, scale, 0f, use)
+
+    private fun <T> draw(page: Page, box: PRect, scale: Float, least: Float, use: (Pixmap) -> T): T? {
         val x0 = (box.x0 * scale).toInt()
         val y0 = (box.y0 * scale).toInt()
         val w = (box.width * scale).toInt()
@@ -172,7 +174,7 @@ class WordExport(private val folder: File) : Closeable {
         return try {
             pix.clear(255)
             val device = DrawDevice(pix)
-            page.run(device, Matrix(scale, scale), null)
+            if (least == 0f) page.run(device, Matrix(scale, scale), null) else GroundDevice(device, least * scale * scale).let { g -> page.run(g, Matrix(scale, scale), null); g.destroy() }
             device.close()
             device.destroy()
             use(pix)

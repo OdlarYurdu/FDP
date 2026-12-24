@@ -119,7 +119,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
 
     private fun withNumber(block: Block, number: Int): Block {
         if (block !is ParagraphBlock) return block
-        val word = Regex("""(?<!\d)$number(?!\d)""")
+        val word = Regex("""(?<!\d)0*$number(?!\d)""")
         var done = false
         val runs = block.runs.asReversed().flatMap { r ->
             val at = if (!done && r is TextRun) word.findAll(r.text).lastOrNull() else null
@@ -150,7 +150,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
         val footTop = which.minOf { i -> repeated[i].filter { it.box.centerY > p.height / 2 }.minOfOrNull { it.box.y0 } ?: p.height }
         val headBottom = which.maxOf { i -> repeated[i].filter { it.box.centerY < p.height / 2 }.maxOfOrNull { it.box.y1 } ?: 0f }
         // A little room at the bottom keeps the pages apart when Word sets the lines slightly wider.
-        Margins(left, max(top, headBottom + 2f).coerceIn(14f, p.height * 0.4f), right.coerceIn(14f, p.width * 0.4f), min(bottom - 12f, p.height * 0.2f).coerceAtLeast(p.height - footTop + 2f).coerceAtLeast(18f))
+        Margins(left, max(top, headBottom + 2f).coerceIn(14f, p.height * 0.4f), right.coerceIn(14f, p.width * 0.4f), min(bottom - 12f, p.height * 0.2f).coerceAtLeast(min(p.height - footTop + 2f, bottom)).coerceAtLeast(18f))
     }
 
     // ---- Headings -----------------------------------------------------------------------------
@@ -189,9 +189,11 @@ internal class WordDocument(private val pages: List<PageItems>) {
         val result = ArrayList<Section>()
         /** The part of the last page that stayed empty, from 0 to 1. */
         var empty = 0f
-        for ((i, bands) in laidOut.withIndex()) {
+        for ((i, all) in laidOut.withIndex()) {
             val p = pages[i]
             val m = margins.getValue(sizeOf(p))
+            // The editor begins a new page after a column break, so columns with something below them stand in cells.
+            val bands = all.mapIndexed { b, band -> if (b == all.lastIndex) band else beside(band, m.left, p.width - m.right) }
             val height = p.height - m.top - m.bottom
             if (bands.all { b -> b.columns.all { it.blocks.isEmpty() } }) {
                 // An empty page stays one.
@@ -202,7 +204,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
             bands.forEachIndexed { b, band ->
                 val shape = band.columns.mapIndexed { c, col -> ColumnShape(col.right - col.left, band.columns.getOrNull(c + 1)?.let { it.left - col.right } ?: 0f) }
                 val last = result.lastOrNull()
-                var blocks = join(band, b == bands.lastIndex)
+                var blocks = join(band, if (b == bands.lastIndex) p.height - m.bottom else Float.MAX_VALUE)
                 if (blocks.isEmpty()) return@forEachIndexed
                 if (b == 0) blocks = withFixed(p, blocks, paper)
                 val first = blocks.first()
@@ -212,7 +214,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
                 val same = sameSize && last!!.columns.size == shape.size && (shape.size == 1 || last.columns.zip(shape).all { (x, y) -> abs(x.width - y.width) < 12f && abs(x.space - y.space) < 12f })
                 val flows = firstOnPage && last != null && goesOn(last.blocks.lastOrNull(), first)
                 val breaks = firstOnPage && last != null && !flows && (empty > 0.1f || empty > 0.05f && (first is ParagraphBlock && first.heading == 1 || first !is ParagraphBlock || first.runs.any { it is PictureRun }) || first is ParagraphBlock && first.runs.any { it is PictureRun && it.float?.page == true })
-                if (firstOnPage && last != null && !breaks && first is ParagraphBlock) first.before = first.before.coerceIn(first.size * 0.5f, first.size)
+                if (firstOnPage && same && !breaks && first is ParagraphBlock) first.before = first.before.coerceIn(first.size * 0.5f, first.size)
                 if (same) {
                     if (flows) last!!.blocks[last.blocks.lastIndex] = glue(last.blocks.last() as ParagraphBlock, first as ParagraphBlock) else {
                         if (breaks) if (first is ParagraphBlock) first.pageBreak = true else last!!.blocks += ParagraphBlock(emptyList(), size = 1f).also { it.pageBreak = true }
@@ -242,8 +244,25 @@ internal class WordDocument(private val pages: List<PageItems>) {
         return listOf(ParagraphBlock(fixed, size = 1f)) + blocks
     }
 
+    /** Columns that do not flow into each other as cells without borders. */
+    private fun beside(band: Band, left: Float, right: Float): Band {
+        val c = band.columns
+        if (c.size < 2 || c.zipWithNext().any { (a, b) -> b.blocks.isEmpty() || goesOn(a.blocks.lastOrNull(), b.blocks.first()) }) return band
+        val bare = Borders(null, null, null, null)
+        val before = c.minOf { (it.blocks.firstOrNull() as? ParagraphBlock)?.before ?: 0f }
+        val widths = ArrayList<Float>()
+        val cells = ArrayList<Cell>()
+        c.forEachIndexed { i, col ->
+            if (i > 0) { cells += Cell(0, widths.size, 1, 1, emptyList(), null, bare, false); widths += max(1f, col.left - c[i - 1].right) }
+            (col.blocks.firstOrNull() as? ParagraphBlock)?.let { it.before -= before }
+            cells += Cell(0, widths.size, 1, 1, col.blocks, null, bare, false)
+            widths += col.right - col.left
+        }
+        return Band(listOf(ColumnBlocks(left, right, listOf(TableBlock(c[0].left - left, widths, listOf(1f), cells, before, margin = 0f)))))
+    }
+
     /** The columns one after the other, with breaks between them where the text would not flow over by itself. */
-    private fun join(band: Band, atEnd: Boolean): List<Block> {
+    private fun join(band: Band, end: Float): List<Block> {
         val result = ArrayList<Block>()
         band.columns.forEachIndexed { i, c ->
             val first = c.blocks.firstOrNull() ?: return@forEachIndexed
@@ -251,7 +270,9 @@ internal class WordDocument(private val pages: List<PageItems>) {
                 result[result.lastIndex] = glue(result.last() as ParagraphBlock, first as ParagraphBlock)
                 result += c.blocks.drop(1)
             } else {
-                if (i > 0 && !atEnd) result += ColumnBreak
+                val last = result.lastOrNull()
+                // Only text that fills its column to the end flows over by itself.
+                if (i > 0 && !(last is ParagraphBlock && last.runs.any { it is TextRun } && band.columns[i - 1].bottom > end - last.size * 2.5f)) result += ColumnBreak
                 result += c.blocks
             }
         }

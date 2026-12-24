@@ -261,9 +261,15 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
         /** How much of the line there is room for: 1 when all of it fits. */
         fun share(fonts: Shapes): Float {
-            if (!line.isHorizontal || gap(fonts) != null) return 1f
+            if (gap(fonts) != null) return 1f
             val width = chars.sumOf { advance(it, fonts).toDouble() }.toFloat()
             val size = session.pageSize(page)
+            if (!line.isHorizontal) {
+                // Turned text can go on to the edge of the page, but not beyond, or nobody could read or touch it.
+                fun toEdge(at: Float, step: Float, low: Float, high: Float) = if (step > 0.01f) (high - at) / step else if (step < -0.01f) (low - at) / step else Float.MAX_VALUE
+                val along = minOf(toEdge(start.x, line.direction.x, size.x0, size.x1), toEdge(start.y, line.direction.y, size.y0, size.y1)) - line.size * 0.3f
+                return if (along >= width || along <= 0f) 1f else (along / width).coerceAtLeast(0.1f)
+            }
             val column = columnOf(page, block)
             val margin = size.x1 - (blocks(page).flatten().filter { it.isHorizontal && it.text.isNotBlank() }.minOf { it.left } - size.x0)
             val right = when {
