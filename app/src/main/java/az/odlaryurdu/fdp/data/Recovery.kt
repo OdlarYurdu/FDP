@@ -11,8 +11,9 @@ import java.io.IOException
  */
 class Recovery(private val folder: File) {
     /** @property uri empty for a document that has never been saved
-     *  @property protected the document had a password, which the copy lacks */
-    class Found(val uri: String, val title: String, val protected: Boolean, val file: File) {
+     *  @property protected the document had a password, which the copy lacks
+     *  @property bookmarks where they are now, when pages have moved */
+    class Found(val uri: String, val title: String, val protected: Boolean, val bookmarks: List<Bookmark>?, val file: File) {
         val isWord get() = file.extension == WORD
     }
 
@@ -21,9 +22,9 @@ class Recovery(private val folder: File) {
         val file = File(folder, "document.$extension")
 
         /** Call before the copy is written: a copy without a description has lost its name and place. */
-        fun describe(uri: String, title: String, protected: Boolean = false) {
+        fun describe(uri: String, title: String, protected: Boolean = false, bookmarks: List<Bookmark>? = null) {
             val part = File(infoOf(file).path + ".part")
-            part.writeText(JSONObject().put("uri", uri).put("title", title).put("protected", protected).toString())
+            part.writeText(JSONObject().put("uri", uri).put("title", title).put("protected", protected).put("bookmarks", bookmarks?.toJson()).toString())
             if (!part.renameTo(infoOf(file))) throw IOException("The description could not be written")
         }
 
@@ -35,7 +36,7 @@ class Recovery(private val folder: File) {
         /** Takes over work that was found and is open again. */
         fun adopt(found: Found) {
             forget()
-            describe(found.uri, found.title, found.protected)
+            describe(found.uri, found.title, found.protected, found.bookmarks)
             if (found.file.renameTo(file)) infoOf(found.file).delete() else infoOf(file).delete()
         }
 
@@ -44,8 +45,7 @@ class Recovery(private val folder: File) {
             if (!file.exists()) return null
             // Versions up to 1.5.1 had one description for both.
             val info = infoOf(file).takeIf { it.exists() } ?: File(folder, "info.json")
-            aside.mkdirs()
-            val to = generateSequence(1) { it + 1 }.map { File(aside, "$it.${file.extension}") }.first { !it.exists() }
+            val to = free(file.extension)
             // Work without a description is still work.
             runCatching { info.copyTo(infoOf(to), overwrite = true) }
             if (!file.renameTo(to)) {
@@ -70,7 +70,7 @@ class Recovery(private val folder: File) {
     /** A copy whose description is lost or damaged comes back as a new document. */
     private fun read(file: File): Found {
         val info = runCatching { JSONObject(infoOf(file).readText()) }.getOrDefault(JSONObject())
-        return Found(info.optString("uri"), info.optString("title").ifBlank { "FDP.${file.extension}" }, info.optBoolean("protected"), file)
+        return Found(info.optString("uri"), info.optString("title").ifBlank { "FDP.${file.extension}" }, info.optBoolean("protected"), runCatching { info.optJSONArray("bookmarks")?.toBookmarks() }.getOrNull(), file)
     }
 
     /** What earlier runs left behind. Call once, before anything is opened. */
@@ -79,6 +79,20 @@ class Recovery(private val folder: File) {
         File(folder, "info.json").delete()
         // The editor opens on top of the reader, so its document comes last.
         return aside.listFiles().orEmpty().filter { it.extension == "pdf" || it.extension == WORD }.map(::read).sortedBy { it.isWord }
+    }
+
+    /** Offers a copy of [file] at the next start, as a document without a place. */
+    fun keep(file: File, title: String) {
+        val extension = title.substringAfterLast('.').lowercase()
+        if (extension != "pdf" && extension != WORD) return
+        val to = free(extension)
+        infoOf(to).writeText(JSONObject().put("title", title).toString())
+        file.copyTo(to)
+    }
+
+    private fun free(extension: String): File {
+        aside.mkdirs()
+        return generateSequence(1) { it + 1 }.map { File(aside, "$it.$extension") }.first { !it.exists() }
     }
 
     fun discard(found: Found) {

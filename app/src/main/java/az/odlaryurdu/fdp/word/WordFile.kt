@@ -122,8 +122,10 @@ object WordFile {
     /** Refuses files made to fill up the memory. The real sizes count, not the ones the file claims. */
     @Throws(IOException::class)
     fun check(file: File) {
-        val slides = isSlides(file)
-        if (!slides && !isWord(file)) return
+        val word = isWord(file)
+        // The usual parts of both are in it: it opens as a Word document, and then nothing is left out.
+        val slides = !word && isSlides(file)
+        if (!slides && !word) return
         ZipFile(file).use { zip ->
             if (zip.size() > MAX_ENTRIES) throw IOException("Too many parts")
             var total = 0L

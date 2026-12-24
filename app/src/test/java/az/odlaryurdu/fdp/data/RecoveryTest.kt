@@ -65,6 +65,23 @@ class RecoveryTest {
         assertFalse(folder.root.walk().any { it.isFile })
     }
 
+    @Test fun aDocumentThatCouldNotBePutBackIsOffered() {
+        val old = File(folder.root, "x.old").apply { writeText("old") }
+        now.run { keep(old, "A.PDF"); keep(old, "picture.png"); old.delete() }
+        val found = now.find().single()
+        assertEquals(listOf("A.PDF", "", "old"), listOf(found.title, found.uri, found.file.readText()))
+        now.discard(found)
+        assertFalse(folder.root.walk().any { it.isFile })
+    }
+
+    @Test fun bookmarksOfMovedPagesComeAlong() {
+        val marks = listOf(Bookmark(3, "Giriş"), Bookmark(7, "Son"))
+        now.run { reader.file.writeText("marks"); reader.describe("content://b", "B.pdf", bookmarks = marks) }
+        // Taken over once and found once more.
+        now.run { find().single().let { assertEquals(marks, it.bookmarks); reader.adopt(it) } }
+        assertEquals(marks, now.find().single().bookmarks)
+    }
+
     @Test fun workThatCannotBeTakenOverIsOfferedAgain() {
         now.run { reader.file.writeText("marks"); reader.describe("content://b", "B.pdf") }
         now.run {

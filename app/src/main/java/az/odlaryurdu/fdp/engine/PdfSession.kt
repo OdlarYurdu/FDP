@@ -214,12 +214,16 @@ class PdfSession private constructor(
      * @param oled for black paper: draws in colours that suit it, and pictures as they are
      */
     fun draw(index: Int, device: Device, scale: Float, cookie: Cookie?, oled: Boolean = false) {
-        if (oled) onBlack(index, device, scale) { page(index).run(it, Matrix(scale, scale), cookie) } else page(index).run(device, Matrix(scale, scale), cookie)
+        if (oled) onBlack(index, device, scale, whole = true) { page(index).run(it, Matrix(scale, scale), cookie) } else page(index).run(device, Matrix(scale, scale), cookie)
     }
 
-    /** Lets [draw] use colours for black paper on [device]. */
-    internal fun onBlack(index: Int, device: Device, scale: Float, draw: (Device) -> Unit) {
-        val known = oledCache.getOrPut(index) { quietly(OledDevice.Lights()) { page(index).run(it, Matrix(), null); OledDevice.Known(it.found, it.written) } }
+    /**
+     * Lets [draw] use colours for black paper on [device].
+     * @param whole whether the page is drawn, and not something of it whose pictures have other numbers
+     */
+    internal fun onBlack(index: Int, device: Device, scale: Float, whole: Boolean = false, draw: (Device) -> Unit) {
+        val ofPage = oledCache.getOrPut(index) { quietly(OledDevice.Lights()) { page(index).run(it, Matrix(), null); OledDevice.Known(it.found, it.written) } }
+        val known = if (whole) ofPage else OledDevice.Known(ofPage.lights, ofPage.written)
         val size = pageSize(index)
         quietly(OledDevice(device, known, PRect(size.x0 * scale, size.y0 * scale, size.x1 * scale, size.y1 * scale), scale), draw)
     }

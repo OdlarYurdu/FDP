@@ -56,7 +56,8 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
     }
 
     private val units = lines.filter { it.unit >= 0 }.groupBy { it.unit }
-    private val groups: ArrayList<Group> = grouped()
+    private val isCrowded = units.size + pieces.size > MOST * 4
+    private val groups: ArrayList<Group> = if (isCrowded) ArrayList() else grouped()
     private val frames: List<Frame> = pieces.filter { it.kind == PageContent.Kind.PATH && it.box.y0 <= paragraph.cut && it.box.y1 > paragraph.cut && !it.box.isGround }
         .mapNotNull { p -> if (p.box.isBehind) Frame(p, true) else if (p.isPlain) Frame(p, false) else null }
 
@@ -157,7 +158,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
     fun plan(bottom: Float, x0: Float, x1: Float, stretches: Boolean = false): Plan? {
         val own = PRect(minOf(x0, paragraph.left), paragraph.top, maxOf(x1, paragraph.right), paragraph.bottom)
         if (bottom <= paragraph.bottom + 0.05f) return Plan(emptyMap(), emptyMap())
-        if (!content.isClear || groups.size > MOST) return if (isFree(bottom, own)) Plan(emptyMap(), emptyMap()) else null
+        if (!content.isClear || isCrowded || groups.size > MOST) return if (isFree(bottom, own)) Plan(emptyMap(), emptyMap()) else null
         val added = PRect(own.x0, paragraph.bottom, own.x1, bottom)
         if (obstacles.any { it.y0 <= paragraph.cut && it.intersects(added) }) return null
         if (units.values.any { u -> u.first().baseline <= paragraph.baseline + paragraph.size * 0.5f && u.any { it.rect.inset(1f).intersects(added) && it.baseline > paragraph.baseline } }) return null

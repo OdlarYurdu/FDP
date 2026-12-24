@@ -50,6 +50,9 @@ internal class PageContent(page: PDFPage) {
     private val toPdf = toPage.inverted()
     private val pageObject = page.`object`
 
+    /** Drawings read so far. One that draws itself, over and over, must not keep the reader busy for ever. */
+    private var drawings = 0
+
     /** False when the page does something that is not understood here. */
     var isClear = true
         private set
@@ -156,7 +159,7 @@ internal class PageContent(page: PDFPage) {
                         val frame = drawing.numbers("BBox", 4)?.let { (x0, y0, x1, y1) ->
                             PRect.bounding(listOf(PPoint(x0, y0), PPoint(x1, y0), PPoint(x0, y1), PPoint(x1, y1)).map { toPage.apply(within.apply(it)) })
                         } ?: EVERYWHERE
-                        val inner = if (depth < DEEPEST) read(drawing.readStream(), own ?: resources, within, state.clips, depth + 1) else null
+                        val inner = if (depth < DEEPEST && drawings++ < MOST_DRAWINGS) read(drawing.readStream(), own ?: resources, within, state.clips, depth + 1) else null
                         val drawn = inner?.pieces?.map { it.box }?.filter { it.width >= 0 && it.height >= 0 }?.reduceOrNull(PRect::union)
                         // Without resources of its own it is not clear what the names in it mean, so it stays whole.
                         add(Piece(Kind.FORM, from, reader.at, state.ctm, seen(if (drawn == null) frame else frame.within(drawn)), state.clips, form = drawing, inner = inner.takeIf { own != null && drawing.isIndirect }))
@@ -338,5 +341,6 @@ internal class PageContent(page: PDFPage) {
         val EVERYWHERE = PRect(-1e6f, -1e6f, 1e6f, 1e6f)
         val NOWHERE = PRect(0f, 0f, -1f, -1f)
         const val DEEPEST = 4
+        const val MOST_DRAWINGS = 400
     }
 }

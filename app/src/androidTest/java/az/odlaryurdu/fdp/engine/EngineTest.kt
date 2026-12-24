@@ -596,6 +596,27 @@ class EngineTest {
         return File(dir, "drawn${System.nanoTime()}.pdf").also { pdf.save(it.path, ""); pdf.destroy() }
     }
 
+    /** Read without a limit this would be 300⁴ drawings. */
+    @Test fun aDrawingThatDrawsItselfIsReadInTime() {
+        val pdf = PDFDocument()
+        val drawing = pdf.addStream("/X Do ".repeat(300) + "0 0 5 5 re f", pdf.newDictionary().apply {
+            put("Type", pdf.newName("XObject"))
+            put("Subtype", pdf.newName("Form"))
+            put("BBox", Rect(0f, 0f, 595f, 842f))
+        })
+        drawing.put("Resources", pdf.newDictionary().apply { put("XObject", pdf.newDictionary().apply { put("X", drawing) }) })
+        val res = pdf.newDictionary().apply {
+            put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) })
+            put("XObject", pdf.newDictionary().apply { put("X", drawing) })
+        }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, "BT /F1 12 Tf 72 742 Td (Some words) Tj 0 -14 Td (and more below) Tj ET /X Do"))
+        val s = session(File(dir, "loop.pdf").also { pdf.save(it.path, ""); pdf.destroy() })
+        val start = System.nanoTime()
+        val pieces = PageContent(s.pdfPage(0)).pieces { false }
+        assertTrue(System.nanoTime() - start < 10_000_000_000)
+        assertEquals(listOf(PageContent.Kind.TEXT, PageContent.Kind.TEXT, PageContent.Kind.FORM), pieces.map { it.kind })
+    }
+
     private fun PdfSession.lineOf(text: String) = this.text.lines(0).first { text in it.text }
     private fun PdfSession.growParagraph(text: String, more: String) = this.text.paragraph(lineOf(text)).let { this.text.replace(it, it.text + more) }
     private fun PdfSession.isRed(x: Int, y: Int) = pixels(0)[y * 595 + x] and 0xFFFFFF == 0xFF0000
@@ -1639,6 +1660,21 @@ class EngineTest {
         val at = session(File(dir, "scan.pdf").also { pdf.save(it.path, ""); pdf.destroy() }).oled(0)
         assertTrue("paper ${at(20, 20).toString(16)}", OledColors.luminance(at(20, 20)) < 0.01f)
         assertTrue("print ${at(200, 103).toString(16)}", OledColors.luminance(at(200, 103)) > 0.9f)
+    }
+
+    /** On black paper a picture that is dragged over a scan keeps its colours, although the scan itself turns. */
+    @Test fun aPictureOverAScanKeepsItsColours() {
+        val print = Pixmap(ColorSpace.DeviceRGB, 0, 0, 595, 842, false).apply { clear(250) }
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("XObject", pdf.newDictionary().apply { put("Im0", pdf.addImage(com.artifex.mupdf.fitz.Image(print))) }) }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, "q 595 0 0 842 0 0 cm /Im0 Do Q"))
+        val s = session(File(dir, "paper.pdf").also { pdf.save(it.path, ""); pdf.destroy() })
+        assertTrue(OledColors.luminance(s.oled(0)(20, 20)) < 0.01f)
+        val id = s.annotations.addImage(0, jpeg(), PPoint(130f, 120f), 0.1f)
+        val alone = Pixmap(ColorSpace.DeviceBGR, 0, 0, 595, 842, true).apply { clear() }
+        com.artifex.mupdf.fitz.DrawDevice(alone).let { s.annotations.draw(id, it, 1f, oled = true); it.close() }
+        assertEquals(90, alone.pixels[120 * 595 + 130] and 0xFF)
+        assertEquals(90, s.oled(0)(130, 120) and 0xFF)
     }
 
     private fun com.artifex.mupdf.fitz.Path.rect(x0: Int, y0: Int, x1: Int, y1: Int) {

@@ -102,7 +102,7 @@ class SlidesTest {
 
     /** What WhatsApp sends has a number for a name and no extension, and cannot be read again later. */
     @Test fun aDocumentWithoutANameGetsAGoodOne() {
-        val files = DocumentFiles(context)
+        val files = DocumentFiles(context) { _, _ -> }
         val sent = File(context.cacheDir, "share/test").apply { mkdirs() }
         val made = ArrayList<File>()
         try {

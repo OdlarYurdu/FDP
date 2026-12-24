@@ -158,6 +158,8 @@ class ReaderModel(
     private val fromSlides: Boolean,
     /** True for documents that exist only here so far, such as a restored one. */
     private var unsavedBase: Boolean,
+    /** Where the bookmarks are once pages have moved and that is not saved. The list of documents keeps the places in the file. */
+    movedBookmarks: List<Bookmark>?,
     parent: CoroutineScope,
     val settings: Settings,
     private val library: Library,
@@ -288,9 +290,9 @@ class ReaderModel(
 
     class Busy(@param:StringRes val label: Int, val progress: Float?, val cancel: (() -> Unit)?)
 
-    /** The bookmarks once pages have moved and that is not saved. The list of documents keeps the places in the file. */
-    private var movedBookmarks by mutableStateOf<List<Bookmark>?>(null)
-    val bookmarks by derivedStateOf { movedBookmarks ?: library[this.uri.toString()]?.bookmarks.orEmpty() }
+    var movedBookmarks by mutableStateOf(movedBookmarks)
+        private set
+    val bookmarks by derivedStateOf { this.movedBookmarks ?: library[this.uri.toString()]?.bookmarks.orEmpty() }
     val currentPage by derivedStateOf { viewport.currentPage }
 
     init {
@@ -372,14 +374,16 @@ class ReaderModel(
     }
 
     private var sizing: Job? = null
+    /** Sizes that have been read and are not used yet. */
+    private val measured = HashMap<Int, PRect>()
 
     /** What can wait must not hold up the page that everyone is waiting for. */
     private suspend fun firstPageDrawn() = withTimeoutOrNull(2000) { snapshotFlow { renderer.base.isNotEmpty() }.first { it } }
 
     /** Looks at the pages that were only assumed to be like the first one shown, in pieces between which others get their turn. */
     private suspend fun readAllSizes(from: Int) {
-        val sizes = pageSizes.toMutableList()
-        val rest = sizes.indices.filter { abs(it - from) > NEAR }.sortedBy { abs(it - from) }
+        measured.clear()
+        val rest = pageSizes.indices.filter { abs(it - from) > NEAR }.sortedBy { abs(it - from) }
         var done = 0
         var shown = System.nanoTime()
         while (done < rest.size) {
@@ -387,13 +391,15 @@ class ReaderModel(
                 val end = System.nanoTime() + 6_000_000
                 ArrayList<PRect>().also { do it += pageSize(rest[done + it.size]) while (done + it.size < rest.size && System.nanoTime() < end) }
             } ?: return
-            for (size in next) sizes[rest[done++]] = size
+            for (size in next) measured[rest[done++]] = size
             if (done < rest.size && System.nanoTime() - shown < 500_000_000) continue
             shown = System.nanoTime()
+            val sizes = pageSizes.mapIndexed { i, size -> measured[i] ?: size }
+            measured.clear()
             if (sizes != pageSizes) {
                 // The printed areas belong to the pages, however large these are.
                 val keep = printedOf === pageSizes
-                pageSizes = sizes.toList()
+                pageSizes = sizes
                 if (keep) printedOf = pageSizes
                 relayout(null)
             }
@@ -587,6 +593,11 @@ class ReaderModel(
             canRedo = it.second
             isDirty = it.third || unsavedBase
         }
+        // All pages are back in the places that they have in the file.
+        if (!isDirty) movedBookmarks?.let { marks ->
+            movedBookmarks = null
+            setBookmarks(marks)
+        }
         changes++
     }
 
@@ -608,6 +619,7 @@ class ReaderModel(
 
     /** A page can get longer to make room for text. */
     private suspend fun resized(page: Int) {
+        measured.remove(page)
         val size = engine { pageSize(page) } ?: return
         val sizes = pageSizes
         if (page !in sizes.indices || sizes[page] == size) return
@@ -1070,7 +1082,6 @@ class ReaderModel(
         if (keys == old || old.isEmpty()) return
         val marks = bookmarks
         val back = bookmarksOfDeleted.keys.filter { it in keys }
-        if (marks.isEmpty() && back.isEmpty()) return
         val places = keys.withIndex().associate { (i, key) -> key to i }
         val moved = marks.mapNotNull { mark ->
             val key = old.getOrNull(mark.page) ?: return@mapNotNull null
@@ -1289,6 +1300,8 @@ class ReaderModel(
                 password = new
                 unsavedBase = false
                 moveTo(to)
+                // They were known by numbers that the pages of the new file no longer have.
+                bookmarksOfDeleted.clear()
                 loaded(viewport.position())
             } else {
                 engine { saver.markSaved(state) }
@@ -1324,7 +1337,9 @@ class ReaderModel(
     suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
         val source = word
         if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) { source.copyTo(files.shareFile(title)) }
-        files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { if (withoutPassword && isEncrypted) writeProtected(it, Encryption.Remove) else writeTo(it) }
+        // What is printed goes to no other app, so a copy without its password is gone at the next start at the latest.
+        if (withoutPassword) files.newWorkFile("x.pdf").also { if (isEncrypted) writeProtected(it, Encryption.Remove) else writeTo(it) }
+        else files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { writeTo(it) }
     }
 
     /** The session and its state that the last snapshot has. */

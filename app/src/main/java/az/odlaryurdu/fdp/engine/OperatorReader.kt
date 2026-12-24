@@ -73,13 +73,13 @@ internal class OperatorReader(private val bytes: ByteArray) {
     }
 
     private fun skipArray() {
-        pos++
+        var depth = 0
         while (skipSpace() < bytes.size) {
-            if (bytes[pos].toInt() == ']'.code) {
-                pos++
-                return
+            when (bytes[pos].toInt().toChar()) {
+                '[' -> { depth++; pos++ }
+                ']' -> { pos++; if (--depth == 0) return }
+                else -> next()
             }
-            next()
         }
     }
 

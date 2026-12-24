@@ -75,8 +75,8 @@ class WordExport(private val folder: File, private val slides: Boolean = false) 
                     if (seen == null) SourceImage(box) { load(image, matrix) } else if (seen.width < 1 || seen.height < 1) null else SourceImage(seen) { null }
                 },
                 page.links.orEmpty().mapNotNull { l -> l.uri?.takeIf { l.isExternal }?.let { SourceLink(l.bounds.toPRect(), it) } },
-                walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) }, picture = { render(page, it) { to -> SlideDevice(to, 1f, emptyList(), emptyList()) } }, ground = { box -> draw(page, box, 1f, { GroundDevice(it, box.width * box.height * 0.3f) }, ::encode) },
-                backdrop = if (slides || isSlide(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0) && walker.hidden <= walker.shown) { keep, tables -> backdrop(page, keep, tables) } else null,
+                walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) }, picture = { render(page, it) { to -> SlideDevice(to, 1f, emptyList(), emptyList()) } }, ground = { box -> draw(page, box, min(1f, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), { GroundDevice(it, box.width * box.height * 0.3f) }, ::encode) },
+                backdrop = if (lines.size < MOST_LINES && (slides || isSlide(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0) && walker.hidden <= walker.shown)) { keep, tables -> backdrop(page, keep, tables) } else null,
             )
             letters += walker.lines.sumOf { l -> l.count { it.c > 32 } }
             pages += PageReader.read(source)
@@ -304,6 +304,8 @@ class WordExport(private val folder: File, private val slides: Boolean = false) 
         const val SCALE = 200f / 72f
         const val MAX_PIXELS = 6_000_000f
         const val MAX_SHADES = 12
+        /** No slide has as many, and each is compared with all others. */
+        const val MOST_LINES = 1500
         /** The longer side of the picture of a slide. */
         const val SLIDE = 1920f
     }

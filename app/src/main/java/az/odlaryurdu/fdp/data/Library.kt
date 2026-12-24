@@ -9,6 +9,9 @@ import java.io.File
 
 data class Bookmark(val page: Int, val title: String)
 
+fun List<Bookmark>.toJson() = JSONArray(map { JSONObject().put("page", it.page).put("title", it.title) })
+fun JSONArray.toBookmarks() = List(length()) { getJSONObject(it).let { m -> Bookmark(m.getInt("page"), m.getString("title")) } }
+
 /** What is remembered about a document the user has opened. */
 data class LibraryEntry(
     val uri: String,
@@ -86,11 +89,10 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
         put("pageCount", e.pageCount)
         put("pinned", e.pinned)
         put("named", e.named)
-        put("bookmarks", JSONArray(e.bookmarks.map { JSONObject().put("page", it.page).put("title", it.title) }))
+        put("bookmarks", e.bookmarks.toJson())
     }
 
     private fun fromJson(o: JSONObject): LibraryEntry {
-        val marks = o.optJSONArray("bookmarks") ?: JSONArray()
         return LibraryEntry(
             uri = o.getString("uri"),
             title = o.getString("title"),
@@ -101,7 +103,7 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
             pageCount = o.optInt("pageCount"),
             pinned = o.optBoolean("pinned"),
             named = o.optBoolean("named"),
-            bookmarks = List(marks.length()) { marks.getJSONObject(it).let { m -> Bookmark(m.getInt("page"), m.getString("title")) } },
+            bookmarks = o.optJSONArray("bookmarks")?.toBookmarks().orEmpty(),
         )
     }
 

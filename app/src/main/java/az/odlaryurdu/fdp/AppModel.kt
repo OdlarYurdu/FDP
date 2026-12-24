@@ -12,6 +12,7 @@ import androidx.core.net.toFile
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import az.odlaryurdu.fdp.data.Bookmark
 import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
@@ -71,7 +72,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** For all work of the app. What goes wrong unexpectedly, as with a full storage, is told and does not end the app. */
     val scope = CoroutineScope(viewModelScope.coroutineContext + CoroutineExceptionHandler { _, e -> messages.trySend(Message(R.string.msg_failed, e.message ?: e.javaClass.simpleName)) })
     val settings = Settings(app)
-    val files = DocumentFiles(app)
+    private val recovery = Recovery(File(app.filesDir, "recovery"))
+    val files = DocumentFiles(app, recovery::keep)
     private val writer = Mutex()
     val library = Library(File(app.filesDir, "library.json")) { work ->
         scope.launch(Dispatchers.IO + NonCancellable) { writer.withLock { work() } }
@@ -88,7 +90,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var opening by mutableStateOf(false)
         private set
-    private val recovery = Recovery(File(app.filesDir, "recovery"))
     private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
     /** Unsaved work from a run that the system ended, as soon as there is a place to open it. */
     val recovered: Recovery.Found?
@@ -228,9 +229,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Restored work whose password has not been given yet is not lost when something else opens. */
     private fun hasUnsaved() = word?.isDirty == true || reader?.let { it.isDirty && it.phase == ReaderModel.Phase.Ready } == true
 
-    private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false) {
+    private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false, bookmarks: List<Bookmark>? = null) {
         closeReader()
-        reader = ReaderModel(uri, title, work, word, isSlides, unsaved, scope, settings, library, files, fonts, messages, recovery.reader::forget)
+        reader = ReaderModel(uri, title, work, word, isSlides, unsaved, bookmarks, scope, settings, library, files, fonts, messages, recovery.reader::forget)
         screen = Screen.READER
         // Documents that exist only in the app leave the list only when the user deletes them.
         library.trim { files.isOwn(it.uri.toUri()) }.forEach { files.forget(it.uri.toUri()) }
@@ -557,7 +558,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val asPdf = doc.word != null
         store(
             recovery.reader,
-            { if (asPdf) recovery.reader.describe("", doc.title.substringBeforeLast('.') + ".pdf") else recovery.reader.describe(doc.uri.toString(), doc.title) },
+            { if (asPdf) recovery.reader.describe("", doc.title.substringBeforeLast('.') + ".pdf") else recovery.reader.describe(doc.uri.toString(), doc.title, bookmarks = doc.movedBookmarks) },
             doc::snapshot,
         ) { doc === reader && doc.isDirty }
     }
@@ -586,7 +587,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     editWord(uri, r.title, work, unsaved = true, protected = r.protected)
                     recovery.word.adopt(r)
                 } else if (uri != null) {
-                    show(uri, r.title, work, unsaved = true)
+                    show(uri, r.title, work, unsaved = true, bookmarks = r.bookmarks)
                     recovery.reader.adopt(r)
                 } else {
                     // Without a place of its own it gets one in the app.

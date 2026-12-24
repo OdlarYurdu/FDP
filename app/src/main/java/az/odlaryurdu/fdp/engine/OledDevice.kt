@@ -90,7 +90,7 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
 
     override fun fillPath(path: Path, evenOdd: Boolean, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
         val box = if (masks > 0) null else path.getBounds(HAIR, ctm)?.toPRect()
-        if (box != null && alpha > 0.5f && box.width > SIGN * scale && box.height > SIGN * scale) grounds += box to false
+        if (box != null && alpha > 0.5f && box.width > SIGN * scale && box.height > SIGN * scale) stand(box, false)
         recolor(cs, color, cp, { rgb ->
             when {
                 box == null -> rgb
@@ -117,6 +117,12 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
             }
         }
         to.fillText(text, ctm, newCs, new, alpha, cp)
+    }
+
+    private fun stand(box: PRect, isPicture: Boolean) {
+        // Every letter looks through them.
+        if (grounds.size >= MOST_GROUNDS) grounds.subList(0, MOST_GROUNDS / 2).clear()
+        grounds += box to isPicture
     }
 
     private fun isPictureAt(box: PRect) = grounds.lastOrNull { (g, _) -> g.intersects(box) }?.second == true
@@ -173,7 +179,7 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
         }
         if (kind.turns) return turned(box, alpha, kind) { to.fillImage(image, ctm, 1f, cp) }
         val isOnPicture = isPictureAt(box)
-        grounds += box to true
+        stand(box, true)
         if (kind == Picture.STAYS_ON_PAPER && !isOnPicture) screen.fillPath(square, false, ctm, ColorSpace.DeviceRGB, floats(0xFFFFFF), alpha, 0)
         to.fillImage(image, ctm, alpha, cp)
     }
@@ -305,6 +311,7 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
         /** Points: thinner shapes are lines, and shapes smaller than a sign carry nothing. */
         const val LINE = 2.5f
         const val SIGN = 30f
+        const val MOST_GROUNDS = 2000
         /** More light text than this is not looked for. */
         const val MOST = 2000
         const val SAMPLE = 64

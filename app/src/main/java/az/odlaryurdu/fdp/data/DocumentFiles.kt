@@ -27,7 +27,8 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /** Moves documents between the user's storage and the private files the engine works on. */
-class DocumentFiles(private val context: Context) {
+/** @param keep gets the old content of a document that could neither be written nor put back */
+class DocumentFiles(private val context: Context, private val keep: (File, title: String) -> Unit) {
     private val resolver: ContentResolver = context.contentResolver
 
     /** Documents that live in the app: scans, new files and ones received without lasting access. */
@@ -220,7 +221,7 @@ class DocumentFiles(private val context: Context) {
         try {
             pour(from, to)
         } catch (e: Throwable) {
-            if (saved) runCatching { pour(before, to) }
+            if (saved) runCatching { pour(before, to) }.onFailure { runCatching { keep(before, displayName(to)) } }
             throw e
         } finally {
             before.delete()
