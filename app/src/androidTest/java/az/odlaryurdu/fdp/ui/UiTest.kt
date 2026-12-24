@@ -18,6 +18,8 @@ import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.KeyEvent
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
@@ -448,8 +450,9 @@ class UiTest {
             }
             fun button() = find(By.text("${onMain { model.currentPage } + 1}")).visibleBounds
             var at = button()
-            // Further to the right the swipe would belong to Android and go back. The button reaches a little further than it is seen.
-            device.swipe(at.left - 10, at.centerY(), device.displayWidth / 4, at.centerY(), 20)
+            // At the very edge the swipe would belong to Android and go back.
+            val gestures = target.getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.systemGestures()).right
+            device.swipe(minOf(at.centerX(), device.displayWidth - gestures - 12), at.centerY(), device.displayWidth / 4, at.centerY(), 20)
             until("turned from the button") { model.viewport.swipe == 0f && model.currentPage == 5 }
             at = button()
             device.swipe(at.centerX(), at.centerY(), at.centerX(), at.centerY() + device.displayHeight / 4, 40)
