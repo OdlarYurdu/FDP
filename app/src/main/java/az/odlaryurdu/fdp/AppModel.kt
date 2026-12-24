@@ -104,8 +104,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         opening = true
         scope.launch {
+            var made: Uri? = null
             try {
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
+                if (opened.isNew) made = opened.uri
                 // Getting the file can take long, and meanwhile one can go on writing in the open one.
                 if (hasUnsaved()) {
                     opened.workFile.delete()
@@ -144,6 +146,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // The file is gone or access was withdrawn: such an entry is only in the way.
                 val gone = e is FileNotFoundException || e.cause is SecurityException
                 if (gone && library[source.toString()] != null) library.remove(source.toString())
+                // A copy of what cannot be opened is nowhere to be seen, so nobody could delete it.
+                made?.takeIf { library[it.toString()] == null }?.let { files.forget(it) }
             } finally {
                 opening = false
             }
@@ -155,18 +159,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * in the app then; without one the number stays.
      */
     private suspend fun named(opened: DocumentFiles.Opened): DocumentFiles.Opened {
-        if (!files.isOwn(opened.uri)) return opened
+        if (!files.isOwn(opened.uri) || reader?.uri == opened.uri || word?.uri == opened.uri || library[opened.uri.toString()]?.named == true) return opened
         val kind = Names.extension(opened.title)
         val title = when {
             !opened.nameless || opened.better != null -> null
             kind == "pdf" -> withContext(Engine.dispatcher) { runCatching { PdfSession.open(opened.workFile, null, fonts).use { it.info().title } }.getOrNull() }
             else -> withContext(Dispatchers.IO) { Names.officeTitle(opened.workFile) }
         }
-        val name = opened.better?.takeIf { opened.nameless } ?: title?.let(Names::fromTitle)?.let { Names.tidy(it, kind) } ?: opened.title
+        val name = opened.better?.takeIf { opened.nameless } ?: title?.let(Names::fromTitle)?.let { if (kind == null) it else "$it.$kind" } ?: opened.title
         val uri = withContext(Dispatchers.IO) { files.rename(opened.uri, name) } ?: return opened
         if (uri == opened.uri) return opened
         library.move(opened.uri.toString(), uri.toString(), uri.toFile().name)
-        return DocumentFiles.Opened(uri, uri.toFile().name, opened.workFile)
+        return DocumentFiles.Opened(uri, uri.toFile().name, opened.workFile, isNew = opened.isNew)
     }
 
     /** Gives a document that lives in the app another name. */
@@ -176,7 +180,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         scope.launch {
             val title = Names.tidy(name, null).let { if (Names.extension(it) == Names.extension(entry.title)) it else "$it.${entry.title.substringAfterLast('.')}" }
             val to = withContext(Dispatchers.IO) { files.rename(uri, title) }
-            if (to == null) messages.trySend(Message(R.string.msg_failed, entry.title)) else library.move(entry.uri, to.toString(), to.toFile().name)
+            if (to == null) messages.trySend(Message(R.string.msg_failed, entry.title)) else library.move(entry.uri, to.toString(), to.toFile().name, byUser = true)
         }
     }
 

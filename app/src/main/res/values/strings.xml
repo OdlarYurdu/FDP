@@ -344,6 +344,7 @@
     <string name="update_text">FDP %1$s is out (%3$s). You have %2$s. Update now?</string>
     <string name="update_title">Update available</string>
     <string name="update_save_first">Save the open document first</string>
+    <string name="too_heavy">this document is too large for this phone.</string>
     <string name="webview_old">The Android System WebView on this phone is too old for this. Update it in the Play Store.</string>
     <string name="welcome_text">Open a PDF, Word document, presentation, e-book or comic, scan paper, or start with an empty page.</string>
     <string name="welcome_title">Welcome to FDP</string>

@@ -35,8 +35,9 @@ class DocumentFiles(private val context: Context) {
     /**
      * @property nameless whether [title] says nothing about the document
      * @property better a name that does, if one came with it
+     * @property isNew whether a copy in the app's own folder was made just now
      */
-    class Opened(val uri: Uri, val title: String, val workFile: File, val nameless: Boolean = false, val better: String? = null)
+    class Opened(val uri: Uri, val title: String, val workFile: File, val nameless: Boolean = false, val better: String? = null, val isNew: Boolean = false)
 
     /**
      * Copies the document to a private working file. Blocking.
@@ -44,21 +45,25 @@ class DocumentFiles(private val context: Context) {
      */
     @Throws(IOException::class)
     fun open(source: Uri, hint: String? = null): Opened {
-        val given = displayName(source)
-        val copied = newWorkFile(given)
+        // An extension that is added here would make a mere number look like a name.
+        val given = givenName(source)
+        val type = extensionOf(resolver.getType(source))
+        val copied = newWorkFile(Names.tidy(given, type))
         copy(source, copied)
         val name = if (hint != null && Names.saysNothing(given)) hint else given
         val nameless = Names.saysNothing(name)
-        val kind = kindOf(copied)
+        // What it is counts more than what it is said to be. But only that tells one kind of presentation from another.
+        val kind = kindOf(copied).let { if (it == "pptx" && type in SLIDES_TYPES) type else it }
         // Earlier versions called every document without an extension a PDF.
         val wrong = isOwn(source) && kind != null && kind != "pdf" && Names.extension(name) == "pdf"
-        val title = Names.tidy(if (wrong) Names.withoutExtension(name) else name, kind ?: extensionOf(resolver.getType(source)))
+        val title = Names.tidy(if (wrong) Names.withoutExtension(name) else name, kind ?: type)
         // The engine looks at the extension too.
         val work = newWorkFile(title).let { if (it.extension != copied.extension && copied.renameTo(it)) it else copied }
         if (isOwn(source) || keepAccess(source)) return Opened(source, title, work, nameless)
         // Shared by another app for this moment only: without a copy it could never be opened again.
-        val own = sameOwnFile(work) ?: newOwnFile(title).also { work.copyTo(it, overwrite = true) }
-        return Opened(own.toUri(), own.name, work, Names.saysNothing(own.name) || nameless && own.name == title, title.takeUnless { nameless })
+        val known = sameOwnFile(work)
+        val own = known ?: newOwnFile(title).also { write(work, it.toUri()) }
+        return Opened(own.toUri(), own.name, work, Names.saysNothing(own.name) || nameless && known == null, title.takeUnless { nameless }, isNew = known == null)
     }
 
     /** What a file is by its contents, whatever it is called. */
@@ -84,7 +89,7 @@ class DocumentFiles(private val context: Context) {
     fun rename(uri: Uri, title: String): Uri? {
         if (!isOwn(uri)) return null
         val old = uri.toFile()
-        if (title == old.name) return uri
+        if (fileName(title).let { (base, ext) -> base + ext } == old.name) return uri
         val new = newOwnFile(title)
         if (!old.renameTo(new)) return null
         val to = new.toUri()
@@ -118,7 +123,7 @@ class DocumentFiles(private val context: Context) {
 
     /** A free file name in the app's own folder. */
     fun newOwnFile(title: String): File {
-        val (base, ext) = fileName(title.replace(Regex("""[\\:*?"<>|\u0000-\u001f]"""), "_"))
+        val (base, ext) = fileName(title)
         return generateSequence(1) { it + 1 }.map { File(ownDir, base + (if (it == 1) "" else " ($it)") + ext.ifEmpty { ".pdf" }) }.first { !it.exists() }
     }
 
@@ -132,12 +137,14 @@ class DocumentFiles(private val context: Context) {
         return taken || resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
     }
 
-    fun displayName(uri: Uri): String {
+    fun displayName(uri: Uri): String =
+        if (uri.scheme == ContentResolver.SCHEME_FILE) uri.toFile().name else Names.tidy(givenName(uri), extensionOf(resolver.getType(uri)))
+
+    private fun givenName(uri: Uri): String {
         if (uri.scheme == ContentResolver.SCHEME_FILE) return uri.toFile().name
-        val name = runCatching {
+        return runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "FDP"
-        return Names.tidy(name, extensionOf(resolver.getType(uri)))
     }
 
     fun canWrite(uri: Uri): Boolean {
@@ -211,7 +218,13 @@ class DocumentFiles(private val context: Context) {
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     fun saveThumbnail(uri: String, bitmap: Bitmap) {
-        thumbnail(uri).outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, it) }
+        val part = File(thumbDir, "${UUID.randomUUID()}.part")
+        try {
+            // The list may be reading it at this moment.
+            if (part.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, it) }) part.renameTo(thumbnail(uri))
+        } finally {
+            part.delete()
+        }
     }
 
     /**
@@ -286,11 +299,11 @@ class DocumentFiles(private val context: Context) {
 
 /** A name that Android accepts, without and with only its extension. It allows 255 bytes, and many letters take two or three. */
 internal fun fileName(title: String): Pair<String, String> {
-    val clean = title.replace('/', '_')
+    val clean = title.replace(Regex("""[/\u0000-\u001f]"""), "_")
     val ext = Regex("""\.[A-Za-z0-9]{1,8}$""").find(clean)?.value.orEmpty()
     val name = clean.removeSuffix(ext)
-    var end = minOf(name.length, 120)
-    while (name.take(end).toByteArray().size > 200) end--
+    var end = minOf(name.length, 230)
+    while (name.take(end).toByteArray().size > 230) end--
     // Not in the middle of an emoji.
     if (end in 1 until name.length && name[end - 1].isHighSurrogate()) end--
     return name.take(end).ifBlank { "FDP" } to ext

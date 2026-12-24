@@ -252,6 +252,63 @@ class EngineTest {
         assertArrayEquals(wanted, s.pixels(1))
     }
 
+    /** Whatever way the two sheets lie, a mark looks on the new one as if it had been made there. */
+    @Test fun marksKeepTheirShapeOnTurnedPages() {
+        val pen = listOf(PPoint(100f, 200f), PPoint(140f, 260f), PPoint(180f, 210f), PPoint(260f, 230f))
+        fun List<PPoint>.by(x: Float, y: Float) = map { PPoint(it.x + x, it.y + y) }
+        val kinds = mapOf<String, (PdfSession, Int, Float, Float) -> AnnotId>(
+            "pen" to { s, p, x, y -> s.annotations.addInk(p, listOf(pen.by(x, y)), style) },
+            "line" to { s, p, x, y -> s.annotations.addLine(p, PPoint(100f + x, 200f + y), PPoint(200f + x, 200f + y), true, style) },
+            "polygon" to { s, p, x, y -> s.annotations.addPolygon(p, pen.by(x, y), style) },
+            "text" to { s, p, x, y -> s.annotations.addFreeText(p, PPoint(100f + x, 200f + y), "Salam dünya", style) },
+        )
+        for ((name, add) in kinds) for ((from, to) in listOf(0 to 90, 0 to 180, 0 to 270, 90 to 0, 90 to 270, 180 to 90)) {
+            val s = session(textPdf(listOf("one"), listOf("two")))
+            if (from != 0) s.pages.rotate(listOf(0), from)
+            if (to != 0) s.pages.rotate(listOf(1), to)
+            val put = add(s, 1, 60f, 40f)
+            val rect = s.annotations.get(put)!!.rect
+            val wanted = s.pixels(1)
+            s.annotations.delete(put)
+            s.annotations.moveTo(add(s, 0, 0f, 0f), 1, rect)
+            val got = s.pixels(1)
+            // Numbers in the file are rounded, which changes a few edges a little.
+            val other = wanted.indices.count { i -> (0..16 step 8).any { abs((wanted[i] shr it and 255) - (got[i] shr it and 255)) > 60 } }
+            assertTrue("$name $from $to: $other", other < 40)
+        }
+    }
+
+    /** Files of other programs: marks written straight into the list, among links, and comments with answers. */
+    @Test fun marksOfOtherProgramsMoveOnce() {
+        val s = session(textPdf(listOf("one"), listOf("two")))
+        s.edit("Test") { pdf ->
+            fun mark(type: String) = pdf.newDictionary().apply {
+                put("Type", pdf.newName("Annot"))
+                put("Subtype", pdf.newName(type))
+                put("Rect", pdf.newArray().apply { listOf(100f, 100f, 200f, 200f).forEach { push(it) } })
+            }
+            val list = pdf.newArray()
+            list.append(mark("Link"))
+            list.append(mark("Square"))
+            val comment = pdf.addIndirect(mark("Circle"))
+            list.append(comment)
+            list.append(pdf.addIndirect(mark("Text").apply { put("IRT", comment) }))
+            pdf.findPage(0).put("Annots", list)
+            s.reloadPage(0)
+        }
+        fun kinds(page: Int) = s.savedCopy().pdf!!.findPage(page).get("Annots").let { l -> List(l.size()) { l.get(it).get("Subtype").asName() } }
+        val (square, circle) = s.annotations.list(0).let { l -> l.first { it.kind == AnnotKind.SQUARE } to l.first { it.kind == AnnotKind.CIRCLE } }
+        s.annotations.moveTo(square.id, 1, square.rect)
+        assertEquals(listOf("Link", "Circle", "Text"), kinds(0))
+        assertEquals(listOf("Square"), kinds(1))
+        s.annotations.moveTo(circle.id, 1, circle.rect)
+        assertEquals(listOf("Link"), kinds(0))
+        assertEquals(listOf("Square", "Text", "Circle"), kinds(1))
+        s.undo()
+        s.undo()
+        assertEquals(listOf("Link", "Square", "Circle", "Text"), kinds(0))
+    }
+
     @Test fun formulasStaySharpAndCanBeChanged() {
         val square = Formula("\\square", 0f, -200f, 1000f, 1000f, "100 -100 m 900 -100 l 900 700 l 100 700 l h f")
         val s = session(textPdf(listOf("x")))

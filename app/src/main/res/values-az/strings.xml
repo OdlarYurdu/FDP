@@ -343,6 +343,7 @@
     <string name="update_text">FDP %1$s çıxıb (%3$s). Sizdə %2$s versiyası var. İndi yenilənsin?</string>
     <string name="update_title">Yeni versiya var</string>
     <string name="update_save_first">Əvvəlcə açıq sənədi saxlayın</string>
+    <string name="too_heavy">bu sənəd bu telefon üçün çox ağırdır.</string>
     <string name="webview_old">Bu telefondakı Android System WebView bunun üçün köhnədir. Onu Play Store-da yeniləyin.</string>
     <string name="welcome_text">PDF, Word sənədi, təqdimat, elektron kitab və ya komiks açın, kağız skan edin, yaxud boş səhifədən başlayın.</string>
     <string name="welcome_title">FDP-yə xoş gəlmisiniz</string>

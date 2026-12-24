@@ -60,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -209,13 +210,16 @@ private val shownThumbs = LruCache<String, ImageBitmap>(40)
 
 @Composable
 private fun Thumbnail(app: AppModel, e: LibraryEntry, modifier: Modifier) {
-    val key = "${e.uri} ${e.openedAt}"
-    val thumb by produceState(shownThumbs[key], key) {
-        // Of a document just closed the picture may still be on its way.
-        for (wait in longArrayOf(0, 300, 1000, 3000)) {
-            if (value != null) break
-            delay(wait)
-            value = withContext(Dispatchers.IO) { app.files.thumbnail(e.uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }?.also { shownThumbs.put(key, it) }
+    val shown = "${e.uri} ${e.openedAt}"
+    // The first card of the list stays while its document changes, and must not go on showing the picture of the one before.
+    val thumb by key(e.uri) {
+        produceState(shownThumbs[shown], shown) {
+            // Of a document just closed the picture may still be on its way.
+            for (wait in longArrayOf(0, 300, 1000, 3000)) {
+                if (value != null) break
+                delay(wait)
+                value = withContext(Dispatchers.IO) { app.files.thumbnail(e.uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }?.also { shownThumbs.put(shown, it) }
+            }
         }
     }
     val shape = RoundedCornerShape(8.dp)

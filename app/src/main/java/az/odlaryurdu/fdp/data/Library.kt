@@ -20,6 +20,8 @@ data class LibraryEntry(
     val pageCount: Int = 0,
     val bookmarks: List<Bookmark> = emptyList(),
     val pinned: Boolean = false,
+    /** The user has chosen the name. */
+    val named: Boolean = false,
 )
 
 /** Recent documents with reading positions and bookmarks, kept in one small JSON file. */
@@ -37,8 +39,8 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
     }
 
     /** The document has got another name and with it another address. */
-    fun move(from: String, to: String, title: String) {
-        val moved = this[from]?.copy(uri = to, title = title) ?: return
+    fun move(from: String, to: String, title: String, byUser: Boolean = false) {
+        val moved = this[from]?.let { it.copy(uri = to, title = title, named = it.named || byUser) } ?: return
         entries = entries.mapNotNull { if (it.uri == from) moved else it.takeIf { e -> e.uri != to } }
         save()
     }
@@ -81,6 +83,7 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
         put("zoom", e.zoom.toDouble())
         put("pageCount", e.pageCount)
         put("pinned", e.pinned)
+        put("named", e.named)
         put("bookmarks", JSONArray(e.bookmarks.map { JSONObject().put("page", it.page).put("title", it.title) }))
     }
 
@@ -95,6 +98,7 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
             zoom = o.optDouble("zoom", 0.0).toFloat(),
             pageCount = o.optInt("pageCount"),
             pinned = o.optBoolean("pinned"),
+            named = o.optBoolean("named"),
             bookmarks = List(marks.length()) { marks.getJSONObject(it).let { m -> Bookmark(m.getInt("page"), m.getString("title")) } },
         )
     }

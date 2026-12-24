@@ -344,6 +344,8 @@ const drawn = [
   ['Ax(l, e.size), s && (n.style.boxSizing', 'window.fdpChart.tidy(l, e.size), Ax(l, e.size), s && (n.style.boxSizing'],
   ['position: ux(i.position),', 'position: ux(i.position), asked: i.position,'],
   ['y = fy(t), x = ky(e, t) ?? y', 'y = window.fdpChart.soft(fy(t)), x = ky(e, t) ?? y'],
+  // Films are never shown, only their first picture. They would fill the memory for nothing.
+  ['r = Object.entries(a.files).filter(([, m]) => !m.dir);', 'r = Object.entries(a.files).filter(([name, m]) => !m.dir && !window.fdpFilm(name));'],
   // An equation has a picture beside it for programs that cannot write it. An old web view is one.
   ['function _s(e) {\n  var i;', 'function _s(e) {\n  var i;\n  if (!window.fdpMath()) return;'],
 ];

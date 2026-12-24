@@ -28,7 +28,8 @@ function spread(axis, room, across) {
   // Only steps that end at the end of the axis.
   const steps = Math.round((axis.max - axis.min) / axis.interval);
   if (steps * need <= room) return;
-  for (let n = 2; n <= steps; n++) {
+  // Nobody wants a million steps, but a damaged file can ask for them.
+  if (steps < 10000) for (let n = 2; n <= steps; n++) {
     if (steps % n || (steps / n) * need > room) continue;
     axis.interval *= n;
     return;

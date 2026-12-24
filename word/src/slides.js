@@ -28,6 +28,8 @@ window.fdpMath = () => {
   return math;
 };
 
+window.fdpFilm = (name) => /\.(mp4|m4v|mov|avi|wmv|asf|mpe?g|mpg|mkv|webm|3gp|flv|swf|ogv|ogg|mp3|m4a|aac|wav|wma|aiff?|mid|midi)$/i.test(name);
+
 /** Paper has no films. Their first picture stands for them, with the sign that there is more to it. */
 function still(place) {
   for (const film of place.querySelectorAll('video, audio')) {
@@ -88,6 +90,8 @@ async function open() {
     // Whole pixels, as the app is told: the smallest bit more would spill over to another sheet.
     const [width, height] = [Math.round(presentation.width), Math.round(presentation.height)];
     if (!slides.length) throw new Error('No slides');
+    // PowerPoint allows 56 inches at most.
+    if (!(width > 0 && height > 0 && width < 10000 && height < 10000)) throw new Error('Bad size of slides');
     const place = document.getElementById('slides');
     const pictures = new Map();
     const waits = [];

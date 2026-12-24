@@ -6,6 +6,7 @@ import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Image
 import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.PDFAnnotation
+import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Rect
@@ -224,66 +225,94 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     }
 
     /** Moves and scales the annotation from its current rectangle to [target]. */
-    fun setRect(id: AnnotId, target: PRect) = change(id, "Move annotation") { a, info -> place(a, info, target) }
+    fun setRect(id: AnnotId, target: PRect) = change(id, "Move annotation") { a, info -> place(a, Shape(info, a), target) }
 
     /** Moves the annotation into [target] on another page. It stays the same object, with everything that belongs to it. */
     fun moveTo(id: AnnotId, page: Int, target: PRect): AnnotId {
         if (page == id.page || get(id) == null) return id.also { setRect(it, target) }
         return session.edit("Move annotation") { pdf ->
-            val a = checkNotNull(find(session.pdfPage(id.page), id)).`object`
-            val reference = if (a.isIndirect) a else pdf.addIndirect(a)
-            val number = reference.asIndirect()
+            val old = checkNotNull(find(session.pdfPage(id.page), id))
+            // On a page that is turned another way the same numbers in the file mean another shape.
+            val shape = Shape(checkNotNull(get(id)), old)
+            val a = old.`object`
+            val mark = if (a.isIndirect) a else pdf.addIndirect(a)
+            val number = mark.asIndirect()
             val from = pdf.findPage(id.page)
+            val all = from.get(ANNOTS).let { list -> List(list.size()) { list.get(it) } }
+            // Answers to a comment have to be on its page. Its window has its place on the old one; readers make a new one.
+            val moving = linkedSetOf(number)
+            while (moving.addAll(all.filter { it.isIndirect && it.get("IRT").run { isIndirect && asIndirect() in moving } }.map { it.asIndirect() })) Unit
+            val windows = all.filter { it.asIndirect() in moving }.map { it.get("Popup") }.filter { it.isIndirect }.map { it.asIndirect() }
             val rest = pdf.newArray()
-            val popup = a.get("Popup").run { if (isIndirect) asIndirect() else 0 }
-            for (i in 0 until from.get(ANNOTS).size()) {
-                val other = from.get(ANNOTS).get(i)
-                val moves = if (other.isIndirect) other.asIndirect() == number || other.asIndirect() == popup else i == id.index && !a.isIndirect
-                if (!moves) rest.append(other)
+            val answers = ArrayList<PDFObject>()
+            // MuPDF counts neither links nor windows nor fields.
+            var index = -1
+            for (other in all) {
+                if (other.get("Subtype").asName() !in UNCOUNTED) index++
+                val moves = if (other.isIndirect) other.asIndirect() in moving || other.asIndirect() in windows else index == id.index && !a.isIndirect
+                if (!moves) rest.append(other) else if (other.isIndirect && other.asIndirect() in moving && other.asIndirect() != number) answers.add(other)
             }
             from.put(ANNOTS, rest)
-            // The window of a comment has its place on the old page; readers make a new one.
-            reference.delete("Popup")
-            // Its number in the structure of the document belongs to the old page.
-            reference.delete("StructParent")
             val to = pdf.findPage(page)
-            reference.put("P", to)
             val there = pdf.newArray()
-            to.get(ANNOTS).let { old -> for (i in 0 until old.size()) there.append(old.get(i)) }
-            there.append(reference)
+            // Damaged files have one list for several pages.
+            to.get(ANNOTS).let { list -> for (i in 0 until list.size()) list.get(i).let { if (!it.isIndirect || it.asIndirect() !in moving) there.append(it) } }
+            answers.add(mark)
+            for (one in answers) {
+                one.delete("Popup")
+                // Its number in the structure of the document belongs to the old page.
+                one.delete("StructParent")
+                one.put("P", to)
+                there.append(one)
+            }
             to.put(ANNOTS, there)
+            if (shape.info.kind == AnnotKind.FREE_TEXT) mark.let {
+                val turn = Math.floorMod(it.get(ROTATE).turn() - from.getInheritable(ROTATE).turn() + to.getInheritable(ROTATE).turn(), 360)
+                if (turn == 0) it.delete(ROTATE) else it.put(ROTATE, turn)
+            }
             session.reloadPage(id.page)
             session.reloadPage(page)
             val moved = AnnotId(page, number, there.size() - 1)
-            val info = checkNotNull(get(moved))
             val annotation = checkNotNull(find(session.pdfPage(page), moved))
             annotation.modificationDate = Date()
-            place(annotation, info, target)
+            place(annotation, shape, target)
             annotation.update()
             session.pageChanged(page)
-            info.id
+            checkNotNull(get(moved)).id
         }
     }
+
+    private fun PDFObject.turn() = if (isNumber) asInteger() else 0
 
     /** Draws only this annotation, as large as the page is with [scale]. */
     internal fun draw(id: AnnotId, device: Device, scale: Float) {
         find(session.pdfPage(id.page), id)?.run(device, Matrix(scale, scale), null)
     }
 
-    private fun place(a: PDFAnnotation, info: AnnotInfo, target: PRect) {
+    /** Where an annotation and its points are, as one sees it. */
+    private class Shape(val info: AnnotInfo, a: PDFAnnotation) {
+        val line = if (info.kind == AnnotKind.LINE) a.line else null
+        val ink = if (info.kind == AnnotKind.INK) a.inkList else null
+        val vertices = if (info.kind == AnnotKind.POLYGON || info.kind == AnnotKind.POLYLINE) a.vertices else null
+        val quads = if (info.kind == AnnotKind.REDACT && a.quadPointCount > 0) a.quadPoints.map { it.toPQuad().bounds } else null
+    }
+
+    private fun place(a: PDFAnnotation, shape: Shape, target: PRect) {
+        val info = shape.info
         val from = info.rect
         val sx = if (from.width > 0.01f) target.width / from.width else 1f
         val sy = if (from.height > 0.01f) target.height / from.height else 1f
         fun map(p: Point) = Point(target.x0 + (p.x - from.x0) * sx, target.y0 + (p.y - from.y0) * sy)
         when (info.kind) {
-            AnnotKind.LINE -> a.line.let { a.setLine(map(it[0]), map(it[1])) }
-            AnnotKind.INK -> a.setInkList(a.inkList.map { s -> s.map(::map).toTypedArray() }.toTypedArray())
-            AnnotKind.POLYGON, AnnotKind.POLYLINE -> a.vertices = a.vertices.map(::map).toTypedArray()
+            AnnotKind.LINE -> shape.line?.let { a.setLine(map(it[0]), map(it[1])) }
+            AnnotKind.INK -> shape.ink?.let { strokes -> a.setInkList(strokes.map { s -> s.map(::map).toTypedArray() }.toTypedArray()) }
+            AnnotKind.POLYGON, AnnotKind.POLYLINE -> shape.vertices?.let { a.vertices = it.map(::map).toTypedArray() }
             AnnotKind.REDACT -> {
-                if (a.quadPointCount > 0) {
-                    a.setQuadPoints(a.quadPoints.map { q ->
-                        val r = q.toPQuad().bounds
-                        com.artifex.mupdf.fitz.Quad(Rect(map(Point(r.x0, r.y0)).x, map(Point(r.x0, r.y0)).y, map(Point(r.x1, r.y1)).x, map(Point(r.x1, r.y1)).y))
+                shape.quads?.let { quads ->
+                    a.setQuadPoints(quads.map { r ->
+                        val p = map(Point(r.x0, r.y0))
+                        val q = map(Point(r.x1, r.y1))
+                        com.artifex.mupdf.fitz.Quad(Rect(p.x, p.y, q.x, q.y))
                     }.toTypedArray())
                 }
                 a.rect = target.toFitz()
@@ -467,6 +496,8 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     private companion object {
         const val NOTE_SIZE = 20f
         const val ANNOTS = "Annots"
+        const val ROTATE = "Rotate"
+        val UNCOUNTED = setOf("Link", "Popup", "Widget")
         const val APPEARANCE = "AP"
         const val FORMULA = "FDPFormula"
         const val BLACK = 0xFF000000.toInt()

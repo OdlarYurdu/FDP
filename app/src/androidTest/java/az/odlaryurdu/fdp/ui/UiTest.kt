@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -1014,7 +1015,11 @@ class UiTest {
         val size = onMain { model.selectedAnnot!!.rect.width }
         // Held at the lower edge, the pages move on under it.
         val low = Offset(page.exactCenterX(), page.top + onMain { model.viewport.run { height - bottomInset } } - 20)
-        carry(listOf(middle(), Offset(low.x, page.exactCenterY()), low), "44-carried") { model.carried?.page == 3 && model.carried?.picture != null }
+        carry(listOf(middle(), Offset(low.x, page.exactCenterY()), low), "44-carried") {
+            // Around the mark nothing is drawn, or it would cover the text on its way.
+            model.carried?.picture?.let { assertEquals(0, it.image.asAndroidBitmap().getPixel(0, 0)) }
+            model.carried?.page == 3 && model.carried?.picture != null
+        }
         until("on another page") { model.carried == null && model.selectedAnnot?.id?.page?.let { it >= 3 } == true }
         val there = onMain { model.selectedAnnot!!.id.page }
         assertEquals(listOf(there), pages())
@@ -1101,6 +1106,12 @@ class UiTest {
         shot("49-renamed")
         click(name)
         until("opened under its new name") { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.title == "Laboratoriya işi 2.pdf" } == true }
+        press(R.string.back)
+        until("home") { app.screen == Screen.HOME }
+        onMain { app.library.entries.forEach(app::remove) }
+        // WhatsApp gives a number in place of the name, but the document knows how it is called.
+        open(demoFile("teqdimat.pptx"), "DOC-20250409-WA0009.pptx", SLIDES_TYPES.getValue("pptx"))
+        assertEquals("Uçuş aparatları: 2026-cı il.pptx", onMain { model.title })
     }
 
     @Test fun signsAndRecognizesText() {

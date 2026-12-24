@@ -495,7 +495,7 @@ private class PageGestures(
         var picture: MarkPicture? = null
         var goal: Pair<Int, PRect>? = null
         fun follow() {
-            goal = if (corner == null) placeAt(finger + middle, a.rect) else a.id.page to resized(a.rect, corner, (finger - down.position) / (vp.scale * box.factor), keepRatio)
+            goal = if (corner == null) placeAt(finger + middle, a) else a.id.page to resized(a.rect, corner, (finger - down.position) / (vp.scale * box.factor), keepRatio)
             goal?.let { (page, rect) -> model.carried = CarriedMark(page, rect, picture) }
         }
         val edges = Edges(down.position)
@@ -524,19 +524,22 @@ private class PageGestures(
         return true
     }
 
-    /** The page nearest to [middle] on the screen, and the place there for something as large as [size]. */
-    private fun placeAt(middle: Offset, size: PRect): Pair<Int, PRect>? {
+    /** The page nearest to [middle] on the screen, and the place there for the mark [a]. */
+    private fun placeAt(middle: Offset, a: AnnotInfo): Pair<Int, PRect>? {
         fun away(box: PageBox): Float {
             val r = vp.toScreen(box, box.crop)
             return hypot(maxOf(r.x0 - middle.x, middle.x - r.x1, 0f), maxOf(r.y0 - middle.y, middle.y - r.y1, 0f))
         }
         val box = vp.visibleBoxes().minByOrNull(::away) ?: return null
         // On a smaller page it has to become smaller too.
-        val k = minOf(1f, box.crop.width / max(size.width, 1f), box.crop.height / max(size.height, 1f))
+        val sheet = model.pageSizes.getOrNull(box.page) ?: box.crop
+        val k = if (box.page == a.id.page) 1f else minOf(1f, sheet.width / max(a.rect.width, 1f), sheet.height / max(a.rect.height, 1f))
         val at = vp.toPage(box, middle.x, middle.y)
-        val w = size.width * k
-        val h = size.height * k
-        return box.page to PRect(at.x - w / 2, at.y - h / 2, at.x + w / 2, at.y + h / 2).coerceInside(box.crop)
+        val w = a.rect.width * k
+        val h = a.rect.height * k
+        val place = PRect(at.x - w / 2, at.y - h / 2, at.x + w / 2, at.y + h / 2)
+        val room = listOf(box.crop, sheet).firstOrNull { w <= it.width && h <= it.height }
+        return box.page to if (room != null) place.coerceInside(room) else place
     }
 
     /** Moves the pages on while a finger with a mark, first at [start], is held at an edge of the screen. */

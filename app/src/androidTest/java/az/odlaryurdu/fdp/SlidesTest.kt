@@ -20,6 +20,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class SlidesTest {
@@ -56,6 +59,21 @@ class SlidesTest {
         val whole = asset("teqdimat.pptx").readBytes()
         val damaged = File(context.cacheDir, "damaged.pptx").apply { writeBytes(whole.copyOf(whole.size / 2)) }
         assertThrows(IOException::class.java) { runBlocking { withTimeout(60_000) { WordToPdf.convertSlides(context, damaged, File(context.cacheDir, "damaged.pdf")) } } }
+    }
+
+    /** A slide without end is no reason for the app to end. */
+    @Test fun aPresentationWithImpossibleSlidesIsRefused() {
+        val bad = File(context.cacheDir, "endless.pptx")
+        ZipFile(asset("teqdimat.pptx")).use { zip ->
+            ZipOutputStream(bad.outputStream()).use { out ->
+                for (entry in zip.entries()) {
+                    out.putNextEntry(ZipEntry(entry.name))
+                    val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    out.write(if (entry.name == "ppt/presentation.xml") bytes.decodeToString().replace(Regex("""(<p:sldSz[^>]*\scx=")\d+"""), "\$11e999").also { assertTrue("1e999" in it) }.encodeToByteArray() else bytes)
+                }
+            }
+        }
+        assertThrows(IOException::class.java) { runBlocking { withTimeout(60_000) { WordToPdf.convertSlides(context, bad, File(context.cacheDir, "endless.pdf")) } } }
     }
 
     /** What WhatsApp sends has a number for a name and no extension, and cannot be read again later. */

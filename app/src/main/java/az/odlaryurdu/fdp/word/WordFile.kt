@@ -11,12 +11,12 @@ import java.util.zip.ZipOutputStream
 
 const val DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-/** Presentations by their extensions. They differ only in what PowerPoint does first; macros never run here. */
+/** Presentations by their extensions. They differ only in what PowerPoint does first; macros never run here. Android writes all types in small letters. */
 val SLIDES_TYPES = mapOf(
     "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "ppsx" to "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
-    "pptm" to "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
-    "ppsm" to "application/vnd.ms-powerpoint.slideshow.macroEnabled.12",
+    "pptm" to "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+    "ppsm" to "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
 )
 
 /** The first [size] bytes, or all if there are fewer. */
@@ -34,6 +34,9 @@ object WordFile {
     private const val MAX_XML = 80L * 1024 * 1024
     private const val MAX_ENTRIES = 20_000
     private const val MAIN = "word/document.xml"
+
+    /** Films in presentations are not unpacked, see word/src/slides.js. */
+    private val FILM = Regex("""(?i)ppt/media/.*\.(mp4|m4v|mov|avi|wmv|asf|mpe?g|mpg|mkv|webm|3gp|flv|swf|ogv|ogg|mp3|m4a|aac|wav|wma|aiff?|mid|midi)""")
 
     /** A document protected with a password is not a ZIP file but an old compound file. */
     private val COMPOUND = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte())
@@ -119,12 +122,14 @@ object WordFile {
     /** Refuses files made to fill up the memory. The real sizes count, not the ones the file claims. */
     @Throws(IOException::class)
     fun check(file: File) {
-        if (!isWord(file) && !isSlides(file)) return
+        val slides = isSlides(file)
+        if (!slides && !isWord(file)) return
         ZipFile(file).use { zip ->
             if (zip.size() > MAX_ENTRIES) throw IOException("Too many parts")
             var total = 0L
             val buffer = ByteArray(1 shl 16)
             for (entry in zip.entries()) {
+                if (slides && FILM.matches(entry.name)) continue
                 var size = 0L
                 zip.getInputStream(entry).use { input ->
                     while (true) {

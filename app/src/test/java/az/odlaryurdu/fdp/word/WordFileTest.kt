@@ -73,6 +73,15 @@ class WordFileTest {
         assertFalse(WordFile.isSlides(folder.newFile()))
     }
 
+    @Test fun knowsOldAndProtectedDocuments() {
+        val old = folder.newFile().apply { writeBytes(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(), 1, 2)) }
+        assertTrue(WordFile.isCompound(old))
+        assertTrue(WordFile.isEncrypted(old, "Hesabat.DOCX"))
+        assertFalse(WordFile.isEncrypted(old, "Hesabat.doc"))
+        assertFalse(WordFile.isSlides(old) || WordFile.isWord(old))
+        assertFalse(WordFile.isCompound(folder.newFile()))
+    }
+
     /** A few hundred kilobytes that would unpack to more than the memory of a phone. */
     @Test fun refusesAZipBomb() {
         val zeros = ByteArray(1 shl 20)
@@ -81,6 +90,8 @@ class WordFileTest {
         assertThrows(IOException::class.java) { WordFile.check(file) }
         val slides = zip("ppt/presentation.xml" to { it.write(1) }, "ppt/slides/slide1.xml" to { z -> repeat(100) { z.write(zeros) } })
         assertThrows(IOException::class.java) { WordFile.check(slides) }
+        // A film may be as long as it likes, for nobody unpacks it.
+        WordFile.check(zip("ppt/presentation.xml" to { it.write(1) }, "ppt/media/media1.MP4" to { z -> repeat(450) { z.write(zeros) } }))
         val pictures = zip("word/document.xml" to { it.write(1) }, "word/media/a.bmp" to { z -> repeat(450) { z.write(zeros) } })
         assertThrows(IOException::class.java) { WordFile.check(pictures) }
     }

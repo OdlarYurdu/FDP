@@ -10,6 +10,7 @@ import az.odlaryurdu.fdp.web.OfflinePage
 import com.artifex.mupdf.fitz.PDFDocument
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -23,6 +24,7 @@ class WordPasswordException : IOException()
 object WordToPdf {
     private const val TIMEOUT = 120_000L
     private const val PX_PER_INCH = 96f
+    private const val MAX_SIDE = 20_000
 
     suspend fun convert(context: Context, source: File, target: File, password: String? = null) =
         convert(context, target) { on -> WordPage(context, source, printing = true, author = "", password = password, on = on) }
@@ -33,10 +35,18 @@ object WordToPdf {
         val sizes = CompletableDeferred<List<Pair<Int, Int>>>()
         val page = open { event, value ->
             when (event) {
-                "print" -> sizes.complete((value as JSONArray).let { a -> List(a.length()) { a.getJSONArray(it).let { p -> p.getInt(0) to p.getInt(1) } } })
+                "print" -> try {
+                    val all = value as JSONArray
+                    val list = List(all.length()) { all.getJSONArray(it).let { p -> p.getInt(0) to p.getInt(1) } }
+                    if (list.any { (w, h) -> w !in 1..MAX_SIDE || h !in 1..MAX_SIDE }) throw IOException("Bad size of pages")
+                    sizes.complete(list)
+                } catch (e: Exception) {
+                    // Whatever a document has made of the page, it must not take the app with it.
+                    sizes.completeExceptionally(IOException(e))
+                }
                 "password" -> sizes.completeExceptionally(WordPasswordException())
                 "error" -> sizes.completeExceptionally(IOException(value.toString()))
-                "gone" -> sizes.completeExceptionally(IOException(context.getString(R.string.webview_old)))
+                "gone" -> sizes.completeExceptionally(IOException(context.getString(R.string.too_heavy)))
             }
         }
         try {
@@ -46,6 +56,8 @@ object WordToPdf {
             val pages = withTimeout(TIMEOUT) { sizes.await() }
             if (pages.isEmpty()) throw IOException("No pages")
             print(page, pages, target)
+        } catch (e: TimeoutCancellationException) {
+            throw IOException(context.getString(R.string.too_heavy), e)
         } finally {
             page.close()
         }

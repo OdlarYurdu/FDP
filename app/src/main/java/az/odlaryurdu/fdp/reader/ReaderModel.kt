@@ -522,7 +522,10 @@ class ReaderModel(
             if (result == null) {
                 // What was not added must not stay on the screen either.
                 pending = pending.filter { it.page != page }
-                carried = null
+                if (carried != null) {
+                    carried = null
+                    selectedAnnot = null
+                }
                 return@launch
             }
             if (page == null) structureChanged()
@@ -567,6 +570,7 @@ class ReaderModel(
         pageInfo.clear()
         selection = null
         selectedAnnot = null
+        carried = null
         polygon = null
         pending = emptyList()
     }
@@ -732,6 +736,7 @@ class ReaderModel(
         val visible = viewport.visibleBoxes().firstOrNull { it.page == page }?.let { viewport.visiblePart(it, clear = true) } ?: pageSizes.getOrNull(page) ?: return
         choose(Tool.VIEW)
         edit(page, after = { made: AnnotInfo? ->
+            carried = null
             selectedAnnot = made
             // On a full page it may have found its place further down.
             if (made != null && !viewport.isVisible(page, made.rect)) goTo(page, made.rect, jump = false)
@@ -741,6 +746,8 @@ class ReaderModel(
     // ---- Existing annotations -----------------------------------------------------------------
 
     fun select(id: AnnotId) {
+        // Whatever is still on its way to its place is another one.
+        carried = null
         scope.launch { selectedAnnot = engine { annotations.get(id) } }
     }
 
@@ -750,10 +757,20 @@ class ReaderModel(
 
     /** Puts the selected mark into [to] on [page], which can be another one than it was on. */
     fun moveSelected(page: Int, to: PRect) {
-        val a = selectedAnnot ?: return
+        val a = selectedAnnot
+        if (a == null) {
+            carried = null
+            return
+        }
         carried = CarriedMark(page, to, carried?.picture, revision(page) + 1)
-        selectedAnnot = a.copy(id = a.id.copy(page = page), rect = to)
-        edit(page, too = a.id.page.takeIf { it != page }, after = { id: AnnotId -> if (selectedAnnot != null) select(id) }) { annotations.moveTo(a.id, page, to) }
+        // One without a number of its own cannot be found before it has got one.
+        val known = a.id.objectNumber != 0 || a.id.page == page
+        val chosen = a.copy(id = a.id.copy(page = page), rect = to).takeIf { known }
+        selectedAnnot = chosen
+        edit(page, too = a.id.page.takeIf { it != page }, after = { id: AnnotId ->
+            // Unless something else has been chosen or done meanwhile.
+            if (selectedAnnot === chosen) scope.launch { engine { annotations.get(id) }.let { if (selectedAnnot === chosen) selectedAnnot = it } }
+        }) { annotations.moveTo(a.id, page, to) }
     }
 
     /** Makes a picture of the mark for the time that it is on its way. */
@@ -810,7 +827,10 @@ class ReaderModel(
             val hit = if (canAnnotate) engine { annotations.hitTest(page, at, slop) } else null
             val link = info?.links?.filter { it.rect.inset(-slop / 2).contains(at) }?.minByOrNull { it.rect.width * it.rect.height }
             when {
-                hit != null && hit.kind != AnnotKind.OTHER -> selectedAnnot = hit
+                hit != null && hit.kind != AnnotKind.OTHER -> {
+                    carried = null
+                    selectedAnnot = hit
+                }
                 selectedAnnot != null -> selectedAnnot = null
                 link != null -> when (val t = link.target) {
                     is LinkTarget.Internal -> goTo(t.page, t.y?.let { PRect(0f, it, 1f, it + 1f) })
