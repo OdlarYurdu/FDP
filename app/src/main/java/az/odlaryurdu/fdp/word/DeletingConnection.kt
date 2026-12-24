@@ -8,21 +8,22 @@ import android.view.inputmethod.InputConnectionWrapper
 /**
  * Between the keyboard and the editor. When their delete key takes away selected text, keyboards put nothing in its
  * place or delete as many letters as were selected. The web view changes the page by itself then, or does nothing, and
- * the editor is not asked. Here both become a press of the delete key, which the editor understands.
+ * the editor is not asked. Here both become a press of the delete key, which the editor understands. A word that is
+ * written over [several][WordPage.several] paragraphs or cells does not begin either as long as they are selected.
  */
-internal class DeletingConnection(to: InputConnection) : InputConnectionWrapper(to, false) {
+internal class DeletingConnection(to: InputConnection, private val page: WordPage) : InputConnectionWrapper(to, false) {
 
     /** Whether a word is being written that is not finished yet: nothing in its place takes away that word only. */
     private var writing = false
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        if (!writing && deletesSelected(text)) return true
+        if (!writing && deletesSelected(text) && text.isNullOrEmpty()) return true
         writing = !text.isNullOrEmpty()
         return super.setComposingText(text, newCursorPosition)
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        if (!writing && deletesSelected(text)) return true
+        if (!writing && deletesSelected(text) && text.isNullOrEmpty()) return true
         writing = false
         return super.commitText(text, newCursorPosition)
     }
@@ -47,7 +48,11 @@ internal class DeletingConnection(to: InputConnection) : InputConnectionWrapper(
         return pressDelete()
     }
 
-    private fun deletesSelected(text: CharSequence?) = text.isNullOrEmpty() && !getSelectedText(0).isNullOrEmpty() && pressDelete()
+    private fun deletesSelected(text: CharSequence?) = (text.isNullOrEmpty() || page.several) && !getSelectedText(0).isNullOrEmpty() && pressDelete()
 
-    private fun pressDelete() = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { sendKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_DEL)) }.all { it }
+    private fun pressDelete(): Boolean {
+        // The page tells it a moment later, and the next letter must not be taken for the first one.
+        page.several = false
+        return listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { sendKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_DEL)) }.all { it }
+    }
 }

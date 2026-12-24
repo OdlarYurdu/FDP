@@ -86,6 +86,7 @@ function postState() {
   else look = Object.fromEntries(['on', ...VALUES].map((id) => [id, state[id]]));
   state.table = all['table-delete']?.disabled === false;
   state.selected = toolbar.getSnapshot().context?.selectionEmpty === false;
+  state.several = !!editor?.view && isWide(editor.state.selection);
   touch?.update();
   post('state', state);
 }

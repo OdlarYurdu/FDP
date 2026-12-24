@@ -71,6 +71,11 @@ export function guardDeleting(editor) {
   editor.registerPlugin(new Plugin({
     props: {
       handleDOMEvents: {
+        // A keyboard can select and press a key at once, before the editor has heard of the selection.
+        keydown(view, event) {
+          if (/^(Backspace|Delete|Enter)$/.test(event.key) && !view.composing) view.domObserver.flush();
+          return false;
+        },
         beforeinput(view, event) {
           const type = event.inputType ?? '';
           if (!event.cancelable || view.composing) return false;
