@@ -61,7 +61,7 @@ function postState() {
   for (const id of VALUES) state[id] = all[id]?.value ?? null;
   // The look of a word is known only when the word is finished. Until then it is the one it was begun with.
   // A word that the keyboard has only taken up looks as it does.
-  const { editor } = touch ?? {};
+  const editor = touch?.editor;
   if (look && editor?.view?.composing && editor.fdpLooks?.busy()) Object.assign(state, look);
   else look = Object.fromEntries(['on', ...VALUES].map((id) => [id, state[id]]));
   state.table = all['table-delete']?.disabled === false;
@@ -72,9 +72,9 @@ function postState() {
 
 /** Bold and the like in the middle of a word, without a word to the keyboard. */
 function toggleInWord(id) {
-  const { editor } = touch;
+  const editor = touch?.editor;
   const mark = { bold: 'bold', italic: 'italic', underline: 'underline', strikethrough: 'strike' }[id];
-  if (!mark || !editor.view.composing || !look) return false;
+  if (!mark || !editor?.view?.composing || !look) return false;
   const on = look.on.includes(id);
   if (!editor.fdpLooks?.toggle(editor, mark, on)) return false;
   look.on = on ? look.on.filter((l) => l !== id) : [...look.on, id];
