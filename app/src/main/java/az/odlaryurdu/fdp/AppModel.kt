@@ -111,12 +111,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         val pdf = files.newWorkFile("x.pdf")
                         withContext(Dispatchers.IO) { WordFile.check(work); WordFile.useUsualNames(work) }
                         val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
-                        if (withContext(Dispatchers.IO) { known.exists() }) {
-                            withContext(Dispatchers.IO) {
-                                known.copyTo(pdf)
-                                known.setLastModified(System.currentTimeMillis())
-                            }
-                        } else {
+                        if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
                             WordToPdf.convert(getApplication(), work, pdf)
                             withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
                         }

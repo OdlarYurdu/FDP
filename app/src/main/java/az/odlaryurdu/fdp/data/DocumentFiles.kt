@@ -181,6 +181,19 @@ class DocumentFiles(private val context: Context) {
         return File(laidOutDir, "${short(uri.toString())}-${hex(digest.digest())}-${BuildConfig.VERSION_CODE}.pdf")
     }
 
+    /** Puts what was kept in [place] into [pdf]. False when there is nothing: Android clears caches whenever it likes. Blocking. */
+    fun takeLaidOut(place: File, pdf: File): Boolean {
+        if (!place.isFile) return false
+        return try {
+            place.copyTo(pdf)
+            place.setLastModified(System.currentTimeMillis())
+            true
+        } catch (_: IOException) {
+            pdf.delete()
+            false
+        }
+    }
+
     /** Keeps [pdf] for the next time in [place], which came from [laidOut]. Blocking. */
     fun keepLaidOut(pdf: File, place: File) {
         dropLaidOut(place.name.substringBefore('-'))
