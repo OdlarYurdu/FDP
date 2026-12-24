@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import az.odlaryurdu.fdp.web.OfflinePage
 import java.io.File
 import java.io.InputStream
@@ -45,7 +48,34 @@ class WordPage(
         call("save", to.name)
     }
 
+    /** Whether the caret is in a word. */
+    @Volatile private var inWord = false
+
+    /**
+     * A keyboard asks whether the next letter should be a capital one. While the page is drawn anew the web view knows
+     * no text for a moment and says yes, even in the middle of a word.
+     */
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val connection = super.onCreateInputConnection(outAttrs) ?: return null
+        android.util.Log.i("fdpime", "create inWord=$inWord caps=${outAttrs.initialCapsMode} type=${outAttrs.inputType} sel=${outAttrs.initialSelStart} before=${outAttrs.getInitialTextBeforeCursor(12, 0)}")
+        if (inWord) outAttrs.initialCapsMode = 0
+        return object : InputConnectionWrapper(connection, true) {
+            override fun getCursorCapsMode(reqModes: Int): Int = super.getCursorCapsMode(reqModes).let {
+                android.util.Log.i("fdpime", "caps inWord=$inWord was=$it")
+                if (inWord) 0 else it
+            }
+            override fun getTextBeforeCursor(n: Int, flags: Int) = super.getTextBeforeCursor(n, flags).also { android.util.Log.i("fdpime", "before $n '${it?.takeLast(12)}'") }
+            override fun getSurroundingText(b: Int, a: Int, flags: Int) = super.getSurroundingText(b, a, flags).also { android.util.Log.i("fdpime", "around '${it?.text?.takeLast(20)}' ${it?.selectionStart} ${it?.offset}") }
+            override fun getExtractedText(r: android.view.inputmethod.ExtractedTextRequest?, flags: Int) = super.getExtractedText(r, flags).also { android.util.Log.i("fdpime", "extracted ${it?.text?.length} ${it?.selectionStart}") }
+            override fun setComposingText(text: CharSequence?, p: Int) = super.setComposingText(text, p).also { android.util.Log.i("fdpime", "compose '$text'") }
+            override fun commitText(text: CharSequence?, p: Int) = super.commitText(text, p).also { android.util.Log.i("fdpime", "commit '$text'") }
+            override fun setComposingRegion(s: Int, e: Int) = super.setComposingRegion(s, e).also { android.util.Log.i("fdpime", "region $s $e") }
+            override fun finishComposingText() = super.finishComposingText().also { android.util.Log.i("fdpime", "finish") }
+        }
+    }
+
     override fun receive(id: String, part: String) {
+        if (id == "caret") inWord = part.isNotEmpty()
         saving?.takeIf { it.name == id }?.appendBytes(Base64.decode(part, Base64.DEFAULT))
     }
 }

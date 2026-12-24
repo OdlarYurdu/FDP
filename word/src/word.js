@@ -68,6 +68,16 @@ function postState() {
   post('state', state);
 }
 
+let inWord = null;
+
+/** Tells the app at once whether the caret is inside or right after a word: a keyboard begins no capital letter there. */
+function postCaret() {
+  const at = touch?.editor?.state?.selection.$head;
+  if (!at) return;
+  const now = /[\p{L}\p{N}\p{M}]$/u.test(at.doc.textBetween(Math.max(0, at.pos - 12), at.pos, '\n', ' '));
+  if (now !== inWord) app.data('caret', (inWord = now) ? '1' : '');
+}
+
 /** Every page in the document at its own place, one per sheet, once letters and pictures are there. */
 async function preparePrint() {
   await document.fonts.ready;
@@ -133,6 +143,7 @@ async function open(password) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
           touch ??= installTouch({ finishWord, doc: () => doc, post, onFormula: editFormula });
           toolbar.subscribe(postState);
+          touch.editor.on('transaction', postCaret);
           postState();
           fitText();
           post('styles', (touch.editor.helpers.linkedStyles?.getStyles() ?? []).map((s) => s.id).filter((id) => STYLES.includes(id)));
