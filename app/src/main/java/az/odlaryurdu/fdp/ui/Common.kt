@@ -12,9 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +31,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -66,6 +68,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +81,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -164,6 +169,14 @@ fun ValueSlider(
 
 fun percent(v: Float) = "${(v * 100).roundToInt()}%"
 fun points(v: Float) = if (v < 10) "%.1f".format(v) else v.roundToInt().toString()
+
+/** Gives way a little under the finger. */
+@Composable
+fun Modifier.sinking(touch: InteractionSource): Modifier {
+    val pressed by touch.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), label = "press")
+    return graphicsLayer { scaleX = scale; scaleY = scale }
+}
 
 /** Corners of everything that lies on top of a page. */
 val PANEL_SHAPE = RoundedCornerShape(24.dp)
@@ -303,6 +316,9 @@ fun ConfirmDialog(title: String, text: String?, confirm: String, onDismiss: () -
     )
 }
 
+/** Passwords must not be written anywhere, not even for a rotation. */
+private val forgetful = Saver<TextFieldValue, String>({ null }, { TextFieldValue(it) })
+
 /** Asks for one piece of text. */
 @Composable
 fun PromptDialog(
@@ -310,7 +326,7 @@ fun PromptDialog(
     label: String? = null, error: String? = null, maxLength: Int = 0, allowEmpty: Boolean = true, confirm: String = stringResource(R.string.ok),
     extra: (@Composable () -> Unit)? = null, onConfirm: (String) -> Unit,
 ) {
-    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(if (number) 0 else initial.length, initial.length))) }
+    var value by rememberSaveable(stateSaver = if (password) forgetful else TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial, TextRange(if (number) 0 else initial.length, initial.length))) }
     var hidden by remember { mutableStateOf(password) }
     val focus = remember { FocusRequester() }
     val valid = allowEmpty || value.text.isNotBlank()

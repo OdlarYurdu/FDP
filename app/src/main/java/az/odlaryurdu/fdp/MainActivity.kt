@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,10 +83,13 @@ class MainActivity : ComponentActivity() {
                     // The reader does this itself, because a presentation covers the whole screen.
                     // Every screen comes in softly. The editor is a view of its own, which does not like that.
                     val shown = remember(app.screen) { Animatable(if (app.screen == Screen.WORD) 1f else 0f) }
-                    LaunchedEffect(shown) { shown.animateTo(1f, tween(200)) }
+                    LaunchedEffect(shown) { shown.animateTo(1f, tween(300, easing = LinearOutSlowInEasing)) }
+                    // What opens comes nearer, and home is what one steps back to.
+                    val from = if (app.screen == Screen.HOME) 1.04f else 0.94f
                     val soft = Modifier.graphicsLayer {
-                        alpha = shown.value
-                        translationY = (1f - shown.value) * 12.dp.toPx()
+                        alpha = (shown.value * 1.6f).coerceAtMost(1f)
+                        scaleX = from + (1f - from) * shown.value
+                        scaleY = scaleX
                     }
                     Box(if (app.screen == Screen.READER) soft else soft.sideInsetsPadding()) {
                         when (app.screen) {

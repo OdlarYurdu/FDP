@@ -2,12 +2,15 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,6 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -24,6 +30,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -36,10 +43,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,15 +98,49 @@ fun SettingsScreen(app: AppModel) {
         s.author = it.trim()
     }
     if (theming) Sheet({ theming = false }, stringResource(R.string.theme)) {
-        ThemeMode.entries.forEach { m ->
-            androidx.compose.material3.ListItem(
-                headlineContent = { Text(stringResource(m.label())) },
-                leadingContent = { androidx.compose.material3.RadioButton(m == s.theme, null) },
-                modifier = Modifier.selectable(m == s.theme, role = Role.RadioButton) { s.theme = m; theming = false }.padding(horizontal = 8.dp),
-                colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-            )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).selectableGroup(), Arrangement.spacedBy(10.dp)) {
+            ThemeMode.entries.forEach { m -> ThemeCard(app, m, m == s.theme, Modifier.weight(1f)) { s.theme = m } }
         }
     }
+}
+
+/** The home screen in small, as it looks in one of the themes. */
+@Composable
+private fun ThemeCard(app: AppModel, theme: ThemeMode, on: Boolean, modifier: Modifier, onSelect: () -> Unit) {
+    val context = LocalContext.current
+    val dynamic = app.settings.dynamicColor
+    val looks = remember(theme, dynamic) {
+        listOfNotNull(true.takeIf { theme != ThemeMode.LIGHT }, false.takeIf { theme == ThemeMode.LIGHT || theme == ThemeMode.SYSTEM }).map { dark -> schemeOf(context, app.settings, dark, theme) }
+    }
+    val scheme = MaterialTheme.colorScheme
+    val frame by animateColorAsState(if (on) scheme.primary else scheme.outlineVariant, label = "frame")
+    val shape = RoundedCornerShape(16.dp)
+    Column(modifier.clip(shape).selectable(on, role = Role.RadioButton, onClick = onSelect).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.fillMaxWidth().aspectRatio(0.62f).clip(shape).border(if (on) 2.5.dp else 1.dp, frame, shape)) {
+            // What follows the system is dark on one side and light on the other.
+            looks.forEachIndexed { i, look -> clipRect(left = size.width * i / looks.size, right = size.width * (i + 1) / looks.size) { smallHome(look) } }
+        }
+        Text(
+            stringResource(theme.label()), Modifier.padding(top = 6.dp), if (on) scheme.primary else scheme.onSurface, style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2,
+        )
+    }
+}
+
+private fun DrawScope.smallHome(look: ColorScheme) {
+    val u = size.width / 20
+    fun bar(color: Color, x: Float, y: Float, w: Float, h: Float, round: Float = 1f) = drawRoundRect(color, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(round * u))
+    val card = if (look.isBlack) look.surfaceContainerHigh else look.surfaceContainer
+    drawRect(look.surface)
+    bar(look.onSurface, 2f, 3f, 6f, 1.6f)
+    for (i in 0..2) {
+        val y = 7f + i * 5f
+        bar(card, 2f, y, 16f, 4.2f, 1.4f)
+        bar(Color.White, 3f, y + 0.8f, 2f, 2.6f, 0.4f)
+        bar(look.onSurfaceVariant, 6f, y + 1f, 9f, 0.8f, 0.4f)
+        bar(look.primary, 6f, y + 2.6f, 5f, 0.6f, 0.3f)
+    }
+    bar(look.primaryContainer, 2f, size.height / u - 6.2f, 16f, 4.2f, 1.6f)
 }
 
 private fun ThemeMode.label() = when (this) {

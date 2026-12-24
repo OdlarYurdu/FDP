@@ -74,7 +74,7 @@
     <string name="delete_many">Seçilmiş fayllar silinsin?</string>
     <string name="delete_many_text">Yalnız FDP-də var və birdəfəlik silinəcək: %1$d</string>
     <string name="delete_pages">Silinəcək səhifələr: %1$d</string>
-    <string name="discard">Saxlama</string>
+    <string name="discard">Dəyişiklikləri at</string>
     <string name="done">Hazırdır</string>
     <string name="duplicate">Surətini çıxar</string>
     <string name="dynamic_color">Divar kağızının rəngləri</string>
@@ -279,7 +279,7 @@
     <string name="redact_apply">Gizlətməni tətbiq et</string>
     <string name="redact_apply_text">İşarələrin altındakı hər şey sadəcə örtülmür, sənəddən birdəfəlik silinir. Saxladıqdan sonra geri qaytarmaq olmur.</string>
     <string name="redo">Təkrarla</string>
-    <string name="remove">Sil</string>
+    <string name="remove">Siyahıdan çıxar</string>
     <string name="remove_many">Seçilmişlər siyahıdan silinsin?</string>
     <string name="remove_many_text">Yalnız siyahıdan silinəcək, faylların özü yerində qalır: %1$d</string>
     <string name="remove_recent">Siyahıdan silinsin?</string>
@@ -300,6 +300,7 @@
     <string name="search_bad_pattern">Bu ifadə düzgün deyil</string>
     <string name="search_case">Böyük/kiçik hərf</string>
     <string name="search_diacritics">Diakritiksiz</string>
+    <string name="no_files_found">Fayl tapılmadı</string>
     <string name="search_files">Son fayllarda axtar</string>
     <string name="search_hint">Sənəddə axtar</string>
     <string name="search_list">Siyahı</string>
@@ -335,7 +336,7 @@
     <string name="style_normal">Adi mətn</string>
     <string name="style_quote">Sitat</string>
     <string name="style_subtitle">Alt başlıq</string>
-    <string name="style_title">Ad</string>
+    <string name="style_title">Əsas başlıq</string>
     <string name="table_column_add">Sütun əlavə et</string>
     <string name="table_column_delete">Sütunu sil</string>
     <string name="table_delete">Cədvəli sil</string>
@@ -346,7 +347,7 @@
     <string name="theme">Mövzu</string>
     <string name="theme_dark">Tünd</string>
     <string name="theme_light">Açıq</string>
-    <string name="theme_oled">OLED (tam qara)</string>
+    <string name="theme_oled">OLED</string>
     <string name="theme_system">Sistem kimi</string>
     <string name="this_page">Bu səhifə</string>
     <string name="tool_area">Sahəni kopyala</string>

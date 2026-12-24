@@ -2,6 +2,9 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -83,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ClipEntry
@@ -172,6 +176,8 @@ fun SearchBar(model: ReaderModel, onList: () -> Unit, onClose: () -> Unit) {
 /** Places the actions above [target] (px on screen), or below it when there is no room. */
 @Composable
 private fun BoxScope.Floating(target: () -> PRect?, content: @Composable () -> Unit) {
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 600f)) }
     Surface(
         Modifier.align(Alignment.TopStart).padding(horizontal = 8.dp).layout { measurable, constraints ->
             val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
@@ -186,6 +192,10 @@ private fun BoxScope.Floating(target: () -> PRect?, content: @Composable () -> U
                 val limit = constraints.maxHeight - p.height - BAR_HEIGHT.roundToPx() * 2
                 p.place(x, if (above >= top) above.coerceAtMost(limit) else below.coerceIn(top, limit.coerceAtLeast(top)))
             }
+        }.graphicsLayer {
+            alpha = shown.value.coerceIn(0f, 1f)
+            scaleX = 0.9f + 0.1f * shown.value
+            scaleY = scaleX
         },
         PANEL_SHAPE, MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
@@ -356,8 +366,9 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                     val name = stringResource(t.label)
                     val on = t == tool
                     val scheme = MaterialTheme.colorScheme
+                    val back by animateColorAsState(if (on) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0f), label = "tool")
                     Box(
-                        Modifier.padding(2.dp).size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (on) scheme.primaryContainer else Color.Transparent)
+                        Modifier.padding(2.dp).size(44.dp).clip(RoundedCornerShape(14.dp)).background(back)
                             .clickable(role = Role.RadioButton) {
                                 when {
                                     t == Tool.STAMP -> {
@@ -400,11 +411,11 @@ fun SpeechBar(speech: Speech, model: ReaderModel) {
         Surface(Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer, shadowElevation = 4.dp) {
             Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp)) {
                 Text(speech.sentence, Modifier.padding(top = 8.dp, end = 12.dp), maxLines = 2, style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ValueSlider(R.string.speed, model.settings.speechRate, 0.5f..2.5f, { "%.1f×".format(it) }, Modifier.weight(1f)) {
-                        model.settings.speechRate = it
-                        speech.changeRate(it)
-                    }
+                ValueSlider(R.string.speed, model.settings.speechRate, 0.5f..2.5f, { "%.1f×".format(it) }, Modifier.padding(end = 12.dp)) {
+                    model.settings.speechRate = it
+                    speech.changeRate(it)
+                }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
                     IconAction(Icons.Rounded.FastRewind, R.string.previous) { speech.skip(-1) }
                     val paused = speech.state == Speech.State.PAUSED
                     IconAction(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (paused) R.string.play else R.string.pause) { speech.togglePause() }

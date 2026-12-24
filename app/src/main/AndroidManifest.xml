@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Both only for updates from GitHub (data/Updates.kt). Documents never leave the device. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -8,6 +9,9 @@
     <!-- Only while scanning. The pictures stay on the device. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <!-- Wanted by a part of the camera library that plays videos, which FDP never does. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <queries>
         <intent>

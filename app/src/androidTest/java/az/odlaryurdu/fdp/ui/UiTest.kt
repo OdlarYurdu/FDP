@@ -357,12 +357,14 @@ class UiTest {
         }
         press(R.string.back)
 
-        // Tapped is the far end of the row, not its circle.
+        // Tapped is the small picture of the theme, not its name.
         press(R.string.settings)
         tap(R.string.theme)
-        val row = find(By.text(s(R.string.theme_oled))).visibleBounds
-        device.click(device.displayWidth * 3 / 4, row.centerY())
+        val name = settled(find(By.text(s(R.string.theme_oled)))).visibleBounds
+        device.click(name.centerX(), name.top - name.height() * 3)
         until("theme") { app.settings.theme == ThemeMode.OLED }
+        shot("09-themes")
+        device.pressBack()
         onMain { app.settings.theme = ThemeMode.SYSTEM }
     }
 
@@ -1415,6 +1417,15 @@ class UiTest {
         device.pressBack()
         assertTrue("back only ends the selection", device.wait(Until.gone(By.text(s(R.string.selected_n, 2))), TIMEOUT))
         assertEquals(2, onMain { app.library.entries.size })
+    }
+
+    /** Libraries bring permissions along that FDP has no use for. */
+    @Test fun asksForNoMorePermissionsThanItNeeds() {
+        val asked = target.packageManager.getPackageInfo(target.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        assertEquals(
+            setOf(Manifest.permission.INTERNET, Manifest.permission.REQUEST_INSTALL_PACKAGES, Manifest.permission.CAMERA),
+            asked.filterNot { it.startsWith(target.packageName) }.toSet(),
+        )
     }
 
     /** A server on the device plays GitHub. The new version is this app itself, so the last question is answered with no. */

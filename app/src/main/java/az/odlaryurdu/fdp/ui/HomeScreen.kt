@@ -6,11 +6,21 @@ import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,9 +29,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -29,6 +41,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -63,6 +76,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -74,6 +89,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -126,9 +143,9 @@ fun HomeScreen(app: AppModel) {
     val pictures = rememberPicturePickers(app::addPictures)
     val entries = app.library.entries
     val finding = !query.isNullOrBlank()
-    // What was read last is the likeliest to be wanted again.
-    val last = if (finding) null else entries.maxByOrNull { it.openedAt }
-    val shown = entries.filter { if (finding) it.title.contains(query!!, ignoreCase = true) else it != last }
+    // What was read last is the likeliest to be wanted again. Alone in the list it needs no second place.
+    val last = if (entries.size > 1) entries.maxByOrNull { it.openedAt } else null
+    val shown = if (finding) entries.filter { it.title.contains(query!!.trim(), ignoreCase = true) } else entries
     val list = rememberLazyGridState()
     // Addresses, because the list changes its order whenever something is opened.
     var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -147,20 +164,27 @@ fun HomeScreen(app: AppModel) {
 
     Scaffold(
         topBar = {
-            if (selecting) SelectionBar(app, chosen, all = (if (finding) shown else entries).all { it.uri in picked }, onAll = { on ->
-                val these = (if (finding) shown else entries).map { it.uri }
+            // The bar on its way out keeps what it showed.
+            var were by remember { mutableStateOf(chosen) }
+            if (selecting) SideEffect { were = chosen }
+            Crossfade(selecting, animationSpec = tween(180), label = "bar") { on -> if (on) SelectionBar(app, chosen.ifEmpty { were }, all = shown.all { it.uri in picked }, onAll = { on ->
+                val these = shown.map { it.uri }
                 picked = if (on) (picked + these).distinct() else picked - these.toSet()
             }, onDelete = { removingMany = true }, onClose = { picked = emptyList() }) else TopAppBar(
                 title = {
                     val q = query
                     if (q == null) Text("FDP", fontWeight = FontWeight.Bold)
-                    else TextField(
-                        q, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.search_files)) },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                        ),
-                    )
+                    else {
+                        val field = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { if (q.isEmpty()) field.requestFocus() }
+                        TextField(
+                            q, { query = it }, Modifier.fillMaxWidth().focusRequester(field), singleLine = true, placeholder = { Text(stringResource(R.string.search_files)) },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                    }
                 },
                 actions = {
                     if (app.library.entries.isNotEmpty()) {
@@ -168,7 +192,12 @@ fun HomeScreen(app: AppModel) {
                     }
                     IconAction(Icons.Rounded.Settings, R.string.settings) { app.screen = Screen.SETTINGS }
                 },
-            )
+            ) }
+        },
+        bottomBar = {
+            AnimatedVisibility(last != null && !selecting && query == null, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                Box(Modifier.fillMaxWidth(), Alignment.Center) { last?.let { ContinueBar(app, it) } }
+            }
         },
         floatingActionButton = {
             if (!selecting) ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, { open.launch(OPEN_TYPES) }, expanded = atTop)
@@ -180,7 +209,6 @@ fun HomeScreen(app: AppModel) {
             PaddingValues(16.dp, 4.dp, 16.dp, 96.dp + padding.calculateBottomPadding()),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (last != null) item("last", whole) { LastCard(app, last, Modifier.animateItem(), if (selecting) last.uri in picked else null, { toggle(last) }, { hold(last) }, onRemove = { removing = last }) }
             if (!finding) item("quick", whole) {
                 Row(Modifier.animateItem(), Arrangement.spacedBy(10.dp)) {
                     Quick(Icons.Rounded.DocumentScanner, R.string.scan, Modifier.weight(1f)) { app.screen = Screen.SCAN }
@@ -192,6 +220,7 @@ fun HomeScreen(app: AppModel) {
             else if (shown.isNotEmpty()) item("recent", whole) {
                 Text(stringResource(R.string.recent), Modifier.padding(top = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
             }
+            else if (finding) item("none", whole) { Text(stringResource(R.string.no_files_found), Modifier.padding(top = 48.dp), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
             items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), if (selecting) e.uri in picked else null, { toggle(e) }, { hold(e) }, onRemove = { removing = e }) }
         }
         if (app.opening) Waiting()
@@ -252,8 +281,9 @@ private fun SelectionBar(app: AppModel, chosen: List<LibraryEntry>, all: Boolean
 @Composable
 private fun Quick(icon: ImageVector, label: Int, modifier: Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val touch = remember { MutableInteractionSource() }
     Column(
-        modifier.clip(RoundedCornerShape(20.dp)).background(scheme.card).clickable(role = Role.Button, onClick = onClick).padding(8.dp, 12.dp),
+        modifier.sinking(touch).clip(RoundedCornerShape(20.dp)).background(scheme.card).clickable(touch, LocalIndication.current, role = Role.Button, onClick = onClick).padding(8.dp, 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(scheme.primaryContainer), Alignment.Center) { Icon(icon, null, Modifier.size(22.dp), scheme.onPrimaryContainer) }
@@ -329,36 +359,33 @@ private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
 }
 
 /** A tap opens the document; holding it starts choosing several, and then taps choose. */
-private fun Modifier.card(chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onOpen: () -> Unit) =
-    combinedClickable(onLongClick = onHold, onClick = if (chosen == null) onOpen else onToggle).semantics { if (chosen != null) selected = chosen }
+@Composable
+private fun Modifier.card(touch: MutableInteractionSource, chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onOpen: () -> Unit) =
+    combinedClickable(touch, LocalIndication.current, onLongClick = onHold, onClick = if (chosen == null) onOpen else onToggle).semantics { if (chosen != null) selected = chosen }
 
 @Composable
 private fun Tick(on: Boolean) = Box(Modifier.size(48.dp), Alignment.Center) {
     if (on) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary) else Icon(Icons.Rounded.RadioButtonUnchecked, null)
 }
 
-/** The document read last, one tap away. */
+/** The document read last, always at hand below the list. */
 @Composable
-private fun LastCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onRemove: () -> Unit) {
+private fun ContinueBar(app: AppModel, e: LibraryEntry) {
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(26.dp)
-    CompositionLocalProvider(LocalContentColor provides scheme.onPrimaryContainer) {
-        Row(
-            modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer))).card(chosen, onToggle, onHold) { app.open(e.uri.toUri()) }.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Thumbnail(app, e, Modifier.width(81.dp).height(108.dp))
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(stringResource(R.string.continue_reading), style = MaterialTheme.typography.labelMedium, color = scheme.onPrimaryContainer.copy(alpha = 0.75f))
-                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (e.pinned) Icon(Icons.Rounded.PushPin, stringResource(R.string.pinned), Modifier.padding(end = 4.dp).size(16.dp))
-                    Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                }
-                Text(timeAgo(e.openedAt), Modifier.padding(top = 2.dp), scheme.onPrimaryContainer.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
-                if (e.pageCount > 0) Progress(e, Modifier.padding(top = 10.dp), scheme.onPrimaryContainer.copy(alpha = 0.18f))
-            }
-            if (chosen == null) EntryMenu(app, e, onRemove) else Tick(chosen)
+    val touch = remember { MutableInteractionSource() }
+    Row(
+        Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp).widthIn(max = 560.dp).fillMaxWidth().sinking(touch).clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer)))
+            .clickable(touch, LocalIndication.current, role = Role.Button) { app.open(e.uri.toUri()) }.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Thumbnail(app, e, Modifier.width(42.dp).height(56.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(stringResource(R.string.continue_reading), color = scheme.onPrimaryContainer.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+            Text(e.title, color = scheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (e.pageCount > 0) CompositionLocalProvider(LocalContentColor provides scheme.onPrimaryContainer) { Progress(e, Modifier.padding(top = 4.dp), scheme.onPrimaryContainer.copy(alpha = 0.2f)) }
         }
+        Icon(Icons.Rounded.AutoStories, null, Modifier.padding(end = 6.dp), scheme.onPrimaryContainer)
     }
 }
 
@@ -366,7 +393,9 @@ private fun LastCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chosen:
 private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onRemove: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(20.dp)
-    Row(modifier.fillMaxWidth().clip(shape).background(if (chosen == true) scheme.secondaryContainer else scheme.card).card(chosen, onToggle, onHold) { app.open(e.uri.toUri()) }.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val touch = remember { MutableInteractionSource() }
+    val back by animateColorAsState(if (chosen == true) scheme.secondaryContainer else scheme.card, label = "card")
+    Row(modifier.fillMaxWidth().sinking(touch).clip(shape).background(back).card(touch, chosen, onToggle, onHold) { app.open(e.uri.toUri()) }.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Thumbnail(app, e, Modifier.width(48.dp).height(64.dp))
         CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) {
             Column(Modifier.weight(1f).padding(start = 14.dp)) {

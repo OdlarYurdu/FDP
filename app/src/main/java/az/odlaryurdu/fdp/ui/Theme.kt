@@ -47,18 +47,18 @@ private val Dark = darkColorScheme(
 
 private fun ColorScheme.onBlack() = copy(
     background = Color.Black, surface = Color.Black, surfaceDim = Color.Black, surfaceContainerLowest = Color.Black, surfaceContainer = Color.Black,
-    surfaceContainerLow = Color(0xFF0B0C0E), surfaceContainerHigh = Color(0xFF17191C), surfaceContainerHighest = Color(0xFF212327),
+    surfaceContainerLow = Color(0xFF0C0B10), surfaceContainerHigh = Color(0xFF18171E), surfaceContainerHighest = Color(0xFF23212B),
 )
 
 val ColorScheme.isBlack get() = surface == Color.Black
 
 val ColorScheme.isDark get() = surface.luminance() < 0.4f
 
-private fun schemeOf(context: Context, settings: Settings, dark: Boolean): ColorScheme = when {
+fun schemeOf(context: Context, settings: Settings, dark: Boolean, theme: ThemeMode = settings.theme): ColorScheme = when {
     settings.dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     dark -> Dark
     else -> Light
-}.let { if (settings.theme == ThemeMode.OLED) it.onBlack() else it }
+}.let { if (theme == ThemeMode.OLED) it.onBlack() else it }
 
 @Composable
 fun FdpTheme(settings: Settings, content: @Composable () -> Unit) {

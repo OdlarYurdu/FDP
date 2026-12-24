@@ -301,6 +301,7 @@
     <string name="search_bad_pattern">This expression is not valid</string>
     <string name="search_case">Match case</string>
     <string name="search_diacritics">Ignore accents</string>
+    <string name="no_files_found">No files found</string>
     <string name="search_files">Search recent files</string>
     <string name="search_hint">Search in document</string>
     <string name="search_list">List</string>
@@ -347,7 +348,7 @@
     <string name="theme">Theme</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_light">Light</string>
-    <string name="theme_oled">OLED (true black)</string>
+    <string name="theme_oled">OLED</string>
     <string name="theme_system">Like the system</string>
     <string name="this_page">This page</string>
     <string name="tool_area">Copy area</string>
