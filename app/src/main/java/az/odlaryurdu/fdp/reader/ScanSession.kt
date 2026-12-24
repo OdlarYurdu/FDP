@@ -111,11 +111,12 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     private fun photos() = folder.listFiles()?.filter { it.name.endsWith(".photo") }?.sortedBy { it.name }.orEmpty()
 
     private fun take(photo: File) {
-        add(listOf({ photo.readBytes() })).invokeOnCompletion { photo.delete() }
+        // Until its page is kept the photo stays, so that the next run can go on with it.
+        add(listOf { photo.readBytes() }) { photo.delete() }
     }
 
     /** Makes pages of pictures. They come in this order after what is there already. */
-    fun add(pictures: List<() -> ByteArray>): Job {
+    fun add(pictures: List<() -> ByteArray>, onKept: () -> Unit = {}): Job {
         pending += pictures.size
         return scope.launch {
             for (picture in pictures) {
@@ -130,6 +131,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
                     work()
                 }
             }
+            onKept()
         }
     }
 

@@ -65,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -184,7 +185,11 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                             camera = true
                         }) { Text(stringResource(R.string.retake)) }
                     }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    val looks = rememberScrollState()
+                    val differ = pages.any { it.filter != page.filter }
+                    // On a narrow screen the last button would not be seen.
+                    LaunchedEffect(differ, cropping) { if (differ && !cropping) snapshotFlow { looks.maxValue }.collect { if (it != Int.MAX_VALUE) looks.animateScrollTo(it) } }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(looks).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                         if (cropping) {
                             Button({ cropping = false }) { Text(stringResource(R.string.done)) }
                             FilledTonalButton({ scan.replace(current, page.copy(corners = null)) }, enabled = page.corners != null) { Text(stringResource(R.string.whole_photo)) }
@@ -195,7 +200,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                                     scan.replace(current, page.copy(filter = f))
                                 }, { Text(stringResource(name)) })
                             }
-                            if (pages.any { it.filter != page.filter }) AssistChip({ scan.filterAll(page.filter) }, { Text(stringResource(R.string.filter_all)) }, leadingIcon = { Icon(Icons.Rounded.DoneAll, null, Modifier.size(18.dp)) })
+                            if (differ) AssistChip({ scan.filterAll(page.filter) }, { Text(stringResource(R.string.filter_all)) }, leadingIcon = { Icon(Icons.Rounded.DoneAll, null, Modifier.size(18.dp)) })
                         }
                     }
                     if (!cropping) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

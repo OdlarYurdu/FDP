@@ -256,21 +256,12 @@ class TextReader(private val models: Models) {
         val y = models.run("letters", x, 1, 3, ROW, w)
         val steps = y.shape[1]
         val kinds = y.shape[2]
-        val words = ArrayList<OcrWord>()
-        val word = StringBuilder()
-        var from = 0
-        var to = 0
+        /** @property from the first and [to] the last place of the letters among the answers of the model */
+        class Found(val letters: MutableList<DottedLetters.Read> = ArrayList(), var from: Int = 0, var to: Int = 0)
+        val found = arrayListOf(Found())
         var before = 0
         var sum = 0f
         var count = 0
-        fun place(t: Float) = t.coerceIn(0f, steps.toFloat()) / steps
-        fun endWord() {
-            if (word.isBlank()) return
-            val u0 = place(from - 0.6f)
-            val u1 = place(to + 1.6f)
-            val p = listOf(0f, 1f).flatMap { v -> listOf(u0, u1).map { u -> PPoint(a.x + (b.x - a.x) * u + (d.x - a.x) * v, a.y + (b.y - a.y) * u + (d.y - a.y) * v) } }
-            words += OcrWord(word.toString().trim(), PRect(p.minOf { it.x }, p.minOf { it.y }, p.maxOf { it.x }, p.maxOf { it.y }))
-        }
         for (t in 0 until steps) {
             var best = 0
             for (c in 1 until kinds) if (y.data[t * kinds + c] > y.data[t * kinds + best]) best = c
@@ -278,18 +269,24 @@ class TextReader(private val models: Models) {
                 sum += y.data[t * kinds + best]
                 count++
                 // The last kind is the space.
-                if (best > letters.size) {
-                    endWord()
-                    word.clear()
-                } else {
-                    if (word.isEmpty()) from = t
-                    word.append(letters[best - 1])
+                if (best > letters.size) found += Found() else {
+                    val word = found.last()
+                    if (word.letters.isEmpty()) word.from = t
+                    word.letters += DottedLetters.Read(letters[best - 1], (t + 0.5f) / steps * w)
                 }
             }
-            if (best != 0 && best <= letters.size) to = t
+            if (best != 0 && best <= letters.size) found.last().to = t
             before = best
         }
-        endWord()
+        fun place(t: Float) = t.coerceIn(0f, steps.toFloat()) / steps
+        val filled = found.filter { it.letters.isNotEmpty() }
+        val light = FloatArray(ROW * w) { x[it] + 2 * x[ROW * w + it] + x[2 * ROW * w + it] }
+        val words = DottedLetters(light, w, ROW).correct(filled.map { it.letters }).zip(filled).filter { it.first.isNotBlank() }.map { (text, word) ->
+            val u0 = place(word.from - 0.6f)
+            val u1 = place(word.to + 1.6f)
+            val p = listOf(0f, 1f).flatMap { v -> listOf(u0, u1).map { u -> PPoint(a.x + (b.x - a.x) * u + (d.x - a.x) * v, a.y + (b.y - a.y) * u + (d.y - a.y) * v) } }
+            OcrWord(text.trim(), PRect(p.minOf { it.x }, p.minOf { it.y }, p.maxOf { it.x }, p.maxOf { it.y }))
+        }
         return Text(line, words, if (count == 0) 0f else sum / count)
     }
 

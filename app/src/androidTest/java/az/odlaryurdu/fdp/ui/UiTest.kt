@@ -220,9 +220,12 @@ class UiTest {
     }
 
     private fun start(intent: Intent) {
+        fun resumed() = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+        // The old window stays for a moment, and what it knows is of no use.
+        val old = onMain { resumed() }
         target.startActivity(intent.setClass(target, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         until("activity") {
-            val a = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+            val a = resumed().takeIf { it !== old }
             if (a is MainActivity) app = ViewModelProvider(a)[AppModel::class.java]
             a is MainActivity
         }

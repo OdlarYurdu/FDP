@@ -24,7 +24,9 @@ class ScannerTest {
         "Şəkildə göstərilən cihaz sıxlığı ölçür.", "Növbəti fəsildə mühərriklər izah olunur.", "Hər bölmənin sonunda suallar verilir.", "Cavabları dəftərinizə yazın.",
     )
 
-    private val page = BufferedImage(1240, 1754, BufferedImage.TYPE_INT_RGB).run {
+    private val page = page(lines)
+
+    private fun page(lines: List<String>) = BufferedImage(1240, 1754, BufferedImage.TYPE_INT_RGB).run {
         val g = createGraphics()
         g.color = Color.WHITE
         g.fillRect(0, 0, width, height)
@@ -105,6 +107,12 @@ class ScannerTest {
     @Test fun knowsWhichWayIsUp() {
         val small = page.shrunk(1400)
         for (turns in 0..3) assertEquals((4 - turns) % 4, scanner.turnsToUpright(small.turned(turns)))
+    }
+
+    /** The model alone takes most of the large İ for small ones. */
+    @Test fun tellsLettersWithAndWithoutADotApart() {
+        val titles = listOf("İkinci", "İnteqral və istifadə", "İl ərzində iki dəfə", "İsmayıl ilə İran", "Işıq və ılıq hava", "Bakı", "It is important if I am in Italy")
+        assertEquals(titles, scanner.text.readLines(page(titles)).map { it.text })
     }
 
     @Test fun noticesABlurredPhoto() {
