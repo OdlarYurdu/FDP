@@ -1191,10 +1191,18 @@ class UiTest {
         val ime = "settings get secure default_input_method"
         val current = device.executeShellCommand(ime).trim()
         val silent = "${instrumentation.context.packageName}/${SilentKeyboard::class.java.name}"
+        // The system changes keyboards a moment later, and turning one off can still undo the next choice.
+        fun choose(keyboard: String) {
+            val end = System.currentTimeMillis() + TIMEOUT
+            do {
+                device.executeShellCommand("ime set $keyboard")
+                Thread.sleep(500)
+            } while (device.executeShellCommand(ime).trim() != keyboard && System.currentTimeMillis() < end)
+            assertEquals(keyboard, device.executeShellCommand(ime).trim())
+        }
         device.executeShellCommand("ime enable $silent")
-        device.executeShellCommand("ime set $silent")
         try {
-            assertEquals(silent, device.executeShellCommand(ime).trim())
+            choose(silent)
             Thread.sleep(2_000)
             block()
         } finally {
