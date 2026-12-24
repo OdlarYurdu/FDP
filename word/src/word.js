@@ -7,6 +7,8 @@ import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';
 import { guardEquations } from './equations.js';
+import { deleting, guardDeleting, isWide } from './editing.js';
+import { hasLook, toggleLook } from './styles.js';
 
 // The only ways out that the rules in index.html and the app's network lock do not cover. Nothing here needs them.
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
@@ -39,6 +41,7 @@ let doc = null;
 let toolbar = null;
 let touch = null;
 let equations = null;
+let tables = null;
 let pages = 0;
 let ready = false;
 /** What went wrong while the document was being saved. SuperDoc then returns the file as it was before. */
@@ -74,7 +77,7 @@ let look = null;
 
 function postState() {
   const all = toolbar.getSnapshot().commands;
-  const state = { on: LOOKS.filter((id) => all[id]?.active), undo: all.undo?.disabled === false, redo: all.redo?.disabled === false };
+  const state = { on: LOOKS.filter((id) => hasLook(touch.editor, id) ?? all[id]?.active), undo: all.undo?.disabled === false, redo: all.redo?.disabled === false };
   for (const id of VALUES) state[id] = all[id]?.value ?? null;
   // The look of a word is known only when the word is finished. Until then it is the one it was begun with.
   // A word that the keyboard has only taken up looks as it does.
@@ -165,6 +168,7 @@ async function open(password) {
         if (!printing) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
           touch ??= installTouch({ finishWord, doc: () => doc, post, onFormula: editFormula, equations: () => equations });
+          tables ??= guardDeleting(touch.editor);
           equations ??= guardEquations(touch.editor, editFormula);
           toolbar.subscribe(postState);
           postState();
@@ -250,6 +254,12 @@ function finishWord() {
   return view.state.doc !== before;
 }
 
+/** Takes away what is selected in several paragraphs or cells, before something is put in its place. */
+function clearWide() {
+  const { view } = touch.editor;
+  if (isWide(view.state.selection)) view.dispatch(deleting(view.state));
+}
+
 const SLICE = 'application/x-superdoc-slice';
 const MEDIA = 'application/x-superdoc-media';
 /** What was copied last, with all that SuperDoc knows about it. */
@@ -291,7 +301,8 @@ window.fdp = {
   run(id, value) {
     if (toggleInWord(id)) return true;
     finishWord();
-    return equations.command(() => toolbar.execute(id, value ?? undefined));
+    const act = () => equations.command(() => toggleLook(touch.editor, id) || toolbar.execute(id, value ?? undefined));
+    return /^table-.*column/.test(id) ? tables.columns(act) : act();
   },
   fitText,
   getZoom: () => doc.getZoom(),
@@ -311,7 +322,7 @@ window.fdp = {
   cut() {
     const copied = this.copy();
     const { view } = touch.editor;
-    view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
+    view.dispatch(deleting(view.state));
     return copied;
   },
   paste(html, text) {
@@ -327,7 +338,13 @@ window.fdp = {
     // What is pasted never takes the place of an equation that was only touched.
     const { selection, tr } = view.state;
     if (selection.node?.type.name === 'mathBlock') view.dispatch(tr.setSelection(selection.constructor.near(tr.doc.resolve(selection.to), 1)));
+    clearWide();
+    const { doc: before, selection: { to } } = view.state;
     view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    // After several paragraphs the caret stood in the one behind them.
+    const { state } = view;
+    const end = state.doc.content.size - (before.content.size - to);
+    if (state.doc !== before && state.selection.empty && state.selection.from > end) view.dispatch(state.tr.setSelection(state.selection.constructor.near(state.doc.resolve(end), -1)));
   },
   setStyle(id) {
     const { view, commands } = touch.editor;
@@ -344,6 +361,7 @@ window.fdp = {
       // 816 px is a page of 8.5 inches, for the moment in which none is drawn.
       const page = (document.querySelector('.superdoc-page')?.getBoundingClientRect().width / doc.getZoom() * 100) || 816;
       const k = Math.min(1, (page - margins.left - margins.right) / img.width, 600 / img.height);
+      clearWide();
       touch.editor.commands.setImage({ src, alt: '', size: { width: Math.round(img.width * k), height: Math.round(img.height * k) } });
     };
     img.onerror = () => post('error', 'Unknown picture');
@@ -357,6 +375,7 @@ window.fdp = {
     try {
       await loadMath();
       const { view } = touch.editor;
+      if (at == null) clearWide();
       const { state } = view;
       if (at != null && original != null) at = placeOf(at, original);
       const old = at == null ? null : state.doc.nodeAt(at);

@@ -164,7 +164,11 @@ class UiTest {
         val end = System.currentTimeMillis() + SLOW
         while (true) {
             val key = device.findObject(By.text(label)) ?: device.findObject(By.desc(label))
-            if (key != null) return if (press) settled(key).click() else Unit
+            if (key != null) try {
+                return if (press) settled(key).click() else Unit
+            } catch (_: StaleObjectException) {
+                // The page was drawn anew in the meantime: the key is looked for again.
+            }
             if (System.currentTimeMillis() > end) {
                 shot("missing")
                 throw AssertionError("No key $label")
@@ -1119,6 +1123,9 @@ class UiTest {
             else for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DEL))
         }
 
+        /** What keyboards do with selected text when their delete key is pressed. */
+        fun eraseSelected() = keyboard.commitText("", 1)
+
         fun enter() {
             keyboard.finishComposingText()
             for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_ENTER))
@@ -1318,6 +1325,68 @@ class UiTest {
         until("tried again", SLOW) { app.word!!.phase == WordModel.Phase.Ready }
         assertTrue(onMain { app.word!!.isDirty })
         assertTrue("SALAMFDP" in wordText())
+        onMain { app.closeWord(reopen = false) }
+        until("reader") { app.word == null && app.reader != null }
+    }
+
+    /** Deleting, tables, styles and lists change what they are meant to and nothing beside it. */
+    @Test fun editsWordDocumentsWithoutLosingAnything() {
+        open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
+        tap(R.string.bar_edit_text)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        until("pages", SLOW) { app.word!!.pages == 3 }
+        ask("""window.t = {
+            state: () => fdp.touch.editor.state,
+            at: (text, by = 0) => { let at = -1; t.state().doc.descendants((n, p) => { if (at < 0 && n.isText && n.text.includes(text)) at = p + n.text.indexOf(text) + by; }); return at; },
+            select: (from, to = from) => { const e = fdp.touch.editor; e.view.focus(); e.commands.setTextSelection({ from, to }); },
+            cells: () => { const all = []; t.state().doc.descendants((n) => { if (n.type.name === 'tableRow') { const row = []; n.forEach((c) => row.push(c.textContent)); all.push(row.join('|')); } }); return all.join('/'); },
+            lines: () => { const all = []; t.state().doc.descendants((n) => { if (n.type.name === 'paragraph') { all.push(n.textContent); return false; } }); return all; },
+        }; 1""")
+        fun undo() = ask("fdp.run('undo'), 1")
+        // Some keyboards send a key to delete, others only the wish to change the text.
+        fun erase(selection: String, what: String, gone: String, back: String, caret: Boolean = false) {
+            for (key in listOf(true, false)) {
+                ask("$selection, 1")
+                Thread.sleep(500)
+                TestInputMethodManagerWrapper().run { if (key || caret) erase(key) else eraseSelected() }
+                untilPage("$what, key $key", gone)
+                undo()
+                untilPage("not $what, key $key", back)
+            }
+        }
+
+        val cells = ask("t.cells()")
+        assertTrue(cells, "Sensor 1|5|hPa|" in cells)
+        val lines = ask("t.lines().length").toInt()
+        withoutKeyboard {
+            // Over several cells only their text goes.
+            erase("t.select(t.at('Sensor 1', 2), t.at('hPa', 3))", "empty cells", "t.cells().includes('Se|||±0.5%/Sensor 2|42|hPa|')", "t.cells() === $cells")
+            // At its start a paragraph joins the one before it.
+            erase("t.select(t.at('Burada'))", "one paragraph fewer", "t.lines().length === ${lines - 1}", "t.lines().length === $lines", caret = true)
+            // Everything can be deleted, and comes back.
+            erase("fdp.touch.editor.view.focus(), fdp.selectAll()", "nothing", "t.lines().join('') === ''", "t.lines().length === $lines && t.cells() === $cells")
+        }
+
+        // A new column is in the file, and so are those that were there.
+        ask("t.select(t.at('Sensor 1', 2)), fdp.run('table-add-column-after'), 1")
+        untilPage("a column", "t.cells().includes('Sensor 1||5|hPa|±0.5%')")
+        val table = wordText().substringAfter("<w:tbl>").substringBefore("</w:tbl>")
+        assertEquals(5, Regex("<w:gridCol ").findAll(table).count())
+        assertTrue("The last column is in the file", "±0.5%" in table)
+        undo()
+        untilPage("no column", "t.cells() === $cells")
+
+        // A style leaves a bold word bold, and one item leaves its list alone.
+        ask("t.select(t.at('Burada', 2)), fdp.run('linked-style', 'Heading2'), 1")
+        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>qalın<").containsMatchIn(wordText()))
+        undo()
+        val listed = "t.state().doc.content.content.filter((n) => n.attrs.listRendering).length"
+        val items = ask(listed).toInt()
+        ask("t.select(t.at('Giroskop', 2)), fdp.run('bullet-list'), 1")
+        untilPage("one item fewer", "$listed === ${items - 1}")
+        undo()
+        untilPage("the item again", "$listed === $items")
+        shot("68-word-edited")
         onMain { app.closeWord(reopen = false) }
         until("reader") { app.word == null && app.reader != null }
     }

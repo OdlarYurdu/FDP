@@ -163,8 +163,12 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
     const again = performance.now() - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 24;
     lastTap = { at: again ? 0 : performance.now(), x: t.x, y: t.y };
     finished(() => {
+      const on = t.target.isConnected ? t.target : document.elementFromPoint(t.x, t.y) ?? root;
+      // SuperDoc would open a window of its own for a link, and hears no tap beside the text.
+      const place = on.closest('a.superdoc-link') || on.classList.contains('superdoc-page') ? posAt(t.x, t.y) : null;
       if (again) selectWord(t.x, t.y);
-      else click(t.target.isConnected ? t.target : document.elementFromPoint(t.x, t.y) ?? root, t.x, t.y);
+      else if (place != null) { select(place, place); editor().view.focus(); }
+      else click(on, t.x, t.y);
       post('keyboard');
       update();
     });
@@ -226,7 +230,7 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
       const box = h.getBoundingClientRect();
       const t = e.touches[0];
       // The finger covers the text, so what counts is the point the handle hangs from.
-      h.drag = { fixed: side === 'from' ? s.to : s.from, dx: (side === 'from' ? box.right : box.left) - t.clientX, dy: box.top - 8 - t.clientY };
+      h.drag = { fixed: side === 'from' ? s.to : s.from, dx: (side === 'from' ? box.right : box.left) - t.clientX, dy: box.top - 8 - t.clientY, at: t.clientY < box.top ? [t.clientX, t.clientY] : null };
     }, { passive: false });
     h.addEventListener('touchmove', (e) => {
       e.preventDefault();
@@ -235,7 +239,14 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
       h.drag.last = [t.clientX, t.clientY];
       follow(h);
     }, { passive: false });
-    const stop = () => { h.drag = null; update(); };
+    const stop = (e) => {
+      const { at, last } = h.drag ?? {};
+      h.drag = null;
+      // A handle reaches over the letters above it. A tap there is meant for them.
+      const pos = e.type === 'touchend' && at && !last ? posAt(...at) : null;
+      if (pos != null) { select(pos, pos); post('keyboard'); }
+      update();
+    };
     h.addEventListener('touchend', stop);
     h.addEventListener('touchcancel', stop);
     return h;

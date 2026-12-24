@@ -196,7 +196,21 @@ const patches = [
   ['var timeoutComposition = android ? 5e3 : -1;', 'var timeoutComposition = -1;'],
   // A word written over selected text of more than one look: the text goes first, or the first letter comes twice.
   ['editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();',
-    'editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();\n\t\tif (view.state.selection instanceof TextSelection && !view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.deleteSelection().setMeta("fdpCompose", true));'],
+    'editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();\n\t\tconst cleared = window.fdpClear(view.state);\n\t\tif (cleared) view.dispatch(cleared.setMeta("fdpCompose", true));'],
+  // Taking back a new picture failed, and with it the way to everything before. The picture that is gone was still to get a name.
+  ['let foundImages = [];\n\t\t\tif (!trs.some((tr) => tr.docChanged)) return null;', 'let foundImages = [];\n\t\t\tif (!trs.some((tr) => tr.docChanged) || trs.some((tr) => tr.getMeta("history$"))) return null;'],
+  // The delete key behind a picture or a new line took the letter before it.
+  ['var DELETABLE_INLINE_ATOMS$1 = new Set(["noBreakHyphen", "tab"]);', 'var DELETABLE_INLINE_ATOMS$1 = new Set(["noBreakHyphen", "tab", "image", "lineBreak", "hardBreak"]);'],
+  ['var DELETABLE_INLINE_ATOMS = new Set(["noBreakHyphen"]);', 'var DELETABLE_INLINE_ATOMS = new Set(["noBreakHyphen", "tab", "image", "lineBreak", "hardBreak"]);'],
+  // One item leaves its list alone, not with all others.
+  ['if (firstListNode) if (!hasNonListParagraphs) mode = "remove";', 'if (firstListNode) if (!hasNonListParagraphs) {\n\t\tmode = "remove";\n\t\tparagraphsInSelection = originalParagraphsInSelection;\n\t}'],
+  // At the first level of a list nothing happened. Now what was moved to the right goes back.
+  ['if (!targets.length) return encounteredNegativeLevel ? true : false;', 'if (!targets.length) return false;'],
+  // A style for a paragraph took bold words, colours and raised letters with it. See styles.js.
+  ['clearFormattingMarks(pos + 1, pos + paragraphNode.nodeSize - 1);', 'window.fdpRestyle(tr, pos, paragraphNode, FORMATTING_MARK_NAMES);'],
+  ['clearFormattingMarks(pos + 1, pos + node.nodeSize - 1);', 'window.fdpRestyle(tr, pos, node, FORMATTING_MARK_NAMES);'],
+  // Bold that is turned off where the style is bold is a mark of its own, and the button stayed lit.
+  ['const isActiveFromMark = formatting.some((mark) => mark.name === "bold");', 'const isActiveFromMark = formatting.some((mark) => mark.name === "bold") && !hasNegatedFormattingMark(formatting, "bold");'],
   // A look chosen for the next letters put a hidden picture at the caret for the first of them. Keyboards count it as a
   // letter, see looks.js, where the look is kept instead.
   ['if (state.selection instanceof TextSelection && (state.storedMarks || !$pos.textOffset', 'if (state.selection instanceof TextSelection && (!android && state.storedMarks || !$pos.textOffset'],

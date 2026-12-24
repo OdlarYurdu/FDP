@@ -7,6 +7,7 @@
 
 const LOOKS = new Set(['bold', 'italic', 'underline', 'strike', 'textStyle', 'highlight']);
 const looksOf = (marks) => marks.filter((m) => LOOKS.has(m.type.name));
+const linkOf = (marks) => marks.find((m) => m.type.name === 'link') ?? null;
 const same = (a, b) => a.length === b.length && a.every((m) => b.some((n) => n.eq(m)));
 
 /** The paragraph at the caret: where it starts, how long it is, and its letters. */
@@ -19,7 +20,7 @@ function paragraph(doc, pos) {
   const letters = [];
   at.node(depth).descendants((node, offset) => {
     // By whole signs: half of an emoji must never get a look of its own.
-    if (node.isText) { let i = 0; for (const c of node.text) { letters.push({ c, pos: start + offset + i, looks: looksOf(node.marks) }); i += c.length; } }
+    if (node.isText) { let i = 0; for (const c of node.text) { letters.push({ c, pos: start + offset + i, looks: looksOf(node.marks), link: linkOf(node.marks) }); i += c.length; } }
     else if (node.isLeaf) letters.push({ c: '\ufffc', pos: start + offset, looks: null });
   });
   return { start, size: at.node(depth).content.size, rest: doc.content.size - at.node(depth).content.size, letters };
@@ -130,9 +131,15 @@ function createLooks() {
     if (state.selection.empty && beforeCaret + atCaret === from + end) { from = beforeCaret; end = atCaret; }
     // New letters look like the ones they replace, or else like the letter before them.
     const replaced = a.length - end > from ? a[from].looks : null;
-    const added = old.chosen ? looksOf(old.chosen) : replaced ?? a[from - 1]?.looks;
+    // A picture has no look: behind one, letters look like the nearest ones.
+    const near = a[from - 1] && (a.slice(0, from).reverse().find((l) => l.looks) ?? a.slice(from).find((l) => l.looks))?.looks;
+    const added = old.chosen ? looksOf(old.chosen) : replaced ?? near;
     const tr = state.tr;
+    // A letter within a link belongs to it, one behind it does not.
+    const around = a[from - 1]?.link && a[a.length - end]?.link && a[from - 1].link.eq(a[a.length - end].link) ? a[from - 1].link : null;
     b.forEach((letter, i) => {
+      const link = i < from ? a[i].link : i >= b.length - end ? a[a.length - b.length + i].link : a.length - end > from ? a[from].link : around;
+      if (letter.looks && link && !letter.link) tr.addMark(letter.pos, letter.pos + letter.c.length, link);
       const want = i < from ? a[i].looks : i >= b.length - end ? a[a.length - b.length + i].looks : added;
       if (!letter.looks || !want || same(letter.looks, want)) return;
       const to = letter.pos + letter.c.length;
