@@ -51,7 +51,7 @@ internal object PageReader {
         val fixed = ArrayList<PictureItem>()
 
         val shown = formulas.pictures
-        val charts = Rules.grids(found, page) { false }.filter { Rules.chart(it, found, page) != null }.map { it.box.inset(-1f) } + Rules.openCharts(found, page)
+        val charts = Rules.grids(found, page) { false }.filter { Rules.isChart(it, found, page) }.map { it.box.inset(-1f) } + Rules.openCharts(found, page)
         val drawn = (drawings(page, text) + charts).filter { d -> shown.none { it.intersects(d) } && formulas.items.none { it.box.intersects(d) } }
         val drawings = (if (charts.isEmpty()) drawn else merge(drawn)).map { panel(it, page, text, area) }.let { if (it.size > 1) merge(it) else it } + shown
         val pictures = ArrayList<PictureItem>()

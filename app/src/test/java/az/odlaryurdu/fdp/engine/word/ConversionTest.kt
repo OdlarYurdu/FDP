@@ -154,6 +154,18 @@ class ConversionTest {
         assertEquals(listOf(first, second), word.paragraphs)
     }
 
+    /** Below the title it would push everything else down, at worst off the page. */
+    @Test fun aPictureBesideATitleStaysBesideIt() {
+        val word = convert(paper {
+            line("Hesabat", 57f, 100f, 16f)
+            images += SourceImage(PRect(350f, 75f, 500f, 125f)) { PIXEL }
+            paragraph(first, 57f, 150f)
+        })
+        assertEquals(listOf("Hesabat", first), word.paragraphs)
+        assertEquals(1, word.all("wp:anchor").size)
+        assertEquals(0, word.all("wp:inline").size)
+    }
+
     @Test fun aWordPrintedTwiceToLookBolderIsReadOnce() {
         val word = convert(paper {
             line("Aviasiya", 57f, 100f, 16f)

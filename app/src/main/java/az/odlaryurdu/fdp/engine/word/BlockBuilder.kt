@@ -160,7 +160,11 @@ internal class BlockBuilder(private val page: PageItems) {
             beside.clear()
         }
         val pictures = items.filterIsInstance<PictureItem>()
-        val floating = pictures.filter { p -> items.count { it is TextItem && it.box.centerY in p.box.y0..p.box.y1 && !p.box.contains(it) } >= 2 && p.box.width < (right - left) * 0.75f }.toSet()
+        val floating = pictures.filter { p ->
+            val level = items.filterIsInstance<TextItem>().filter { it.box.centerY in p.box.y0..p.box.y1 && !p.box.contains(it) }
+            // Beside a single line only when that ends long before the picture, as a title does.
+            p.box.width < (right - left) * 0.75f && (level.size >= 2 || level.size == 1 && level[0].segment.let { it.x1 < p.box.x0 - it.size * 3 })
+        }.toSet()
         // Room above the text beside a picture counts from the upper edge of the picture.
         if (y.isNaN() && items.first() in floating) y = items.first().box.y0
         var row = ArrayList<PictureItem>()
@@ -459,13 +463,21 @@ internal class BlockBuilder(private val page: PageItems) {
         val inset = if (align == Align.CENTER && rows.size > 1) max(0f, (width - rows.maxOf { it.x1 - it.x0 }) / 2 - size) else 0f
         val indent = if (flush) inset else clean(body - left)
         val hang = if (flush) 0f else clean(first.x0 - body)
-val rightIndent = if (align == Align.CENTER) inset else if (align != Align.RIGHT && rows.size > 2 && right - rights.max() > size * 1.5f) right - rights.max() else 0f
+        // A picture further to the right, which the text ends before, stays free.
+        val free = pictures.filter { p -> rows.all { it.x1 < p.box.x0 - size * 3 } }
+        val rightIndent = when {
+            align == Align.CENTER -> inset
+            align == Align.RIGHT -> 0f
+            rows.size > 2 && right - rights.max() > size * 1.5f -> right - rights.max()
+            rows.size > 1 && free.isNotEmpty() -> max(0f, right - free.minOf { it.box.x0 } + size)
+            else -> 0f
+        }
 
         val tabs = ArrayList<TabStop>()
         val runs = ArrayList<Inline>()
         for (p in pictures) {
             // Text that is indented past the picture, or ends before it, needs not flow around it.
-            val clear = indent + left >= p.box.x1 - 1 || rows.all { it.x1 < p.box.x0 - size * 3 }
+            val clear = indent + left >= p.box.x1 - 1 || p in free
             runs += PictureRun(p.picture, p.box.width, p.box.height, if (clear) Float2(p.box.x0, p.box.y0, behind = true, page = true) else Float2(p.box.x0 - left, p.box.y0 - first.top))
         }
         val look = first.visible.first()

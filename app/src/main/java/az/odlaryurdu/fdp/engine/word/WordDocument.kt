@@ -271,8 +271,9 @@ internal class WordDocument(private val pages: List<PageItems>) {
                 result += c.blocks.drop(1)
             } else {
                 val last = result.lastOrNull()
-                // Only text that fills its column to the end flows over by itself.
-                if (i > 0 && !(last is ParagraphBlock && last.runs.any { it is TextRun } && band.columns[i - 1].bottom > end - last.size * 2.5f)) result += ColumnBreak
+                // Only text that fills its column to the end flows over by itself. What stands far to the right would have no room before.
+                val flows = last is ParagraphBlock && last.runs.any { it is TextRun } && band.columns[i - 1].bottom > end - last.size * 2.5f
+                if (i > 0 && !(flows && (first !is ParagraphBlock || first.left < band.columns[i - 1].let { it.right - it.left } * 0.5f))) result += ColumnBreak
                 result += c.blocks
             }
         }

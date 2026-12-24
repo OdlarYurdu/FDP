@@ -104,18 +104,18 @@ internal object Rules {
         }.let { all -> all.filter { g -> all.none { it !== g && it.box.inset(-1f).let { b -> b.x0 <= g.box.x0 && b.y0 <= g.box.y0 && b.x1 >= g.box.x1 && b.y1 >= g.box.y1 } && it.cells.size > 1 } } }
     }
 
-    /** Why the lines of [g] are those of a chart and not of a table, or null. */
-    fun chart(g: Grid, found: Found, page: SourcePage): String? {
+    /** Whether the lines of [g] are those of a chart and not of a table. */
+    fun isChart(g: Grid, found: Found, page: SourcePage): Boolean {
         val b = g.box
         val letters = page.lines.flatten().filter { it.c > 32 && it.centerX in b.x0..b.x1 && it.centerY in b.y0..b.y1 }
         // Nothing is printed over the lines of a table.
         val cut = letters.count { c -> val w = (c.x1 - c.x0) * 0.2f; found.vertical.any { it.at > c.x0 + w && it.at < c.x1 - w && it.from < c.base - c.size * 0.5f && it.to > c.base } }
-        if (cut >= 3) return "cut $cut"
+        if (cut >= 3) return true
         // Lines that end in the middle of nowhere.
         val v = found.vertical.filter { it.length > 6f && it.at in b.x0..b.x1 && it.from >= b.y0 - NEAR && it.to <= b.y1 + NEAR }
         fun held(x: Float, y: Float) = y < b.y0 + NEAR || y > b.y1 - NEAR || found.horizontal.any { abs(it.at - y) <= WIDE && x in it.from - NEAR..it.to + NEAR }
         val free = v.sumOf { r -> listOf(r.from, r.to).count { !held(r.at, it) } }
-        if (free >= 3) return "free $free"
+        if (free >= 3) return true
         // Bars stand on one line and end at any height.
         val fills = found.fills.filter { !isWhite(it.color) && it.box.x0 >= b.x0 - NEAR && it.box.x1 <= b.x1 + NEAR && it.box.y0 >= b.y0 - NEAR && it.box.y1 <= b.y1 + NEAR && it.box.width < b.width * 0.95f }
         fun loose(at: Float, stops: List<Float>) = stops.none { abs(it - at) <= NEAR }
@@ -123,7 +123,7 @@ internal object Rules {
         val lying = fills.filter { f -> !loose(f.box.x0, g.xs) && loose(f.box.x1, g.xs) }.groupBy { (it.box.x0 / 3).toInt() }.values.maxOfOrNull { s -> s.map { (it.box.x1 / 2).toInt() }.distinct().size } ?: 0
         val filled = g.cells.count { c -> letters.any { it.centerX in c.box.x0..c.box.x1 && it.centerY in c.box.y0..c.box.y1 } }
         val bars = max(upright, lying)
-        return if (bars >= 3 || (bars == 2 || cut + free > 0) && g.cells.size > 20 && filled < g.cells.size * 0.34f) "bars $upright $lying" else null
+        return bars >= 3 || (bars == 2 || cut + free > 0) && g.cells.size > 20 && filled < g.cells.size * 0.34f
     }
 
     /** Charts whose lines have no axis: areas of colour stand across lines of the same length. */
