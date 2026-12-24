@@ -1172,7 +1172,8 @@ class UiTest {
         write("wide", after = "world")
         shot("66-word-keys")
         assertTrue("Bold went out in the word", "bold" in onMain { app.word!!.state.on })
-        untilPage("a paragraph of two words", "$WORDS.includes('¶hello worldwide¶')")
+        // The End key goes to the end of the line, and more of the paragraph may follow there.
+        untilPage("a new paragraph with two words", "$WORDS.includes('¶hello worldwide')")
         // The usual way: a word, a space, another look, and the next word.
         press(R.string.word_bold)
         until("not bold") { "bold" !in app.word!!.state.on }
