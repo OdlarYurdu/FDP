@@ -11,6 +11,8 @@ html, body { margin: 0; background: transparent; -webkit-tap-highlight-color: tr
 @media print {
   @page { margin: 0; }
   #fdp-handles { display: none; }
+  /* Some web views count the space between the pages, and what no longer fits then goes to a sheet of its own. */
+  .superdoc-layout { display: block !important; gap: 0 !important; padding: 0 !important; }
   .superdoc-page { break-after: page; break-inside: avoid; margin: 0 !important; border: 0 !important; box-shadow: none !important; }
   .superdoc-page:last-child { break-after: auto; }
 }

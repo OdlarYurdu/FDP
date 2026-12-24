@@ -26,6 +26,8 @@ Black pages with real pictures, text that makes room for itself, and presentatio
 
 - FDP asks for one permission less. What is left: internet and installing, only for updates, and the camera, only for scanning.
 - If saving a document fails, the old one is put back. If unsaved changes cannot be kept safe, FDP says so.
+- Damaged files, even those made to do harm, can no longer keep the app busy without end.
+- Bookmarks stay on their pages when these move, even if the system closes the app before you save.
 - Scanned pages that could not be put into the PDF stay in the scanner instead of getting lost.
 
 **Also better**

@@ -81,6 +81,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.w3c.dom.Node
+import org.w3c.dom.Text
 import android.Manifest
 import android.content.pm.PackageManager
 import az.odlaryurdu.fdp.engine.PictureLayout
@@ -159,10 +161,13 @@ class UiTest {
     /** A dialog moves up when the keyboard opens; a tap on where its button was would close it. */
     private fun settled(it: UiObject2): UiObject2 {
         var at = it.visibleBounds
+        var still = 0
         repeat(20) { _ ->
             Thread.sleep(100)
             val now = it.visibleBounds
-            if (now == at) return it
+            // A slow device may stop in the middle of a movement.
+            still = if (now == at) still + 1 else 0
+            if (still == 3) return it
             at = now
         }
         return it
@@ -1885,6 +1890,10 @@ class UiTest {
         assertTrue(onMain { model.word != null })
     }
 
+    private fun Node.dropSpaces() {
+        for (n in (0 until childNodes.length).map(childNodes::item)) if (n is Text && n.data.isBlank()) removeChild(n) else n.dropSpaces()
+    }
+
     /**
      * A Word document is edited itself and not made anew from the PDF that shows it: what the PDF could not give
      * back, such as headers and the picture as it was, is still there after a change.
@@ -1901,7 +1910,10 @@ class UiTest {
         fun words(file: File, name: String) = part(file, name)?.decodeToString()?.replace(Regex("<[^>]*>"), " ")?.trim()?.replace(Regex("\\s+"), " ")
         val saved = File(target.cacheDir, "saved.docx")
         for (name in listOf("word/header1.xml", "word/footer1.xml")) assertEquals(name, words(original, name), words(saved, name))
-        for (name in listOf("word/media/image1.png", "word/theme/theme1.xml")) assertTrue(name, part(original, name).contentEquals(part(saved, name)))
+        assertTrue(part(original, "word/media/image1.png").contentEquals(part(saved, "word/media/image1.png")))
+        // The editor writes the colours and fonts of the document again, without the spaces between the elements.
+        fun tree(file: File) = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(part(file, "word/theme/theme1.xml")!!.inputStream()).documentElement.apply { dropSpaces() }
+        assertTrue("the theme", tree(original).isEqualNode(tree(saved)))
         val before = textOf(original)
         val after = textOf(saved)
         for (piece in listOf("<w:tbl>", "<w:tr[ >]", "<w:drawing", "<w:pict", "<w:numPr>", "<m:oMath>", "<w:headerReference", "<w:footerReference", "<w:sectPr")) {

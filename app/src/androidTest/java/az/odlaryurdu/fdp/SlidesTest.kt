@@ -64,7 +64,8 @@ class SlidesTest {
         fun <T> on(file: File, block: PdfSession.() -> T): T = runBlocking {
             withContext(Engine.dispatcher) { PdfSession.open(file, null, BundledFonts(context)).run { try { block() } finally { close() } } }
         }
-        fun PdfSession.words() = (0 until pageCount).map { plainText(it).replace(Regex("\\s+"), " ") }
+        // Web views from before 2022 print the joined letters "tii" so that they can only be read as "ti".
+        fun PdfSession.words() = (0 until pageCount).map { plainText(it).replace(Regex("\\s+"), " ").replace("ii", "i") }
         runBlocking { WordToPdf.convertSlides(context, asset("teqdimat.pptx"), pdf) }
         val slides = on(pdf) {
             WordExport(File(context.cacheDir, "pictures"), slides = true).use { export ->
@@ -76,7 +77,7 @@ class SlidesTest {
         runBlocking { WordToPdf.convert(context, docx, back) }
         val pages = on(back) { words() }
         assertEquals(slides.size, pages.size)
-        for (word in WORDS) for ((slide, page) in slides zip pages) assertEquals("$word\n$slide\n$page", slide.split(word).size, page.split(word).size)
+        for (word in WORDS) for ((slide, page) in slides zip pages) word.replace("ii", "i").let { assertEquals("$it\n$slide\n$page", slide.split(it).size, page.split(it).size) }
     }
 
     @Test fun aDamagedPresentationIsRefusedSoon() {
