@@ -1076,6 +1076,13 @@ class UiTest {
         return answer!!
     }
 
+    private fun tapEquation(element: String) {
+        val at = org.json.JSONArray(org.json.JSONTokener(ask("(() => { const r = $element.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].map((v) => v * devicePixelRatio); })()")).nextValue().toString())
+        val view = IntArray(2).also { onMain { app.word!!.page.getLocationOnScreen(it) } }
+        device.click(view[0] + at.getInt(0), view[1] + at.getInt(1))
+        until("formula editor", SLOW) { app.word!!.formula != null }
+    }
+
     /** Like [until], for what only the page knows: its answer comes later, so the main thread must stay free. */
     private fun untilPage(what: String, script: String) {
         val end = SystemClock.uptimeMillis() + SLOW
@@ -1105,6 +1112,11 @@ class UiTest {
             if (!finish) return
             keyboard.commitText(word, 1)
             keyboard.commitText(" ", 1)
+        }
+
+        fun erase(asKey: Boolean) {
+            if (!asKey) keyboard.deleteSurroundingText(1, 0)
+            else for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DEL))
         }
 
         fun enter() {
@@ -1392,6 +1404,33 @@ class UiTest {
         for (part in listOf("<m:nary>", "<m:rad>", "<m:bar>", "<m:f>", "sin")) assertTrue("$part is missing", part in xml)
         // Every formula that stands alone keeps a paragraph of its own.
         assertEquals(3, Regex("<w:p[ >](?:(?!</w:p>).)*<m:oMathPara>").findAll(xml).count())
+        // One letter is deleted, another written, and both the page and the file have the new formula.
+        val first = "document.querySelector('.sd-math')"
+        val label = "$first.querySelector('svg').getAttribute('aria-label')"
+        val old = ask(label)
+        val math = "(() => { let n = 0; fdp.touch.editor.state.doc.descendants((e) => { if (/^math/.test(e.type.name)) n++; }); return n; })()"
+        val count = ask(math)
+        tapEquation(first)
+        webKey(s(R.string.delete))
+        until("a letter less") { app.word!!.formula.let { it != null && it.latex.isNotBlank() && it.latex.replace(" ", "") != it.original.replace(" ", "") } }
+        webKey("7")
+        until("a letter more") { app.word!!.formula?.latex?.contains("7") == true }
+        shot("69-formula-of-word")
+        tap(R.string.apply)
+        until("applied", SLOW) { app.word!!.formula == null }
+        untilPage("the new formula on the page", "$label !== $old && $label.includes('7')")
+        shot("69-formula-applied")
+        assertEquals(count, ask(math))
+        // The delete key behind a formula opens it. Keyboards send it as a key or as a wish to change the text.
+        for (key in listOf(true, false)) {
+            ask("""(() => { const e = fdp.touch.editor, S = e.state.selection.constructor, at = +$first.dataset.pmStart;
+                e.view.focus(); e.view.dispatch(e.state.tr.setSelection(S.findFrom(e.state.doc.resolve(at + 1), 1, true))); return at; })()""")
+            TestInputMethodManagerWrapper().erase(key)
+            until("the formula instead of its end", SLOW) { app.word!!.formula?.latex?.contains("7") == true }
+            press(R.string.cancel)
+            until("closed") { app.word!!.formula == null }
+            assertEquals(count, ask(math))
+        }
         onMain { app.closeWord(reopen = false) }
     }
 

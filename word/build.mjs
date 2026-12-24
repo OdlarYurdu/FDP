@@ -40,6 +40,12 @@ const patches = [
 			// The end of a section belongs to the last piece of a paragraph, which has it in wrapperParagraph.
 			return wrapDocumentPartInParagraph(math, wrapperParagraph ?? { paragraphProperties: { ...paragraphProperties, sectPr: undefined } });
 		},`],
+  // Whether a piece of the page has to be drawn again was decided without a look at the equations in it, and by their
+  // letters alone, which are the same in x² and x₂. A changed equation stayed on the page as it was.
+  ['if (run.kind === "lineBreak") return "linebreak";\n\t\t\tif (run.kind === "tab") return [', 'if (run.kind === "lineBreak") return "linebreak";\n\t\t\tif (run.kind === "math") return window.fdpMemo.equation(run);\n\t\t\tif (run.kind === "tab") return ['],
+  ['if ("text" in run && typeof run.text === "string") hash$3 = hashString(hash$3, run.text);', 'if (run.kind === "math") hash$3 = hashString(hash$3, window.fdpMemo.equation(run));\n\t\t\t\t\t\t\tif ("text" in run && typeof run.text === "string") hash$3 = hashString(hash$3, run.text);'],
+  ['if (runA.textContent !== runB.textContent) return false;', 'if (window.fdpMemo.equation(runA) !== window.fdpMemo.equation(runB)) return false;'],
+  ['if (run.kind === "math") parts.push(`math:${run.textContent}`);', 'if (run.kind === "math") parts.push(window.fdpMemo.equation(run));'],
   // See names.js.
   ['compression = "DEFLATE" }) {\n\t\tlet zip;', 'compression = "DEFLATE" }) {\n\t\tupdatedDocs = window.fdpNameAll(updatedDocs);\n\t\tlet zip;'],
   ['let { name } = node;\n\t\tconst { elements, attributes } = node;', 'let { name } = node;\n\t\tconst { attributes } = node;\n\t\tconst elements = window.fdpOrder(name, node.elements);'],

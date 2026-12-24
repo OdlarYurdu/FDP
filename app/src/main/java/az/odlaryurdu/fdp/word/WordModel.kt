@@ -157,7 +157,8 @@ class WordModel(
             }
             "styles" -> (value as? org.json.JSONArray)?.let { a -> styles = List(a.length()) { a.getString(it) } }
             "hold" -> clipboardMenu = true
-            "formula" -> (value as? JSONObject)?.let { formula = FormulaDraft(it.getInt("at"), it.getString("latex")) }
+            // A key that is held down asks for the same equation again and again.
+            "formula" -> if (formula == null) (value as? JSONObject)?.let { formula = FormulaDraft(it.getInt("at"), it.getString("latex"), it.optBoolean("start")) }
             "pages" -> pages = (value as? Int) ?: pages
             "changed" -> {
                 changes = earlier + (value as? Int ?: 0)

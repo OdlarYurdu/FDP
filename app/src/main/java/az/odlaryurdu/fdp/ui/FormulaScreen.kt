@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +73,7 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, onDone: (WrittenF
             "surface" to scheme.surface.css(), "bar" to scheme.surfaceContainer.css(), "key" to (if (scheme.isBlack) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest).css(),
             "ink" to scheme.onSurface.css(), "quiet" to scheme.onSurfaceVariant.css(), "accent" to scheme.primary.css(), "on" to scheme.onPrimary.css(),
         )
-        FormulaPage(context, draft.latex, labels, colors) { event, value ->
+        FormulaPage(context, draft.latex, labels, colors, draft.fromStart) { event, value ->
             when (event) {
                 "ready" -> {
                     ready = true
@@ -110,6 +111,7 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, onDone: (WrittenF
                 IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, canUndo) { page.call("undo") }
                 IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, canRedo) { page.call("redo") }
                 val empty = draft.latex.isBlank()
+                if (draft.place != null && !empty) IconAction(Icons.Rounded.Delete, R.string.formula_delete, ready) { onDone(null) }
                 Button({ if (empty) onDone(null) else page.call("finish") }, Modifier.padding(start = 8.dp), enabled = ready && (!empty || draft.place != null)) {
                     Text(stringResource(if (draft.place == null) R.string.insert else if (empty) R.string.delete else R.string.apply))
                 }

@@ -101,6 +101,7 @@
     <string name="form_field">Form sahəsi</string>
     <string name="formula">Düstur</string>
     <string name="formula_discard">Düstur atılsın?</string>
+    <string name="formula_delete">Düsturu sil</string>
     <string name="from_images">Şəkillər</string>
     <string name="from_pdf">Başqa PDF</string>
     <string name="gallery">Qalereya</string>

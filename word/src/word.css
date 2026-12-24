@@ -1,6 +1,7 @@
 html, body { margin: 0; background: transparent; -webkit-tap-highlight-color: transparent; }
 #editor { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: pan-x pan-y; }
 #fdp-handles { position: absolute; left: 0; top: 0; z-index: 1000; }
+#fdp-chosen { display: none; position: absolute; border-radius: 4px; background: #7a3cff33; box-shadow: 0 0 0 2px #7a3cff; pointer-events: none; }
 .fdp-handle { display: none; position: absolute; left: 0; top: 0; width: 20px; height: 20px; touch-action: none; }
 .fdp-handle::before { content: ''; position: absolute; inset: 0; background: #7a3cff; }
 .fdp-handle::after { content: ''; position: absolute; inset: -14px; }

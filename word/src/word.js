@@ -6,6 +6,7 @@ import { nameAll, ordered } from './names.js';
 import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';
+import { guardEquations } from './equations.js';
 
 // The only ways out that the rules in index.html and the app's network lock do not cover. Nothing here needs them.
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
@@ -37,6 +38,7 @@ const fonts = {
 let doc = null;
 let toolbar = null;
 let touch = null;
+let equations = null;
 let pages = 0;
 let ready = false;
 /** What went wrong while the document was being saved. SuperDoc then returns the file as it was before. */
@@ -148,7 +150,8 @@ async function open(password) {
         ready = true;
         if (!printing) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
-          touch ??= installTouch({ finishWord, doc: () => doc, post, onFormula: editFormula });
+          touch ??= installTouch({ finishWord, doc: () => doc, post, onFormula: editFormula, equations: () => equations });
+          equations ??= guardEquations(touch.editor, editFormula);
           toolbar.subscribe(postState);
           postState();
           fitText();
@@ -192,12 +195,16 @@ function setSize(e, half) {
   else for (const c of e.elements ?? []) setSize(c, half);
 }
 
-/** Opens the equation under the finger. */
-async function editFormula(at) {
-  const node = touch.editor.state.doc.nodeAt(at);
-  if (!/^math/.test(node?.type.name)) return;
-  await loadMath();
-  post('formula', { at, latex: window.fdpMath.toLatex(node.attrs.originalXml) });
+/** Opens the equation at the position [at], with the caret at its end or its beginning. */
+async function editFormula(at, start = false) {
+  try {
+    const node = touch.editor.state.doc.nodeAt(at);
+    if (!/^math/.test(node?.type.name)) return;
+    await loadMath();
+    post('formula', { at, start, latex: window.fdpMath.toLatex(node.attrs.originalXml) });
+  } catch (e) {
+    post('error', String(e?.message ?? e));
+  }
 }
 
 /**
@@ -212,6 +219,11 @@ function finishWord() {
   view.dom.dispatchEvent(new Event('fdpfinish'));
   return view.state.doc !== before;
 }
+
+const SLICE = 'application/x-superdoc-slice';
+const MEDIA = 'application/x-superdoc-media';
+/** What was copied last, with all that SuperDoc knows about it. */
+let copied = null;
 
 const CHUNK = 1 << 20;
 
@@ -249,16 +261,22 @@ window.fdp = {
   run(id, value) {
     if (toggleInWord(id)) return true;
     finishWord();
-    return toolbar.execute(id, value ?? undefined);
+    return equations.command(() => toolbar.execute(id, value ?? undefined));
   },
   fitText,
   getZoom: () => doc.getZoom(),
   /** What is selected, for the clipboard of the phone. */
   copy() {
     const { view } = touch.editor;
-    const slice = view.state.selection.content();
-    const { dom, text } = view.serializeForClipboard(slice);
-    return { html: dom.innerHTML, text };
+    const { dom, text } = view.serializeForClipboard(view.state.selection.content());
+    // SuperDoc puts everything into the clipboard that HTML has no words for, such as equations.
+    const clipboardData = new DataTransfer();
+    view.dom.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }));
+    const whole = clipboardData.getData('text/html');
+    // The clipboard of the phone takes no more than this. Within the document nothing is lost all the same.
+    const html = [whole, dom.innerHTML].find((h) => h && h.length < 200_000) ?? '';
+    copied = { html, text, slice: clipboardData.getData(SLICE), media: clipboardData.getData(MEDIA) };
+    return { html, text };
   },
   cut() {
     const copied = this.copy();
@@ -272,6 +290,13 @@ window.fdp = {
     const clipboardData = new DataTransfer();
     if (html) clipboardData.setData('text/html', html);
     clipboardData.setData('text/plain', text ?? '');
+    if (copied?.slice && copied.text === (text ?? '') && copied.html === (html ?? '')) {
+      clipboardData.setData(SLICE, copied.slice);
+      if (copied.media) clipboardData.setData(MEDIA, copied.media);
+    }
+    // What is pasted never takes the place of an equation that was only touched.
+    const { selection, tr } = view.state;
+    if (selection.node?.type.name === 'mathBlock') view.dispatch(tr.setSelection(selection.constructor.near(tr.doc.resolve(selection.to), 1)));
     view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   },
   setStyle(id) {
@@ -306,6 +331,8 @@ window.fdp = {
       const old = at == null ? null : state.doc.nodeAt(at);
       if (at != null && !/^math/.test(old?.type.name)) throw new Error('The equation is gone');
       const tr = state.tr;
+      const { constructor: Selection } = state.selection;
+      tr.setMeta('fdpMath', true);
       if (!xml) {
         view.dispatch(tr.delete(at, at + old.nodeSize));
         return;
@@ -316,7 +343,9 @@ window.fdp = {
       const attrs = (whole) => ({ originalXml: whole, textContent: letters(math) });
       if (old) {
         const para = old.attrs.originalXml;
-        view.dispatch(tr.setNodeMarkup(at, null, { ...old.attrs, ...attrs(para.name === 'm:oMathPara' ? { ...para, elements: [...para.elements.filter((e) => e.name !== 'm:oMath'), math] } : math) }));
+        tr.setNodeMarkup(at, null, { ...old.attrs, ...attrs(para.name === 'm:oMathPara' ? { ...para, elements: [...para.elements.filter((e) => e.name !== 'm:oMath'), math] } : math) });
+        // The caret goes on behind the equation.
+        view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(at + old.nodeSize), 1)));
         return;
       }
       tr.deleteSelection();
@@ -333,7 +362,7 @@ window.fdp = {
       const side = { center: 'center', right: 'right' }[toolbar.getSnapshot().commands['text-align']?.value] ?? 'left';
       const whole = alone ? element('m:oMathPara', [element('m:oMathParaPr', [element('m:jc', [], { 'm:val': side })]), math], { 'xmlns:m': math.attributes['xmlns:m'] }) : math;
       tr.insert(pos, state.schema.nodes.mathInline.create(attrs(whole)));
-      tr.setSelection(state.selection.constructor.near(tr.doc.resolve(pos + 1), 1));
+      tr.setSelection(Selection.near(tr.doc.resolve(pos + 1), 1));
       view.dispatch(tr.scrollIntoView());
       view.focus();
     } catch (e) {
@@ -347,6 +376,6 @@ window.fdp = {
 };
 for (const name of ['prepareMath', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
   const act = window.fdp[name];
-  window.fdp[name] = function (...args) { finishWord(); return act.apply(this, args); };
+  window.fdp[name] = function (...args) { finishWord(); return equations ? equations.command(() => act.apply(this, args)) : act.apply(this, args); };
 }
 post('loaded');

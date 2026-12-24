@@ -86,7 +86,23 @@ function table(node, { nextBlockId: ids, positions, bookmarks, converterContext,
   return block;
 }
 
+const equations = new WeakMap();
+const numbers = new Map();
+
+/** Tells equations apart by all that is in them. */
+function equation({ ommlJson, textContent, width, height }) {
+  let number = ommlJson && equations.get(ommlJson);
+  if (ommlJson && number === undefined) {
+    const text = JSON.stringify(ommlJson);
+    number = numbers.get(text);
+    if (number === undefined) numbers.set(text, number = numbers.size);
+    equations.set(ommlJson, number);
+  }
+  return `math:${number ?? textContent}:${width}:${height}`;
+}
+
 window.fdpMemo = {
+  equation,
   tracked: holds((n) => n.attrs.trackChange != null || n.marks.some((m) => /^track(Insert|Delete|Format)$/.test(m.type.name))),
   marked: holds((n) => n.marks.some((m) => m.type.name === 'aiMark')),
   permits: holds((n) => /^perm(Start|End)/.test(n.type.name)),

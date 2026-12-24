@@ -102,6 +102,7 @@
     <string name="form_field">Form field</string>
     <string name="formula">Formula</string>
     <string name="formula_discard">Discard the formula?</string>
+    <string name="formula_delete">Delete formula</string>
     <string name="from_images">Images</string>
     <string name="from_pdf">Another PDF</string>
     <string name="gallery">Gallery</string>

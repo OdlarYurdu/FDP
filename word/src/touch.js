@@ -4,7 +4,7 @@
 const SLOP = 10;
 const LONG_PRESS = 420;
 
-export function installTouch({ doc, post, onFormula, finishWord }) {
+export function installTouch({ doc, post, onFormula, finishWord, equations }) {
   const view = () => doc()?.activeEditor?.presentationEditor ?? doc()?.config.documents[0]?.getPresentationEditor?.();
   const editor = () => view()?.getActiveEditor() ?? doc()?.activeEditor;
   const root = document.getElementById('editor');
@@ -69,6 +69,29 @@ export function installTouch({ doc, post, onFormula, finishWord }) {
     return true;
   }
 
+  /** The equation at a point of the screen. One that stands alone has its whole line. */
+  function equationAt(target, x, y) {
+    const hit = target.closest?.('.sd-math');
+    if (hit) return hit.dataset.pmStart;
+    for (const e of target.closest?.('.superdoc-page')?.querySelectorAll('.sd-math') ?? []) {
+      const box = e.getBoundingClientRect();
+      if (y < box.top || y > box.bottom) continue;
+      const line = (e.closest('.superdoc-line') ?? e).getBoundingClientRect();
+      if (x >= line.left && x <= line.right && editor().state.doc.nodeAt(Number(e.dataset.pmStart))?.type.name === 'mathBlock') return e.dataset.pmStart;
+    }
+    return null;
+  }
+
+  /** The place of the equation, also when finishing the word that is being written has moved it. */
+  function finishedAt(at, then) {
+    const node = editor().state.doc.nodeAt(at);
+    finished(() => {
+      const places = [];
+      editor().state.doc.descendants((n, pos) => { if (n === node) places.push(pos); });
+      if (places.length) then(places.reduce((a, b) => (Math.abs(b - at) < Math.abs(a - at) ? b : a)));
+    });
+  }
+
   const block = (at) => { for (let i = at.depth; i > 0; i--) if (at.node(i).type.name === 'paragraph') return i; return at.depth; };
   const blockStart = (at) => at.start(block(at));
   const blockEnd = (at) => at.end(block(at));
@@ -100,7 +123,15 @@ export function installTouch({ doc, post, onFormula, finishWord }) {
     timer = setTimeout(() => {
       if (!touch || touch.moved) return;
       touch.held = true;
-      const { x, y } = touch;
+      const { x, y, target: on } = touch;
+      const equation = equationAt(on, x, y);
+      if (equation) {
+        return finishedAt(Number(equation), (at) => {
+          equations().hold(at);
+          post('hold');
+          update();
+        });
+      }
       finished(() => {
         if (selectWord(x, y)) editor().view.focus();
         else click(document.elementFromPoint(x, y) ?? root, x, y);
@@ -127,19 +158,8 @@ export function installTouch({ doc, post, onFormula, finishWord }) {
     e.preventDefault();
     holdColumn();
     if (t.held) { post('keyboard'); return; }
-    const formula = t.target.closest?.('.sd-math')?.dataset.pmStart;
-    if (formula) {
-      // Finishing the word that is being written can move the equation.
-      let at = Number(formula);
-      const node = editor().state.doc.nodeAt(at);
-      if (finishWord()) {
-        const places = [];
-        editor().state.doc.descendants((n, pos) => { if (n === node) places.push(pos); });
-        if (places.length) at = places.reduce((a, b) => (Math.abs(b - at) < Math.abs(a - at) ? b : a));
-      }
-      onFormula(at);
-      return;
-    }
+    const formula = equationAt(t.target, t.x, t.y);
+    if (formula) return finishedAt(Number(formula), (at) => onFormula(at));
     const again = performance.now() - lastTap.at < 320 && Math.hypot(t.x - lastTap.x, t.y - lastTap.y) < 24;
     lastTap = { at: again ? 0 : performance.now(), x: t.x, y: t.y };
     finished(() => {
@@ -166,6 +186,7 @@ export function installTouch({ doc, post, onFormula, finishWord }) {
     pinch = { gap: gap(e), zoom: doc().getZoom(), factor: 1, x: m.x, y: m.y, now: m, page: { x: m.x + window.scrollX, y: m.y + window.scrollY } };
     root.style.transformOrigin = `${pinch.page.x}px ${pinch.page.y}px`;
     hide();
+    frame.style.display = 'none';
   }
 
   function movePinch(e) {
@@ -219,6 +240,9 @@ export function installTouch({ doc, post, onFormula, finishWord }) {
     h.addEventListener('touchcancel', stop);
     return h;
   });
+  const frame = document.createElement('div');
+  frame.id = 'fdp-chosen';
+  layer.append(frame);
   document.body.append(layer);
 
   function follow(h) {
@@ -240,7 +264,11 @@ export function installTouch({ doc, post, onFormula, finishWord }) {
   /** Puts the handles at the ends of the selection. */
   function update() {
     const s = editor()?.state.selection;
-    if (!s || s.empty || !s.$from.parent.inlineContent && !s.$from.depth) return hide();
+    const held = equations()?.held;
+    const chosen = held == null ? null : root.querySelector(`.sd-math[data-pm-start="${held}"]`)?.getBoundingClientRect();
+    frame.style.display = chosen ? 'block' : 'none';
+    if (chosen) Object.assign(frame.style, { left: `${chosen.left + window.scrollX}px`, top: `${chosen.top + window.scrollY}px`, width: `${chosen.width}px`, height: `${chosen.height}px` });
+    if (!s || s.node || s.empty || !s.$from.parent.inlineContent && !s.$from.depth) return hide();
     const rects = view().getRangeRects(s.from, s.to);
     if (!rects.length) return hide();
     const first = rects[0];
