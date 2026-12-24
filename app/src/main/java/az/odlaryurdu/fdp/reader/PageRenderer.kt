@@ -8,9 +8,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import az.odlaryurdu.fdp.engine.AnnotId
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.PdfSession
 import com.artifex.mupdf.fitz.Cookie
+import com.artifex.mupdf.fitz.Device
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -290,17 +292,28 @@ class PageRenderer(
             val bitmap = reuse?.takeIf { it.allocationByteCount >= w * h * 4 }?.apply { reconfigure(w, h, Bitmap.Config.ARGB_8888) }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(android.graphics.Color.WHITE)
+            paint(bitmap, area, scale) { session.draw(page, it, scale, cookie) }
+            return bitmap
+        }
+
+        /** Draws only an annotation, with nothing around it. Call on the engine thread. */
+        fun drawMark(session: PdfSession, id: AnnotId, area: PRect, scale: Float): Bitmap {
+            val bitmap = Bitmap.createBitmap(ceil(area.width * scale).toInt().coerceAtLeast(1), ceil(area.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            paint(bitmap, area, scale) { session.annotations.draw(id, it, scale) }
+            return bitmap
+        }
+
+        private fun paint(bitmap: Bitmap, area: PRect, scale: Float, block: (Device) -> Unit) {
             val device = AndroidDrawDevice(bitmap, (area.x0 * scale).roundToInt(), (area.y0 * scale).roundToInt())
             try {
                 // A damaged page still shows whatever could be drawn.
                 runCatching {
-                    session.draw(page, device, scale, cookie)
+                    block(device)
                     device.close()
                 }
             } finally {
                 device.destroy()
             }
-            return bitmap
         }
     }
 }

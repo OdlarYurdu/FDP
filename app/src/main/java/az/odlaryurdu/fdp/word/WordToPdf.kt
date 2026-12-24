@@ -6,6 +6,7 @@ import android.print.PrintAttributes
 import android.view.View
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.Engine
+import az.odlaryurdu.fdp.web.OfflinePage
 import com.artifex.mupdf.fitz.PDFDocument
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -18,14 +19,19 @@ import kotlin.math.ceil
 
 class WordPasswordException : IOException()
 
-/** Lays a Word document out in its pages and writes them as a PDF, so that it can be read like one. */
+/** Lays a Word document or a presentation out in its pages and writes them as a PDF, so that it can be read like one. */
 object WordToPdf {
     private const val TIMEOUT = 120_000L
     private const val PX_PER_INCH = 96f
 
-    suspend fun convert(context: Context, source: File, target: File, password: String? = null) = withContext(Dispatchers.Main) {
+    suspend fun convert(context: Context, source: File, target: File, password: String? = null) =
+        convert(context, target) { on -> WordPage(context, source, printing = true, author = "", password = password, on = on) }
+
+    suspend fun convertSlides(context: Context, source: File, target: File) = convert(context, target) { on -> SlidesPage(context, source, on) }
+
+    private suspend fun convert(context: Context, target: File, open: (on: (String, Any?) -> Unit) -> OfflinePage) = withContext(Dispatchers.Main) {
         val sizes = CompletableDeferred<List<Pair<Int, Int>>>()
-        val page = WordPage(context, source, printing = true, author = "", password = password) { event, value ->
+        val page = open { event, value ->
             when (event) {
                 "print" -> sizes.complete((value as JSONArray).let { a -> List(a.length()) { a.getJSONArray(it).let { p -> p.getInt(0) to p.getInt(1) } } })
                 "password" -> sizes.completeExceptionally(WordPasswordException())
@@ -45,7 +51,7 @@ object WordToPdf {
         }
     }
 
-    private suspend fun print(page: WordPage, pages: List<Pair<Int, Int>>, target: File) {
+    private suspend fun print(page: OfflinePage, pages: List<Pair<Int, Int>>, target: File) {
         // All sheets of a print have one size; pages that are smaller are cut out of theirs afterwards.
         val width = pages.maxOf { it.first }
         val height = pages.maxOf { it.second }

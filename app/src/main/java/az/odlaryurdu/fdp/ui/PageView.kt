@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
@@ -76,7 +77,9 @@ import az.odlaryurdu.fdp.engine.AnnotStyle
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
+import az.odlaryurdu.fdp.reader.CarriedMark
 import az.odlaryurdu.fdp.reader.FitMode
+import az.odlaryurdu.fdp.reader.MarkPicture
 import az.odlaryurdu.fdp.reader.PageBitmap
 import az.odlaryurdu.fdp.reader.PageBox
 import az.odlaryurdu.fdp.reader.PageRenderer
@@ -133,7 +136,6 @@ fun PageView(
     val haptics = LocalHapticFeedback.current
     val motion = remember(model) { Motion(vp, scope, density) { model.settings.fit } }
     var live by remember(model) { mutableStateOf<LiveMark?>(null) }
-    var dragRect by remember(model) { mutableStateOf<PRect?>(null) }
     val link by rememberUpdatedState(onLink)
     val tapEmpty by rememberUpdatedState(onTapEmpty)
     val tapMarker by rememberUpdatedState(onMarker)
@@ -162,7 +164,6 @@ fun PageView(
             model, motion, marker,
             onMarker = { tapMarker() },
             onLive = { live = it },
-            onDragRect = { dragRect = it },
             onLink = { link(it) },
             onTapEmpty = { tapEmpty() },
             onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
@@ -185,12 +186,12 @@ fun PageView(
         drawRect(colors.desk)
         if (!vp.isReady) return@Canvas
         if (vp.continuous || vp.swipe == 0f) {
-            for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect)
+            for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live)
         } else {
             val other = motion.neighbour(vp.swipe)
-            if (other == null) translateBy(vp.swipe) { for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live, dragRect) }
+            if (other == null) translateBy(vp.swipe) { for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), live) }
             else drawPageTurn(vp, other, colors) { box, r, current, cut ->
-                if (current) drawPage(model, colors, box, r, live, dragRect, cut) else drawPaper(model, colors, box, r, cut)
+                if (current) drawPage(model, colors, box, r, live, cut) else drawPaper(model, colors, box, r, cut)
             }
         }
     }
@@ -244,7 +245,7 @@ private object RealTime : MotionDurationScale {
 
 /** Animated movement of the page. Any touch stops it. */
 private class Motion(
-    private val vp: Viewport, private val scope: CoroutineScope, private val density: Density, private val homeFit: () -> FitMode,
+    private val vp: Viewport, private val scope: CoroutineScope, val density: Density, private val homeFit: () -> FitMode,
 ) {
     private var job: Job? = null
     /** True while the view moves, by finger or on its own. */
@@ -284,6 +285,16 @@ private class Motion(
         job = scope.launch(RealTime) {
             block()
             moving = false
+        }
+    }
+
+    /** Calls [step] with the seconds since the last time until [stop]. */
+    fun everyFrame(step: (seconds: Float) -> Unit) = animate {
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            step((now - last) / 1e9f)
+            last = now
         }
     }
 
@@ -387,7 +398,6 @@ private class PageGestures(
     private val marker: MarkerPlace,
     private val onMarker: () -> Unit,
     private val onLive: (LiveMark?) -> Unit,
-    private val onDragRect: (PRect?) -> Unit,
     private val onLink: (String) -> Unit,
     private val onTapEmpty: () -> Unit,
     private val onLongPress: () -> Unit,
@@ -466,7 +476,7 @@ private class PageGestures(
         return true
     }
 
-    // Moves or resizes the selected annotation.
+    // Moves or resizes the selected annotation. It can be carried to any page: at the edges of the screen the pages move on.
     private suspend fun AwaitPointerEventScope.annotHandle(down: PointerInputChange): Boolean {
         val a = model.selectedAnnot ?: return false
         if (!a.canMove || !model.canAnnotate) return false
@@ -480,20 +490,84 @@ private class PageGestures(
         }
         if (corner == null && !r.inset(-8.dp.toPx()).contains(PPoint(down.position.x, down.position.y))) return false
         val keepRatio = a.kind == AnnotKind.STAMP
-        var result: PRect? = null
-        val moved = drag(down) { c ->
-            val k = 1 / (vp.scale * box.factor)
-            val d = (c.position - down.position) * k
-            val next = if (corner == null) a.rect.offset(d.x, d.y) else resized(a.rect, corner, d, keepRatio)
-            result = if (corner == null) next.coerceInside(box.crop) else next
-            onDragRect(result)
+        val middle = Offset(r.centerX, r.centerY) - down.position
+        var finger = down.position
+        var picture: MarkPicture? = null
+        var goal: Pair<Int, PRect>? = null
+        fun follow() {
+            goal = if (corner == null) placeAt(finger + middle, a.rect) else a.id.page to resized(a.rect, corner, (finger - down.position) / (vp.scale * box.factor), keepRatio)
+            goal?.let { (page, rect) -> model.carried = CarriedMark(page, rect, picture) }
         }
-        onDragRect(null)
-        if (moved == null) return true
-        if (moved) result?.let(model::moveSelected)
+        val edges = Edges(down.position)
+        var moved: Boolean? = null
+        try {
+            moved = drag(down) { c ->
+                finger = c.position
+                if (goal == null) {
+                    model.lift(a, vp.scale * box.factor) {
+                        picture = it
+                        // It can come when the mark lies in its new place already.
+                        model.carried?.let { now -> if (now.picture == null) model.carried = CarriedMark(now.page, now.rect, it, now.revision) }
+                    }
+                    if (corner == null) motion.everyFrame { seconds -> if (edges.push(finger, seconds)) follow() }
+                }
+                follow()
+            }
+        } finally {
+            motion.stop()
+            if (moved != true) model.carried = null
+        }
+        val (page, rect) = goal ?: (null to null)
+        if (moved == true && page != null && rect != null) model.moveSelected(page, rect)
         // A tap on the selected annotation deselects it.
-        else model.deselect()
+        else if (moved == false) model.deselect()
         return true
+    }
+
+    /** The page nearest to [middle] on the screen, and the place there for something as large as [size]. */
+    private fun placeAt(middle: Offset, size: PRect): Pair<Int, PRect>? {
+        fun away(box: PageBox): Float {
+            val r = vp.toScreen(box, box.crop)
+            return hypot(maxOf(r.x0 - middle.x, middle.x - r.x1, 0f), maxOf(r.y0 - middle.y, middle.y - r.y1, 0f))
+        }
+        val box = vp.visibleBoxes().minByOrNull(::away) ?: return null
+        // On a smaller page it has to become smaller too.
+        val k = minOf(1f, box.crop.width / max(size.width, 1f), box.crop.height / max(size.height, 1f))
+        val at = vp.toPage(box, middle.x, middle.y)
+        val w = size.width * k
+        val h = size.height * k
+        return box.page to PRect(at.x - w / 2, at.y - h / 2, at.x + w / 2, at.y + h / 2).coerceInside(box.crop)
+    }
+
+    /** Moves the pages on while a finger with a mark, first at [start], is held at an edge of the screen. */
+    private inner class Edges(private val start: Offset) {
+        private var free = false
+        private var held = 0f
+
+        /** Returns whether something moved. */
+        fun push(finger: Offset, seconds: Float): Boolean {
+            val zone = EDGE * motion.density.density
+            // From -1 to 1. A mark that was at the edge to begin with moves nothing until the finger goes further there.
+            fun pull(at: Float, from: Float, low: Float, high: Float): Float {
+                val depth = if (at < low + zone) (low + zone - at) / zone else if (at > high - zone) (high - zone - at) / zone else return 0f
+                val onward = (from - at) * depth > 0 && abs(from - at) > zone / 4
+                return if (free || onward) depth.coerceIn(-1f, 1f) else 0f
+            }
+            val x = pull(finger.x, start.x, 0f, vp.width.toFloat()).let { if (vp.continuous || abs(it) > 0.3f) it else 0f }
+            val y = pull(finger.y, start.y, vp.topInset, vp.height - vp.bottomInset)
+            if (finger.x in zone..vp.width - zone && finger.y in vp.topInset + zone..vp.height - vp.bottomInset - zone) free = true
+            if (x == 0f) held = 0f
+            if (x == 0f && y == 0f) return false
+            val step = EDGE_SPEED * motion.density.density * seconds
+            val rest = vp.panBy(x * step, y * step)
+            // Where nothing is left to the side, a sheet is turned.
+            if (vp.continuous || x == 0f || abs(rest.x) < abs(x * step) / 2) return true
+            held += seconds
+            if (held < TURN_AFTER) return true
+            held = 0f
+            motion.neighbour(x)?.let(vp::showRow)
+            return true
+        }
     }
 
     private fun resized(r: PRect, corner: Int, d: Offset, keepRatio: Boolean): PRect {
@@ -531,7 +605,6 @@ private class PageGestures(
             val e = awaitPointerEvent()
             if (e.changes.count { it.pressed } > 1) {
                 onLive(null)
-                onDragRect(null)
                 model.clearSelection()
                 transform(e)
                 return true
@@ -539,7 +612,6 @@ private class PageGestures(
             val c = e.changes.firstOrNull { it.id == down.id } ?: break
             if (c.isTakenAway) {
                 onLive(null)
-                onDragRect(null)
                 model.clearSelection()
                 return true
             }
@@ -756,6 +828,11 @@ private class PageGestures(
         /** Per second. */
         val MIN_FLICK = 300.dp
         val MAX_SPEED = 9000.dp
+        /** Width of the edges where the pages move on under something that is carried (dp), and how fast at most (dp per second). */
+        const val EDGE = 64f
+        const val EDGE_SPEED = 900f
+        /** Seconds at the side until the sheet is turned. */
+        const val TURN_AFTER = 0.7f
     }
 }
 
@@ -825,7 +902,7 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
     }
 }
 
-private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect, live: LiveMark?, dragRect: PRect?, cut: Boolean = true) {
+private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: PageBox, r: PRect, live: LiveMark?, cut: Boolean = true) {
     val vp = model.viewport
     drawPaper(model, colors, box, r, cut)
     val page = box.page
@@ -869,7 +946,19 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
         drawHandle(a, -1, colors.accent)
         drawHandle(b, 1, colors.accent)
     }
-    model.selectedAnnot?.takeIf { it.id.page == page }?.let { drawSelected(it, vp.toScreen(box, dragRect ?: it.rect), colors) }
+    val carried = model.carried
+    if (carried != null && carried.page == page) carried.picture?.let { p ->
+        val kx = if (p.rect.width > 0.01f) carried.rect.width / p.rect.width else 1f
+        val ky = if (p.rect.height > 0.01f) carried.rect.height / p.rect.height else 1f
+        val x = carried.rect.x0 + (p.area.x0 - p.rect.x0) * kx
+        val y = carried.rect.y0 + (p.area.y0 - p.rect.y0) * ky
+        val b = vp.toScreen(box, PRect(x, y, x + p.area.width * kx, y + p.area.height * ky))
+        drawImage(
+            p.image, dstOffset = IntOffset(b.x0.roundToInt(), b.y0.roundToInt()),
+            dstSize = IntSize(b.width.roundToInt().coerceAtLeast(1), b.height.roundToInt().coerceAtLeast(1)), colorFilter = colors.filter,
+        )
+    }
+    model.selectedAnnot?.takeIf { (carried?.page ?: it.id.page) == page }?.let { drawSelected(it, vp.toScreen(box, carried?.rect ?: it.rect), colors) }
 }
 
 private fun DrawScope.drawHandle(tip: Offset, side: Int, color: Color) {

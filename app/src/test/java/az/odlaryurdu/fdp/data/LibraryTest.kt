@@ -32,6 +32,15 @@ class LibraryTest {
         assertTrue(l["u1"] != null && l["u2"] != null)
     }
 
+    @Test fun aNewNameKeepsWhatIsRemembered() {
+        val l = Library(file)
+        for (i in 1..3) l.update("u$i", "$i") { it.copy(openedAt = i.toLong(), page = i) }
+        l.move("u2", "file:///new", "Yeni ad.pdf")
+        l.move("nothing", "u1", "x")
+        assertEquals(listOf("u3", "file:///new", "u1"), Library(file).entries.map { it.uri })
+        assertEquals("Yeni ad.pdf" to 2, l["file:///new"]!!.run { title to page })
+    }
+
     @Test fun aDamagedFileIsNotFatal() {
         file.writeText("{oops")
         assertEquals(emptyList<LibraryEntry>(), Library(file).entries)

@@ -194,6 +194,64 @@ class EngineTest {
         assertNotNull(s.annotations.get(box))
     }
 
+    /** A mark that is dragged to another page is the same there, and one undo brings it back. */
+    @Test fun marksMoveToAnotherPage() {
+        val square = Formula("\\square", 0f, -200f, 1000f, 1000f, "100 -100 m 900 -100 l 900 700 l 100 700 l h f")
+        val to = PRect(200f, 300f, 320f, 380f)
+        val kinds = mapOf<String, (PdfSession) -> AnnotId>(
+            "picture" to { s -> s.annotations.addImage(0, jpeg(), PPoint(300f, 700f), 0.3f) },
+            "formula" to { s -> s.annotations.addFormula(0, square, PPoint(300f, 400f), 40f, 0xFF0000FF.toInt()) },
+            "stamp" to { s -> s.annotations.addStamp(0, "Approved", PPoint(300f, 600f)) },
+            "text" to { s -> s.annotations.addFreeText(0, PPoint(72f, 500f), "Şəhər", style) },
+            "note" to { s -> s.annotations.addNote(0, PPoint(72f, 500f), "Şəhər", style) },
+            "pen" to { s -> s.annotations.addInk(0, listOf(listOf(PPoint(10f, 10f), PPoint(50f, 80f), PPoint(90f, 20f))), style) },
+            "line" to { s -> s.annotations.addLine(0, PPoint(100f, 100f), PPoint(200f, 150f), true, style) },
+            "box" to { s -> s.annotations.addShape(0, AnnotKind.SQUARE, PRect(10f, 10f, 50f, 50f), style) },
+            "polygon" to { s -> s.annotations.addPolygon(0, listOf(PPoint(10f, 10f), PPoint(50f, 80f), PPoint(90f, 20f)), style) },
+        )
+        for ((name, add) in kinds) {
+            val s = session(textPdf(listOf("one"), listOf("two"), listOf("three")))
+            s.annotations.addShape(2, AnnotKind.CIRCLE, PRect(10f, 10f, 50f, 50f), style)
+            val plain = s.pixels(0)
+            val id = add(s)
+            val first = s.pixels(0)
+            val third = s.pixels(2)
+            val before = s.annotations.get(id)!!
+            val moved = s.annotations.moveTo(id, 2, to)
+            val after = s.annotations.get(moved)!!
+            assertEquals(name, 2, after.id.page)
+            for ((a, b) in listOf(to.x0 to after.rect.x0, to.y0 to after.rect.y0, to.x1 to after.rect.x1, to.y1 to after.rect.y1)) assertEquals(name, a, b, if (name == "note") 200f else if (name == "stamp") 25f else 0.6f)
+            assertEquals(name, before.copy(id = after.id, rect = after.rect, points = after.points, modifiedAt = after.modifiedAt), after)
+            assertArrayEquals(name, plain, s.pixels(0))
+            assertFalse(name, third.contentEquals(s.pixels(2)))
+            val there = s.pixels(2)
+            assertArrayEquals(name, there, s.savedCopy().pixels(2))
+            assertEquals(name, listOf(0, 0, 2), s.savedCopy().run { List(3) { annotations.list(it).size } })
+            s.undo()
+            assertArrayEquals(name, first, s.pixels(0))
+            assertArrayEquals(name, third, s.pixels(2))
+            s.redo()
+            assertArrayEquals(name, there, s.pixels(2))
+            // And back again to where it came from.
+            s.annotations.moveTo(moved, 0, before.rect)
+            assertArrayEquals(name, first, s.pixels(0))
+            assertArrayEquals(name, third, s.pixels(2))
+        }
+    }
+
+    /** On a sheet that lies on its side a picture looks the same as one that was put there at once. */
+    @Test fun marksMoveToATurnedPage() {
+        val s = session(textPdf(listOf("one"), listOf("two")))
+        s.pages.rotate(listOf(1), 90)
+        val put = s.annotations.addImage(1, jpeg(), PPoint(400f, 300f), 0.2f)
+        val rect = s.annotations.get(put)!!.rect
+        val wanted = s.pixels(1)
+        s.annotations.delete(put)
+        val id = s.annotations.addImage(0, jpeg(), PPoint(300f, 300f), 0.3f)
+        s.annotations.moveTo(id, 1, rect)
+        assertArrayEquals(wanted, s.pixels(1))
+    }
+
     @Test fun formulasStaySharpAndCanBeChanged() {
         val square = Formula("\\square", 0f, -200f, 1000f, 1000f, "100 -100 m 900 -100 l 900 700 l 100 700 l h f")
         val s = session(textPdf(listOf("x")))

@@ -64,12 +64,23 @@ class WordFileTest {
         assertFalse(WordFile.isEncrypted(file, "kohne.doc"))
     }
 
+    @Test fun knowsPresentations() {
+        val slides = zip("[Content_Types].xml" to { it.write(1) }, "ppt/presentation.xml" to { it.write(1) })
+        assertTrue(WordFile.isSlides(slides))
+        assertFalse(WordFile.isWord(slides))
+        WordFile.check(slides)
+        assertFalse(WordFile.isSlides(folder.newFile().also(WordFile::createBlank)))
+        assertFalse(WordFile.isSlides(folder.newFile()))
+    }
+
     /** A few hundred kilobytes that would unpack to more than the memory of a phone. */
     @Test fun refusesAZipBomb() {
         val zeros = ByteArray(1 shl 20)
         val file = zip("word/document.xml" to { z -> repeat(100) { z.write(zeros) } })
         assertTrue(file.length() < 200_000)
         assertThrows(IOException::class.java) { WordFile.check(file) }
+        val slides = zip("ppt/presentation.xml" to { it.write(1) }, "ppt/slides/slide1.xml" to { z -> repeat(100) { z.write(zeros) } })
+        assertThrows(IOException::class.java) { WordFile.check(slides) }
         val pictures = zip("word/document.xml" to { it.write(1) }, "word/media/a.bmp" to { z -> repeat(450) { z.write(zeros) } })
         assertThrows(IOException::class.java) { WordFile.check(pictures) }
     }

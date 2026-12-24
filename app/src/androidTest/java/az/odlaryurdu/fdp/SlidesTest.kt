@@ -1,0 +1,95 @@
+package az.odlaryurdu.fdp
+
+import androidx.core.content.FileProvider
+import androidx.core.net.toFile
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import az.odlaryurdu.fdp.data.BundledFonts
+import az.odlaryurdu.fdp.data.DocumentFiles
+import az.odlaryurdu.fdp.engine.PdfSession
+import az.odlaryurdu.fdp.reader.Engine
+import az.odlaryurdu.fdp.word.WordToPdf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
+
+@RunWith(AndroidJUnit4::class)
+class SlidesTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+
+    private fun asset(name: String, to: File = File(context.cacheDir, name)) = to.also { f ->
+        instrumentation.context.assets.open(name).use { i -> f.outputStream().use { i.copyTo(it) } }
+    }
+
+    @Test fun showsEverySlideAsAPage() {
+        val pdf = File(context.cacheDir, "teqdimat.pdf")
+        val start = System.currentTimeMillis()
+        runBlocking { WordToPdf.convertSlides(context, asset("teqdimat.pptx"), pdf) }
+        println("slides: ${System.currentTimeMillis() - start} ms, ${pdf.length()} bytes")
+        runBlocking {
+            withContext(Engine.dispatcher) {
+                PdfSession.open(pdf, null, BundledFonts(context)).run {
+                    try {
+                        assertEquals(SLIDES, pageCount)
+                        for (size in pageSizes()) assertEquals(16f / 9, size.width / size.height, 0.01f)
+                        // The words are words and not a picture, with all the letters of the language.
+                        val text = (0 until pageCount).joinToString("\n") { plainText(it) }.replace(Regex("\\s+"), " ")
+                        for (word in WORDS) assertTrue("$word is missing in $text", word in text)
+                    } finally {
+                        close()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun aDamagedPresentationIsRefusedSoon() {
+        val whole = asset("teqdimat.pptx").readBytes()
+        val damaged = File(context.cacheDir, "damaged.pptx").apply { writeBytes(whole.copyOf(whole.size / 2)) }
+        assertThrows(IOException::class.java) { runBlocking { withTimeout(60_000) { WordToPdf.convertSlides(context, damaged, File(context.cacheDir, "damaged.pdf")) } } }
+    }
+
+    /** What WhatsApp sends has a number for a name and no extension, and cannot be read again later. */
+    @Test fun aDocumentWithoutANameGetsAGoodOne() {
+        val files = DocumentFiles(context)
+        val sent = File(context.cacheDir, "share/test").apply { mkdirs() }
+        val made = ArrayList<File>()
+        try {
+            val file = asset("teqdimat.pptx", File(sent, "DOC-20250409-WA0009."))
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val first = files.open(uri)
+            made += first.uri.toFile()
+            assertTrue(first.nameless && files.isOwn(first.uri))
+            assertEquals("DOC-20250409-WA0009.pptx", first.title)
+            // The same one again, this time with the name that the sender gave it.
+            val again = files.open(uri, "Uçuş.pptx")
+            assertEquals(first.uri, again.uri)
+            assertEquals("Uçuş.pptx", again.better)
+            files.thumbnail(first.uri.toString()).writeText("picture")
+            val renamed = files.rename(first.uri, "Uçuş.pptx")!!
+            made += renamed.toFile()
+            assertEquals("Uçuş.pptx", renamed.toFile().name)
+            assertFalse(first.uri.toFile().exists())
+            assertTrue(files.thumbnail(renamed.toString()).delete())
+            // A name that says something stays, and is told once more.
+            assertEquals("Uçuş.pptx", files.open(uri).title)
+        } finally {
+            made.forEach { it.delete() }
+            sent.deleteRecursively()
+        }
+    }
+
+    private companion object {
+        const val SLIDES = 6
+        val WORDS = listOf("Akvakultura və su bioresursları", "Əlavə qeydlər: ğ, ş, ı, ö, ü, ç, ə", "Fitoplankton və zooplankton", "Forma 6", "Acipenser gueldenstaedtii", "Mingəçevir", "Times New Roman, ortada")
+    }
+}

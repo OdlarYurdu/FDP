@@ -75,6 +75,41 @@ SuperDoc 1.47.7 - editor for Word documents
   - icons of Font Awesome Free, Copyright 2025 Fonticons, Inc.,
     CC BY 4.0, https://fontawesome.com/license/free
 
+pptx-renderer 1.4.0 - slides of presentations
+  Copyright aiden0z and contributors
+  Apache License 2.0
+  https://github.com/aiden0z/pptx-renderer
+  FDP changes a few of its lines, see "word/build.mjs" in the source
+  code. It includes
+  - Apache ECharts, Copyright 2017-2026 The Apache Software Foundation,
+    Apache License 2.0. This product includes software developed at The
+    Apache Software Foundation (https://www.apache.org/).
+  - under the BSD 3-Clause License (text below): zrender, Copyright (c)
+    2017, Baidu Inc.; parts of D3, Copyright 2010-2016 Mike Bostock
+  - under the MIT License (text below): JSZip, Copyright (c) 2009-2016
+    Stuart Knightley, David Duponchel, Franz Buchinger, Antonio Afonso;
+    pako
+  - mtx-decompressor 1.4.2, Mozilla Public License 2.0
+    (https://mozilla.org/MPL/2.0/), not changed; its source code:
+    https://github.com/ChristopherVR/mtx-decompressor/tree/v1.4.2
+  - shapes as defined in ECMA-376, Copyright Ecma International. That
+    material is provided on an "AS IS" basis and Ecma International
+    disclaims all warranties, see https://ecma-international.org/
+    policies/by-ipr/ecma-text-copyright-policy/
+
+emf-converter 5.0.20 - drawings of Windows in presentations
+  Copyright ChristopherVR and contributors
+  Apache License 2.0
+  It includes
+  - under the BSD 3-Clause License (text below): jpeg-js, Copyright (c)
+    2014, Eugene Ware; libwebp, Copyright (c) 2010, Google Inc.
+  - under the MIT License (text below): gifuct-js and
+    js-binary-schema-parser, Copyright (c) 2015 Matt Way; UTIF,
+    Copyright (c) 2017 Photopea; pako, Copyright (C) 2014-2017 by Vitaly
+    Puzrin and Andrei Tuputcyn
+  - This software is based in part on the work of the Independent JPEG
+    Group.
+
 AndroidX, Jetpack Compose, Material Components and Icons
   Copyright The Android Open Source Project
   Apache License 2.0
@@ -108,6 +143,35 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+============================================================
+BSD 3-Clause License
+-----------------------------------------------------------
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ============================================================
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

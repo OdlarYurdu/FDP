@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.net.toFile
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,7 @@ import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
 import az.odlaryurdu.fdp.data.LibraryEntry
+import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.data.Updates
@@ -25,6 +27,7 @@ import az.odlaryurdu.fdp.reader.Ocr
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.ScanSession
 import az.odlaryurdu.fdp.reader.Speech
+import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordModel
 import az.odlaryurdu.fdp.word.WordToPdf
@@ -88,8 +91,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Waits for the user to decide about unsaved changes in the current document. */
     var openNext by mutableStateOf<Uri?>(null)
 
-    fun open(source: Uri) {
+    /** Names that came along with documents, see [open]. */
+    private val hints = HashMap<Uri, String>()
+
+    /** @param hint what the app that sends the document calls it, for when the document itself has no name */
+    fun open(source: Uri, hint: String? = null) {
         if (opening) return
+        if (hint != null) hints[source] = hint
         if (hasUnsaved()) {
             openNext = source
             return
@@ -97,7 +105,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         opening = true
         scope.launch {
             try {
-                val opened = withContext(Dispatchers.IO) { files.open(source) }
+                val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
                 // Getting the file can take long, and meanwhile one can go on writing in the open one.
                 if (hasUnsaved()) {
                     opened.workFile.delete()
@@ -106,22 +114,28 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
                 closeWord(reopen = false)
                 val work = opened.workFile
+                val isWord = withContext(Dispatchers.IO) { WordFile.isWord(work) }
+                val isSlides = !isWord && withContext(Dispatchers.IO) { WordFile.isSlides(work) }
                 when {
-                    withContext(Dispatchers.IO) { WordFile.isWord(work) } -> {
+                    isWord || isSlides -> {
                         val pdf = files.newWorkFile("x.pdf")
-                        withContext(Dispatchers.IO) { WordFile.check(work); WordFile.useUsualNames(work) }
+                        withContext(Dispatchers.IO) { WordFile.check(work); if (isWord) WordFile.useUsualNames(work) }
                         val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
                         if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
-                            WordToPdf.convert(getApplication(), work, pdf)
+                            if (isSlides) WordToPdf.convertSlides(getApplication(), work, pdf) else WordToPdf.convert(getApplication(), work, pdf)
                             withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
                         }
-                        show(opened.uri, opened.title, pdf, unsaved = false, word = work)
+                        show(opened.uri, opened.title, pdf, unsaved = false, word = work, isSlides = isSlides)
                     }
                     // Only the editor can ask for the password of a Word document.
                     withContext(Dispatchers.IO) { WordFile.isEncrypted(work, opened.title) } -> {
                         closeReader()
                         library.update(opened.uri.toString(), opened.title) { it.copy(openedAt = System.currentTimeMillis()) }
                         editWord(opened.uri, opened.title, work, unsaved = false, protected = true)
+                    }
+                    withContext(Dispatchers.IO) { WordFile.isCompound(work) } -> {
+                        val slides = opened.title.substringAfterLast('.').lowercase() in SLIDES_TYPES
+                        throw IOException(getApplication<Application>().getString(if (slides) R.string.slides_protected else R.string.office_old))
                     }
                     else -> show(opened.uri, opened.title, work, unsaved = false)
                 }
@@ -136,12 +150,42 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * WhatsApp hides what the sender called a document and gives it a number. Its own title is a better name for the copy
+     * in the app then; without one the number stays.
+     */
+    private suspend fun named(opened: DocumentFiles.Opened): DocumentFiles.Opened {
+        if (!files.isOwn(opened.uri)) return opened
+        val kind = Names.extension(opened.title)
+        val title = when {
+            !opened.nameless || opened.better != null -> null
+            kind == "pdf" -> withContext(Engine.dispatcher) { runCatching { PdfSession.open(opened.workFile, null, fonts).use { it.info().title } }.getOrNull() }
+            else -> withContext(Dispatchers.IO) { Names.officeTitle(opened.workFile) }
+        }
+        val name = opened.better?.takeIf { opened.nameless } ?: title?.let(Names::fromTitle)?.let { Names.tidy(it, kind) } ?: opened.title
+        val uri = withContext(Dispatchers.IO) { files.rename(opened.uri, name) } ?: return opened
+        if (uri == opened.uri) return opened
+        library.move(opened.uri.toString(), uri.toString(), uri.toFile().name)
+        return DocumentFiles.Opened(uri, uri.toFile().name, opened.workFile)
+    }
+
+    /** Gives a document that lives in the app another name. */
+    fun rename(entry: LibraryEntry, name: String) {
+        val uri = entry.uri.toUri()
+        if (opening || reader?.uri == uri || word?.uri == uri) return
+        scope.launch {
+            val title = Names.tidy(name, null).let { if (Names.extension(it) == Names.extension(entry.title)) it else "$it.${entry.title.substringAfterLast('.')}" }
+            val to = withContext(Dispatchers.IO) { files.rename(uri, title) }
+            if (to == null) messages.trySend(Message(R.string.msg_failed, entry.title)) else library.move(entry.uri, to.toString(), to.toFile().name)
+        }
+    }
+
     /** Restored work whose password has not been given yet is not lost when something else opens. */
     private fun hasUnsaved() = word?.isDirty == true || reader?.let { it.isDirty && it.phase == ReaderModel.Phase.Ready } == true
 
-    private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null) {
+    private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false) {
         closeReader()
-        reader = ReaderModel(uri, title, work, word, unsaved, scope, settings, library, files, fonts, messages, recovery.reader::forget)
+        reader = ReaderModel(uri, title, work, word, isSlides, unsaved, scope, settings, library, files, fonts, messages, recovery.reader::forget)
         screen = Screen.READER
         // Documents that exist only in the app leave the list only when the user deletes them.
         library.trim { files.isOwn(it.uri.toUri()) }.forEach { files.forget(it.uri.toUri()) }
@@ -165,7 +209,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      */
     fun editWord(first: (then: () -> Unit) -> Unit = { it() }) {
         val doc = reader ?: return
-        val source = doc.word ?: return
+        val source = doc.word?.takeUnless { doc.isSlides } ?: return
         val uri = doc.uri
         val title = doc.title
         scope.launch {

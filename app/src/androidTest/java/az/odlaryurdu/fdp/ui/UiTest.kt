@@ -22,6 +22,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import androidx.compose.ui.geometry.Offset
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -55,6 +56,7 @@ import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordModel
 import java.io.File
@@ -971,6 +973,134 @@ class UiTest {
         until("moved back") { marks() == listOf(1) }
         press(R.string.undo)
         until("all pages") { model.pageCount == 11 && marks() == listOf(1, 3) }
+    }
+
+    /** A finger that takes hold of what is selected, goes to the last of [way], and lifts when [there] is true. */
+    private fun carry(way: List<Offset>, shot: String? = null, there: () -> Boolean) {
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int, at: Offset) {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, at.x, at.y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.uiAutomation.injectInputEvent(event, true)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, way.first())
+        for ((from, to) in way.zipWithNext()) for (i in 1..12) {
+            SystemClock.sleep(12)
+            send(MotionEvent.ACTION_MOVE, from + (to - from) * (i / 12f))
+        }
+        try {
+            until("carried", SLOW) { there() }
+            if (shot != null) shot(shot)
+        } finally {
+            send(MotionEvent.ACTION_UP, way.last())
+        }
+    }
+
+    /** A signature goes wherever it is dragged, also to pages that were not on the screen before. */
+    @Test fun carriesASignatureToAnyPage() {
+        open(demoFile())
+        val bitmap = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(200, 30, 60)) }
+        onMain { model.addImage(Images.encode(bitmap), 0.35f) }
+        until("picture") { model.selectedAnnot?.kind == AnnotKind.STAMP }
+        val page = find(By.res("page")).visibleBounds
+        fun middle(): Offset = onMain {
+            val a = model.selectedAnnot!!
+            val r = model.viewport.run { toScreen(visibleBoxes().first { it.page == a.id.page }, a.rect) }
+            Offset(page.left + r.centerX, page.top + r.centerY)
+        }
+        fun pages() = (0 until onMain { model.pageCount }).filter { annotations(it).any { a -> a.kind == AnnotKind.STAMP } }
+        assertEquals(listOf(0), pages())
+        val size = onMain { model.selectedAnnot!!.rect.width }
+        // Held at the lower edge, the pages move on under it.
+        val low = Offset(page.exactCenterX(), page.top + onMain { model.viewport.run { height - bottomInset } } - 20)
+        carry(listOf(middle(), Offset(low.x, page.exactCenterY()), low), "44-carried") { model.carried?.page == 3 && model.carried?.picture != null }
+        until("on another page") { model.carried == null && model.selectedAnnot?.id?.page?.let { it >= 3 } == true }
+        val there = onMain { model.selectedAnnot!!.id.page }
+        assertEquals(listOf(there), pages())
+        assertEquals(size, onMain { model.selectedAnnot!!.rect.width }, 1f)
+        shot("45-put-down")
+
+        // One step back brings it home.
+        press(R.string.undo)
+        until("undone") { runBlocking { model.annotationsOf(0) }.any { it.kind == AnnotKind.STAMP } }
+        assertEquals(listOf(0), pages())
+        press(R.string.redo)
+        until("done again") { runBlocking { model.annotationsOf(there) }.any { it.kind == AnnotKind.STAMP } }
+
+        // In the book the sheet is turned at its side.
+        try {
+            onMain {
+                app.settings.continuous = false
+                model.relayout()
+            }
+            goTo(there)
+            onMain { model.viewport.applyFit(FitMode.PAGE) }
+            val id = annotations(there).first { it.kind == AnnotKind.STAMP }.id
+            onMain { model.select(id) }
+            until("selected") { model.selectedAnnot?.id?.page == there }
+            device.waitForIdle(1500)
+            val from = middle()
+            carry(listOf(from, Offset(page.exactCenterX(), from.y), Offset(page.left + 12f, from.y))) { model.carried?.page == there - 1 }
+            until("on the page before") { model.carried == null && model.selectedAnnot?.id?.page?.let { it < there } == true }
+            assertEquals(listOf(onMain { model.selectedAnnot!!.id.page }), pages())
+        } finally {
+            onMain {
+                app.settings.continuous = true
+                model.relayout()
+            }
+        }
+    }
+
+    /** A presentation is read like any other document, under its own name. */
+    @Test fun readsPresentations() {
+        val kept = File(target.cacheDir, "word")
+        kept.listFiles()?.forEach { it.delete() }
+        var start = SystemClock.uptimeMillis()
+        open(demoFile("teqdimat.pptx"), "Dərs 1 – Akvakultura.pptx", SLIDES_TYPES.getValue("pptx"))
+        val first = SystemClock.uptimeMillis() - start
+        assertEquals("Dərs 1 – Akvakultura.pptx" to 6, onMain { model.title to model.pageCount })
+        find(By.textStartsWith("Dərs 1 – Akvakultura"))
+        shot("46-slides")
+        goTo(4)
+        shot("47-slides-charts")
+        val uri = onMain { model.uri }
+        onMain { app.closeReader() }
+        shot("48-home-slides")
+        start = SystemClock.uptimeMillis()
+        onMain { app.open(uri) }
+        until("slides again", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        speed("Presentation: $first ms, again: ${SystemClock.uptimeMillis() - start} ms")
+        assertEquals("Dərs 1 – Akvakultura.pptx", onMain { model.title })
+        // There is no editor for slides, but what is written on them can be changed in the PDF.
+        tap(R.string.bar_edit_text)
+        find(By.text(s(R.string.edit_in_place)))
+        device.pressBack()
+        onMain { assertFalse(model.canSaveInPlace()) }
+        val shared = runBlocking { model.sharedCopy() }!!
+        assertEquals("Dərs 1 – Akvakultura.pptx", shared.name)
+        assertTrue(shared.readBytes().contentEquals(demoFile("teqdimat.pptx").readBytes()))
+    }
+
+    /** What lives in the app can get another name, and stays where it was read last. */
+    @Test fun givesDocumentsNames() {
+        start(Intent(Intent.ACTION_MAIN))
+        onMain { app.createBlank("Adsız.pdf") }
+        until("new document") { app.reader?.phase == ReaderModel.Phase.Ready }
+        val old = onMain { model.uri.toString() }
+        press(R.string.back)
+        until("home") { app.screen == Screen.HOME }
+        onMain { app.library.entries.filter { it.uri != old }.forEach(app::remove) }
+        press(R.string.more)
+        tap(R.string.rename)
+        find(By.clazz("android.widget.EditText")).text = "Laboratoriya işi 2"
+        tap(R.string.ok)
+        val name = By.textStartsWith("Laboratoriya işi 2")
+        find(name)
+        assertNull(onMain { app.library[old] })
+        shot("49-renamed")
+        click(name)
+        until("opened under its new name") { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.title == "Laboratoriya işi 2.pdf" } == true }
     }
 
     @Test fun signsAndRecognizesText() {

@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.ui.AboutScreen
 import az.odlaryurdu.fdp.ui.BAR_HEIGHT
@@ -113,8 +114,16 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        if (uri != null && isForeign(uri, packageName)) app.open(uri)
+        if (uri != null && isForeign(uri, packageName)) app.open(uri, nameIn(intent))
     }
+
+    /** Some apps tell the name of a document in the message that brings it, though not where it belongs. */
+    private fun nameIn(intent: Intent): String? = runCatching {
+        val extras = intent.extras
+        (listOf(Intent.EXTRA_TITLE, Intent.EXTRA_SUBJECT, Intent.EXTRA_TEXT) + extras?.keySet().orEmpty()).asSequence()
+            .mapNotNull { extras?.getCharSequence(it)?.toString() }.plus(intent.clipData?.description?.label?.toString().orEmpty())
+            .map { it.trim().substringAfterLast('/') }.firstOrNull { it.length in 5..200 && '\n' !in it && Names.extension(it) != null && !Names.saysNothing(it) }
+    }.getOrNull()
 
     override fun onStart() {
         super.onStart()

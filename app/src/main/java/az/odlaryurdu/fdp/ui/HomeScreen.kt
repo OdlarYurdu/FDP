@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
@@ -86,13 +87,16 @@ import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.Screen
 import az.odlaryurdu.fdp.data.LibraryEntry
+import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** File types the app opens. All but PDF and Word are for reading only. */
 val OPEN_TYPES = arrayOf(
-    "application/pdf", DOCX_TYPE, "application/epub+zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/oxps",
+    "application/pdf", DOCX_TYPE, *SLIDES_TYPES.values.toTypedArray(), "application/epub+zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/oxps",
     "application/vnd.ms-xpsdocument", "application/x-fictionbook+xml", "application/x-mobipocket-ebook", "application/octet-stream",
 )
 
@@ -121,10 +125,8 @@ fun HomeScreen(app: AppModel) {
             TopAppBar(
                 title = {
                     val q = query
-                    if (q == null) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.ic_logo), null, Modifier.size(34.dp))
-                        Text("FDP", Modifier.padding(start = 10.dp), fontWeight = FontWeight.Bold)
-                    } else TextField(
+                    if (q == null) Text("FDP", fontWeight = FontWeight.Bold)
+                    else TextField(
                         q, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(stringResource(R.string.search_files)) },
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
@@ -209,10 +211,12 @@ private val shownThumbs = LruCache<String, ImageBitmap>(40)
 private fun Thumbnail(app: AppModel, e: LibraryEntry, modifier: Modifier) {
     val key = "${e.uri} ${e.openedAt}"
     val thumb by produceState(shownThumbs[key], key) {
-        if (value != null) return@produceState
-        value = withContext(Dispatchers.IO) { app.files.thumbnail(e.uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
-            // Of a document just opened there is a moment without a picture.
-            ?.also { shownThumbs.put(key, it) }
+        // Of a document just closed the picture may still be on its way.
+        for (wait in longArrayOf(0, 300, 1000, 3000)) {
+            if (value != null) break
+            delay(wait)
+            value = withContext(Dispatchers.IO) { app.files.thumbnail(e.uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }?.also { shownThumbs.put(key, it) }
+        }
     }
     val shape = RoundedCornerShape(8.dp)
     Box(modifier.clip(shape).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape), Alignment.Center) {
@@ -232,6 +236,8 @@ private fun Progress(e: LibraryEntry, modifier: Modifier, track: Color) = Row(mo
 private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val own = app.files.isOwn(e.uri.toUri())
     Box {
         IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
         DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(16.dp)) {
@@ -241,12 +247,15 @@ private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
                 val uri = e.uri.toUri()
                 runCatching { share(context, if (uri.scheme == "file") app.files.shareUri(java.io.File(uri.path!!)) else uri, fileType(e.title)) }
             }, leadingIcon = { Icon(Icons.Rounded.Share, null) })
+            // Files in other places belong to other apps, which may still look for them there.
+            if (own) DropdownMenuItem({ Text(stringResource(R.string.rename)) }, { menu = false; naming = true }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) })
             DropdownMenuItem(
-                { Text(stringResource(if (app.files.isOwn(e.uri.toUri())) R.string.delete else R.string.remove)) }, { menu = false; onRemove() },
+                { Text(stringResource(if (own) R.string.delete else R.string.remove)) }, { menu = false; onRemove() },
                 leadingIcon = { Icon(Icons.Rounded.Delete, null) },
             )
         }
     }
+    if (naming) PromptDialog(stringResource(R.string.rename), Names.withoutExtension(e.title), { naming = false }, allowEmpty = false) { naming = false; app.rename(e, it) }
 }
 
 /** The document read last, one tap away. */

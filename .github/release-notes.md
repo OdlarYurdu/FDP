@@ -1,45 +1,30 @@
-A free PDF and Word reader and editor for Android 12 and newer.
+A free PDF, Word and PowerPoint reader and editor for Android 12 and newer.
 
 ## What's new
-A new look for reading, colour modes that make sense, and documents that open much faster.
+FDP now reads PowerPoint presentations, puts your signature on any page, and keeps better names.
 
-**Reading**
+**Presentations**
 
-- The bars float over the page, so more of it can be seen, and they take on its colours: dark next to an inverted page, warm in the eye comfort mode.
-- The View sheet shows the open page in every colour mode, fits on one screen and lets you watch the page while you choose.
-- **Eye comfort** replaces Paper and Sepia. It holds blue light back, from a light cream page down to no blue light at all, with one slider.
-- **Contrast** now makes black print and thin lines bolder too. Night, Black (OLED), Green and Gray are gone; Inverted stays.
-- The page number at the edge follows your scrolling smoothly.
-- The home screen offers what you read last with one tap. The tools are sorted, and pens show what they will draw.
+- PPTX and PPSX files open like PDFs: one slide per page, with their fonts, themes, tables, charts, SmartArt and equations. Text can be searched, selected and read aloud.
+- Slides can be marked, signed, printed, shared and saved as a PDF. The presentation itself is not changed.
+- Everything happens on the phone. Pictures and films that a presentation wants from the internet are not loaded.
 
-**Speed**
+**Signatures and pictures**
 
-- The first page of a document no longer waits for its contents, layers, attachments and signatures. Large files are copied faster, and the engine is ready before the first file is opened.
-- A Word document that has not changed opens at once the second time.
-- FDP started with a document goes straight to it.
+- A signature, picture or any other mark can be dragged to every page. Hold it at the upper or lower edge and the pages move on under it; when pages are turned one by one, hold it at the side.
+- It is seen under your finger while it moves, and one Undo brings it back.
 
-**Editing a PDF page**
+**File names**
 
-- After you delete a part of a text, the line below is still found when you tap it again. New text no longer lands on top of other lines.
-- Integrals, sums, roots and fractions can be put into the text, with places for their limits: choose the sign among the mathematical symbols (∑ 𝑥) while you edit a text. Lines move apart where a formula needs room, and a tap on the text lets you change the formula later.
-- Edited lists, rows of tables, centred lines and turned text stay in their place.
+- Documents keep the name they come with, also those that arrive without an extension.
+- WhatsApp hands files over with a number instead of the sender's name, like DOC-20250409-WA0009. FDP now uses the title of the document then, if it has a proper one.
+- Documents kept in FDP can be renamed from the menu next to them.
 
-**PDF to Word**
+**Smaller things**
 
-- Documents with many charts take far fewer pages than before, open faster and need less memory.
-- Charts stay pictures instead of falling apart into tables, together with their names and numbers.
-- Coloured backgrounds, titles beside a text, columns, arrows in lists and page numbers like 01 are kept. Words printed twice to look bolder are read once.
-
-**Like in Word**
-
-- Documents from Word on the web and from some other programs open. Before, some showed an empty page or lost rows and cells of tables.
-- A new table column no longer pushes the last one off the page.
-- Undo gives everything back, also after a word that was written slowly. Before, letters could stay behind or be lost.
-- Writing in documents with tracked changes no longer mixes up letters, and comments stay in their place.
-- A list that was turned off stays off after saving.
-- Pictures put into a table fit their cell. Writing over a selected picture no longer doubles the first letter.
-- A formula with words beside it stays in the line after saving.
-- Documents with both upright and lying pages start in the right place.
+- The home screen shows just the name at the top.
+- The page number under a title stays on one line, and first pages no longer stay missing in the list after a quick look at a document.
+- Old .doc and .ppt files and protected presentations are now told apart from damaged ones.
 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone

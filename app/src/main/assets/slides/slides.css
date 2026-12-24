@@ -1,0 +1,9 @@
+html, body { margin: 0; background: white; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@page { margin: 0; }
+.slide { position: relative; overflow: hidden; break-after: page; break-inside: avoid; }
+.slide:last-child { break-after: auto; }
+.film { position: absolute; inset: 0; background: black; }
+.film img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.film::before { content: ''; position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: #000a; }
+.film::after { content: ''; position: absolute; left: 50%; top: 50%; margin: -13px -8px; border: solid transparent; border-width: 13px 0 13px 22px; border-left-color: white; }
+.pptx-math math { font-family: 'Cambria Math', math !important; }

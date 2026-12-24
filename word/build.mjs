@@ -331,3 +331,37 @@ for (const f of ['mathlive-fonts.css', 'mathlive-static.css']) await copyFile(`n
 for (const f of await readdir('node_modules/mathlive/fonts')) await copyFile(`node_modules/mathlive/fonts/${f}`, `${formula}/fonts/${f}`);
 await copyFile('src/formula.css', `${formula}/formula.css`);
 await copyFile('src/formula.html', `${formula}/index.html`);
+
+// ---- Presentations ----------------------------------------------------------------------------
+
+const slides = '../app/src/main/assets/slides';
+await mkdir(slides, { recursive: true });
+/** Corrections to the renderer. Each must apply exactly once here too. */
+const drawn = [
+  // Charts as lines and letters, not as pictures, and finished at once: they are printed.
+  ['import { CanvasRenderer as ym } from "echarts/renderers";', 'import { SVGRenderer as ym } from "echarts/renderers";'],
+  ['const a = ur.init(e);\n    a.setOption(t)', 'const a = ur.init(e, null, { renderer: "svg" });\n    a.setOption({ ...t, animation: false })'],
+  ['Ax(l, e.size), s && (n.style.boxSizing', 'window.fdpChart.tidy(l, e.size), Ax(l, e.size), s && (n.style.boxSizing'],
+  ['position: ux(i.position),', 'position: ux(i.position), asked: i.position,'],
+  ['y = fy(t), x = ky(e, t) ?? y', 'y = window.fdpChart.soft(fy(t)), x = ky(e, t) ?? y'],
+  // An equation has a picture beside it for programs that cannot write it. An old web view is one.
+  ['function _s(e) {\n  var i;', 'function _s(e) {\n  var i;\n  if (!window.fdpMath()) return;'],
+];
+const redraw = {
+  name: 'redraw',
+  setup: (b) => b.onLoad({ filter: /aiden0z-pptx-renderer\.es\.js$/ }, async ({ path }) => {
+    let contents = await readFile(path, 'utf8');
+    for (const [from, to] of drawn) {
+      if (contents.split(from).length !== 2) throw new Error(`Found ${contents.split(from).length - 1} times: ${from}`);
+      contents = contents.replace(from, () => to);
+    }
+    return { contents, loader: 'js' };
+  }),
+};
+await build({
+  entryPoints: ['src/slides.js'], bundle: true, minify: true, format: 'iife', legalComments: 'none',
+  target: 'chrome87', platform: 'browser', outfile: `${slides}/slides.js`, logLevel: 'info',
+  define: { 'process.env.NODE_ENV': '"production"' }, plugins: [redraw],
+});
+await copyFile('src/slides.css', `${slides}/slides.css`);
+await copyFile('src/slides.html', `${slides}/index.html`);

@@ -197,6 +197,7 @@
     <string name="ocr_languages">Sənədin dilləri</string>
     <string name="ocr_pages">Səhifələr</string>
     <string name="ocr_text">Skan olunmuş səhifələrdə axtarış etməyə imkan verir. Səhifənin görünüşü dəyişmir, görünməz mətn qatı əlavə olunur. İnternetsiz işləyir.</string>
+    <string name="office_old">bu, köhnə Office formatıdır. Əvvəlcə .docx və ya .pptx kimi saxlayın.</string>
     <string name="ok">OK</string>
     <string name="opacity">Qeyri-şəffaflıq</string>
     <string name="open">Aç</string>
@@ -275,6 +276,7 @@
     <string name="signature_saved">Saxlanılmış imza</string>
     <string name="signature_unchanged">İmzadan sonra dəyişməyib</string>
     <string name="signature_unsigned">İmzalanmayıb</string>
+    <string name="slides_protected">bu təqdimat parolla qorunur. Əvvəlcə PowerPoint-də parolu götürün.</string>
     <string name="source_code">Mənbə kodu</string>
     <string name="speed">Sürət</string>
     <string name="start">Başla</string>
@@ -342,7 +344,7 @@
     <string name="update_title">Yeni versiya var</string>
     <string name="update_save_first">Əvvəlcə açıq sənədi saxlayın</string>
     <string name="webview_old">Bu telefondakı Android System WebView bunun üçün köhnədir. Onu Play Store-da yeniləyin.</string>
-    <string name="welcome_text">PDF, Word sənədi, elektron kitab və ya komiks açın, kağız skan edin, yaxud boş səhifədən başlayın.</string>
+    <string name="welcome_text">PDF, Word sənədi, təqdimat, elektron kitab və ya komiks açın, kağız skan edin, yaxud boş səhifədən başlayın.</string>
     <string name="welcome_title">FDP-yə xoş gəlmisiniz</string>
     <string name="width">Qalınlıq</string>
     <string name="word_align">Düzləndirmə</string>

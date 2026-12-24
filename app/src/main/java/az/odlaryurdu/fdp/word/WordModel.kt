@@ -32,8 +32,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-const val DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
 /** How the text at the caret looks and what can be done with it. */
 data class WordState(
     val on: Set<String> = emptySet(),

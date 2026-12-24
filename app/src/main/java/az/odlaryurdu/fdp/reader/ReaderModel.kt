@@ -12,7 +12,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import az.odlaryurdu.fdp.R
@@ -66,6 +68,7 @@ import kotlinx.coroutines.yield
 import java.io.File
 import java.io.IOException
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.math.hypot
 
 class Message(@param:StringRes val text: Int, vararg val args: Any)
@@ -77,6 +80,12 @@ class PageInfo(val links: List<PageLink>, val fields: List<FormField>)
 
 /** A finished stroke or shape that is shown until the page has been drawn again with it. */
 class PendingMark(val page: Int, val revision: Int, val tool: Tool, val points: List<PPoint>, val quads: List<PQuad>, val style: AnnotStyle)
+
+/** How a mark looks. [area] is what the [image] shows of the page, a little more than the [rect] of the mark. */
+class MarkPicture(val image: ImageBitmap, val area: PRect, val rect: PRect)
+
+/** A mark in the hand of the user, or just put down and shown until its page has been drawn again with it. */
+class CarriedMark(val page: Int, val rect: PRect, val picture: MarkPicture?, val revision: Int = Int.MAX_VALUE)
 
 data class SearchState(
     val query: String = "",
@@ -144,6 +153,7 @@ class ReaderModel(
     title: String,
     private var workFile: File,
     word: File?,
+    private val fromSlides: Boolean,
     /** True for documents that exist only here so far, such as a restored one. */
     private var unsavedBase: Boolean,
     parent: CoroutineScope,
@@ -170,9 +180,11 @@ class ReaderModel(
         private set
     var title by mutableStateOf(title)
         private set
-    /** The Word document that is shown here as a PDF. */
+    /** The Word document or presentation that is shown here as a PDF. */
     var word by mutableStateOf(word)
         private set
+    /** Presentations are for reading: there is no editor for them, only for the PDF that shows them. */
+    val isSlides get() = fromSlides && word != null
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
 
@@ -259,6 +271,7 @@ class ReaderModel(
 
     var pending by mutableStateOf<List<PendingMark>>(emptyList())
         private set
+    var carried by mutableStateOf<CarriedMark?>(null)
     var search by mutableStateOf(SearchState())
         private set
     var areaCopy by mutableStateOf<Bitmap?>(null)
@@ -276,6 +289,7 @@ class ReaderModel(
             engine { PageInfo(runCatching { links(page) }.getOrDefault(emptyList()), if (isPdf) runCatching { forms.fields(page) }.getOrDefault(emptyList()) else emptyList()) }
                 ?.let { pageInfo[page] = it }
             pending = pending.filter { it.page != page || it.revision > revision(page) }
+            if (carried?.let { it.page == page && it.revision <= revision(page) } == true) carried = null
         }
         open(null)
     }
@@ -420,8 +434,14 @@ class ReaderModel(
         if (isDirty) bringBookmarksBack()
         renderer.clear()
         val s = scope
+        // The document may be closed before there was time for its picture in the list.
+        val picture = phase == Phase.Ready && !isDirty && !isEncrypted
+        val address = uri.toString()
         s.launch(NonCancellable) {
             withContext(Engine.dispatcher) {
+                if (picture && !files.thumbnail(address).exists()) runCatching {
+                    session?.let { files.saveThumbnail(address, PageRenderer.draw(it, 0, it.pageSize(0), THUMB_WIDTH / it.pageSize(0).width)) }
+                }
                 session?.close()
                 session = null
             }
@@ -495,16 +515,18 @@ class ReaderModel(
 
     // ---- Edits --------------------------------------------------------------------------------
 
-    /** Runs a change of the document, then updates what depends on it. */
-    private fun <T> edit(page: Int? = null, after: (T) -> Unit = {}, block: PdfSession.() -> T) {
+    /** Runs a change of the document, then updates what depends on it. A change can touch a second page [too]. */
+    private fun <T> edit(page: Int? = null, too: Int? = null, after: (T) -> Unit = {}, block: PdfSession.() -> T) {
         scope.launch {
             val result = attempt { engine(block) }
             if (result == null) {
                 // What was not added must not stay on the screen either.
                 pending = pending.filter { it.page != page }
+                carried = null
                 return@launch
             }
-            if (page == null) structureChanged() else pageRevisions[page] = (pageRevisions[page] ?: 0) + 1
+            if (page == null) structureChanged()
+            for (p in listOfNotNull(page, too)) pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
             refreshState()
             renderer.refresh()
             after(result)
@@ -726,10 +748,22 @@ class ReaderModel(
         selectedAnnot = null
     }
 
-    fun moveSelected(to: PRect) {
+    /** Puts the selected mark into [to] on [page], which can be another one than it was on. */
+    fun moveSelected(page: Int, to: PRect) {
         val a = selectedAnnot ?: return
-        selectedAnnot = a.copy(rect = to)
-        edit(a.id.page, after = { _: Unit -> select(a.id) }) { annotations.setRect(a.id, to) }
+        carried = CarriedMark(page, to, carried?.picture, revision(page) + 1)
+        selectedAnnot = a.copy(id = a.id.copy(page = page), rect = to)
+        edit(page, too = a.id.page.takeIf { it != page }, after = { id: AnnotId -> if (selectedAnnot != null) select(id) }) { annotations.moveTo(a.id, page, to) }
+    }
+
+    /** Makes a picture of the mark for the time that it is on its way. */
+    fun lift(a: AnnotInfo, scale: Float, onPicture: (MarkPicture) -> Unit) {
+        // Lines are drawn a little beyond the points that they connect.
+        val area = a.rect.inset(-4f - 3 * (a.borderWidth ?: 0f))
+        val fine = minOf(scale, sqrt(MAX_PICTURE / (area.width * area.height)))
+        scope.launch {
+            engine { runCatching { PageRenderer.drawMark(this, a.id, area, fine) }.getOrNull() }?.let { onPicture(MarkPicture(it.asImageBitmap(), area, a.rect)) }
+        }
     }
 
     fun restyleSelected(style: AnnotStyle) = selectedAnnot?.let { a ->
@@ -1252,6 +1286,8 @@ class ReaderModel(
 
     private companion object {
         const val THUMB_WIDTH = 360
+        /** Pixels. */
+        const val MAX_PICTURE = 3_000_000f
         /** So many pages before and after the first one shown are looked at before it appears. */
         const val NEAR = 6
         /** One letter stands in a thick book hundreds of thousands of times. */

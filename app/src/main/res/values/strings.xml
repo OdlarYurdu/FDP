@@ -198,6 +198,7 @@
     <string name="ocr_languages">Languages in the document</string>
     <string name="ocr_pages">Pages</string>
     <string name="ocr_text">Makes scanned pages searchable. The pages look the same; an invisible text layer is added. Works offline.</string>
+    <string name="office_old">this is an old Office format. Save it as .docx or .pptx first.</string>
     <string name="ok">OK</string>
     <string name="opacity">Opacity</string>
     <string name="open">Open</string>
@@ -276,6 +277,7 @@
     <string name="signature_saved">Saved signature</string>
     <string name="signature_unchanged">Not changed since signing</string>
     <string name="signature_unsigned">Not signed</string>
+    <string name="slides_protected">this presentation is protected with a password. Remove the password in PowerPoint first.</string>
     <string name="source_code">Source code</string>
     <string name="speed">Speed</string>
     <string name="start">Start</string>
@@ -343,7 +345,7 @@
     <string name="update_title">Update available</string>
     <string name="update_save_first">Save the open document first</string>
     <string name="webview_old">The Android System WebView on this phone is too old for this. Update it in the Play Store.</string>
-    <string name="welcome_text">Open a PDF, Word document, e-book or comic, scan paper, or start with an empty page.</string>
+    <string name="welcome_text">Open a PDF, Word document, presentation, e-book or comic, scan paper, or start with an empty page.</string>
     <string name="welcome_title">Welcome to FDP</string>
     <string name="width">Width</string>
     <string name="word_align">Alignment</string>

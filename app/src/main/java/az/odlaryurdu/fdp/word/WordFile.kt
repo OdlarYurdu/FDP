@@ -4,11 +4,30 @@ import az.odlaryurdu.fdp.engine.word.DocxWriter
 import az.odlaryurdu.fdp.engine.word.WordDocument
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-/** Looks at a Word file before anything opens it. */
+const val DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+/** Presentations by their extensions. They differ only in what PowerPoint does first; macros never run here. */
+val SLIDES_TYPES = mapOf(
+    "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "ppsx" to "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+    "pptm" to "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+    "ppsm" to "application/vnd.ms-powerpoint.slideshow.macroEnabled.12",
+)
+
+/** The first [size] bytes, or all if there are fewer. */
+internal fun InputStream.head(size: Int): ByteArray {
+    val start = ByteArray(size)
+    var n = 0
+    while (n < size) n += read(start, n, size - n).takeIf { it > 0 } ?: break
+    return start.copyOf(n)
+}
+
+/** Looks at a Word document or a presentation before anything opens it. */
 object WordFile {
     /** Far more than a real document needs; a small file can claim to hold petabytes. */
     private const val MAX_UNPACKED = 400L * 1024 * 1024
@@ -27,15 +46,19 @@ object WordFile {
         false
     }
 
+    /** A PowerPoint presentation. */
+    fun isSlides(file: File): Boolean = try {
+        ZipFile(file).use { it.getEntry("ppt/presentation.xml") != null }
+    } catch (_: IOException) {
+        false
+    }
+
     /** Where the text of the document is. Word on the web calls it "document2.xml" and the like. */
     private fun mainPart(zip: ZipFile): String? {
         if (zip.getEntry(MAIN) != null) return MAIN
         val links = zip.getEntry("_rels/.rels") ?: return null
         // The size a file claims to have means nothing.
-        val start = ByteArray(1 shl 16)
-        var size = 0
-        zip.getInputStream(links).use { input -> while (size < start.size) size += input.read(start, size, start.size - size).takeIf { it > 0 } ?: break }
-        val text = String(start, 0, size)
+        val text = zip.getInputStream(links).use { it.head(1 shl 16) }.decodeToString()
         val link = Regex("""<Relationship\s[^>]*>""").findAll(text).map { it.value }.firstOrNull { it.contains("/relationships/officeDocument\"") } ?: return null
         val name = Regex("""\sTarget="/?(word/[^"/]+\.xml)"""").find(link)?.groupValues?.get(1)
         return name?.takeIf { zip.getEntry(it) != null }
@@ -68,8 +91,10 @@ object WordFile {
         }
     }
 
-    fun isEncrypted(file: File, title: String): Boolean =
-        title.endsWith(".docx", ignoreCase = true) && file.inputStream().use { i -> ByteArray(4).also { i.read(it) } }.contentEquals(COMPOUND)
+    fun isEncrypted(file: File, title: String): Boolean = title.endsWith(".docx", ignoreCase = true) && isCompound(file)
+
+    /** Either protected with a password or in the format from before 2007. */
+    fun isCompound(file: File): Boolean = file.inputStream().use { it.head(4) }.contentEquals(COMPOUND)
 
     /** Whether anything in the document is an equation. One that cannot be looked into may have some. */
     fun hasEquations(file: File): Boolean = try {
@@ -94,7 +119,7 @@ object WordFile {
     /** Refuses files made to fill up the memory. The real sizes count, not the ones the file claims. */
     @Throws(IOException::class)
     fun check(file: File) {
-        if (!isWord(file)) return
+        if (!isWord(file) && !isSlides(file)) return
         ZipFile(file).use { zip ->
             if (zip.size() > MAX_ENTRIES) throw IOException("Too many parts")
             var total = 0L

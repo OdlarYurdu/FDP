@@ -21,6 +21,10 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Word kimi redaktə: stillər, şrift ölçüsü, rəng, düzləndirmə, siyahılar, cədvəllər, şəkillər, keçidlər; DOCX və ya PDF kimi saxlamaq
 - PDF → Word: abzaslar, başlıqlar, siyahılar, cədvəllər, sütunlar, kolontitullar və şəkillər; PDF-in özü dəyişmir
 
+**PowerPoint (PPTX)**
+- PPTX və PPSX fayllar PDF kimi oxunur: hər slayd bir səhifə, öz şriftləri, mövzusu, cədvəlləri, diaqramları və SmartArt-ı ilə; mətn axtarılır, seçilir, səslə oxunur
+- Slaydlara qeyd və imza qoymaq, çap etmək, PDF kimi saxlamaq olur; təqdimatın özü dəyişmir
+
 **Düsturlar**
 - LibreOffice Math-dakı elementlərlə düstur redaktoru: inteqral, cəm, limit, kəsr, matris, yunan hərfləri və s. (370-dən çox element); PDF-də kəskin çizgi kimi, Word-də əsl Word düsturu kimi saxlanılır və sonra dəyişdirilə bilir
 - PDF mətnini dəyişəndə riyazi işarələr paneli (𝑥, ≤, ∈ …) və mətnin içində düstur: limitli inteqral, cəm, kəsr, kök
@@ -29,7 +33,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Çap olunmuş mətni dəyişmək: sətir və ya bütün abzas; şrift, ölçü, rəng, düzləndirmə saxlanılır, abzas yenidən axıdılır
 - Vurğulama, altdan və üstdən xətt, qələm, pozan, mətn qutusu, qeyd, ox, fiqurlar, möhürlər
 - Səhifələr: yerini dəyişmək, döndərmək, silmək, surətini çıxarmaq, boş səhifə, şəkil və başqa PDF əlavə etmək, ayrı fayla çıxarmaq
-- Formalar, əllə çəkilmiş imza, şəkil yerləşdirmək
+- Formalar, əllə çəkilmiş imza, şəkil yerləşdirmək; onları istənilən səhifəyə sürüşdürmək
 - Məzmunu həqiqətən silən gizlətmə (redaksiya)
 - AES-256 parol, sənəd xüsusiyyətləri, geri al / təkrarla
 
@@ -40,7 +44,8 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 ## Məhdudiyyətlər
 
 - PDF → Word mətnin rahat redaktəsi üçündür: sətir və səhifə sonları bir qədər sürüşə, mürəkkəb səhifə quruluşu sadələşə bilər. Diaqram və düsturlar şəkil kimi keçir. Skan olunmuş sənəddə əvvəlcə mətn tanınmalıdır.
-- Word redaktoru Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
+- Təqdimatlarda animasiya, keçid və video yoxdur (videonun ilk şəkli görünür); telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. Köhnə .doc və .ppt açılmır.
+- Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; OCR onları axtarılan edir.
 - Sağdan sola yazılan (ərəb, ibrani) çap mətninin redaktəsi dəstəklənmir.
@@ -50,7 +55,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Şəbəkə: yalnız GitHub-un dörd ünvanı, yalnız HTTPS. Yeniləməni Android ancaq eyni açarla imzalanıbsa qəbul edir.
 - Başqa proqram FDP-yə öz sənədini verə bilər, amma FDP-nin şəxsi fayllarını açdıra bilməz.
 - Sənəddəki keçid yalnız veb, e-poçt və telefon ünvanına aparır, həmişə əvvəlcə soruşulur. PDF-dəki skriptlər işə salınmır.
-- Word sənədi şəbəkəsiz, faylsız, ayrıca prosesdə göstərilir; yaddaşı doldurmaq üçün düzəldilmiş fayllar rədd edilir.
+- Word sənədi və təqdimat şəbəkəsiz, faylsız, ayrıca prosesdə göstərilir; yaddaşı doldurmaq üçün düzəldilmiş fayllar rədd edilir.
 - Səsli oxu yalnız telefonun özündə işləyən səslərdən istifadə edir.
 - Parollu sənədin şəkli son fayllar siyahısında göstərilmir; sənədlər və imza bulud ehtiyat nüsxəsinə düşmür.
 - Yığma: GitHub Actions addımları, Gradle və native kitabxanalar yoxlama cəmi ilə bərkidilib.
@@ -95,13 +100,13 @@ Testlər:
 |---|---|
 | `engine` | MuPDF üzərində PDF işi: mətn redaktəsi, qeydlər, formalar, səhifələr, saxlama. Android ekranından asılı deyil |
 | `engine/word` | PDF səhifəsindən Word sənədi: abzas, cədvəl və sütunların tapılması, DOCX yazılması. Saf Kotlin |
-| `word` | Word redaktorunun ekrana və PDF-ə bağlanması |
+| `word` | Word redaktorunun ekrana, Word sənədinin və təqdimatın PDF-ə bağlanması |
 | `web` | Şəbəkədən ayrılmış veb səhifə (Word və düstur redaktoru bunun üzərindədir) |
 | `reader` | Açıq sənədin vəziyyəti, səhifə düzülüşü, çəkim, OCR, səsli oxu, şəkil emalı |
 | `data` | Ayarlar, son fayllar, faylların oxunub-yazılması |
 | `ui` | Jetpack Compose ekranları |
 
-Word və düstur redaktorlarının veb hissəsi (`word/` qovluğu; [SuperDoc](https://github.com/superdoc-dev/superdoc), [MathLive](https://github.com/arnog/mathlive), [MathJax](https://github.com/mathjax/MathJax)) hazır şəkildə `assets/word` və `assets/formula`-dadır. Dəyişəndə yenidən yığılır:
+Word və düstur redaktorlarının və slaydların veb hissəsi (`word/` qovluğu; [SuperDoc](https://github.com/superdoc-dev/superdoc), [MathLive](https://github.com/arnog/mathlive), [MathJax](https://github.com/mathjax/MathJax), [pptx-renderer](https://github.com/aiden0z/pptx-renderer)) hazır şəkildə `assets/word`, `assets/formula` və `assets/slides`-dadır. Dəyişəndə yenidən yığılır:
 
 ```bash
 cd word && npm ci && node build.mjs
@@ -115,6 +120,6 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 ## English
 
-FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the Word editor has no network access at all.
+FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. PowerPoint presentations (PPTX) are read like a PDF too, one slide per page. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the Word editor has no network access at all.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

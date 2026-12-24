@@ -13,6 +13,9 @@ import androidx.core.net.toFile
 import androidx.core.net.toUri
 import az.odlaryurdu.fdp.BuildConfig
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.SLIDES_TYPES
+import az.odlaryurdu.fdp.word.WordFile
+import az.odlaryurdu.fdp.word.head
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -29,18 +32,66 @@ class DocumentFiles(private val context: Context) {
     private val laidOutDir = File(context.cacheDir, "word").apply { mkdirs() }
     private val thumbDir = File(context.filesDir, "thumbnails").apply { mkdirs() }
 
-    class Opened(val uri: Uri, val title: String, val workFile: File)
+    /**
+     * @property nameless whether [title] says nothing about the document
+     * @property better a name that does, if one came with it
+     */
+    class Opened(val uri: Uri, val title: String, val workFile: File, val nameless: Boolean = false, val better: String? = null)
 
-    /** Copies the document to a private working file. Blocking. */
+    /**
+     * Copies the document to a private working file. Blocking.
+     * @param hint a name that came along with the document, for when it has none of its own
+     */
     @Throws(IOException::class)
-    fun open(source: Uri): Opened {
-        val title = displayName(source)
-        val work = newWorkFile(title)
-        copy(source, work)
-        if (isOwn(source) || keepAccess(source)) return Opened(source, title, work)
+    fun open(source: Uri, hint: String? = null): Opened {
+        val given = displayName(source)
+        val copied = newWorkFile(given)
+        copy(source, copied)
+        val name = if (hint != null && Names.saysNothing(given)) hint else given
+        val nameless = Names.saysNothing(name)
+        val kind = kindOf(copied)
+        // Earlier versions called every document without an extension a PDF.
+        val wrong = isOwn(source) && kind != null && kind != "pdf" && Names.extension(name) == "pdf"
+        val title = Names.tidy(if (wrong) Names.withoutExtension(name) else name, kind ?: extensionOf(resolver.getType(source)))
+        // The engine looks at the extension too.
+        val work = newWorkFile(title).let { if (it.extension != copied.extension && copied.renameTo(it)) it else copied }
+        if (isOwn(source) || keepAccess(source)) return Opened(source, title, work, nameless)
         // Shared by another app for this moment only: without a copy it could never be opened again.
         val own = sameOwnFile(work) ?: newOwnFile(title).also { work.copyTo(it, overwrite = true) }
-        return Opened(own.toUri(), own.name, work)
+        return Opened(own.toUri(), own.name, work, Names.saysNothing(own.name) || nameless && own.name == title, title.takeUnless { nameless })
+    }
+
+    /** What a file is by its contents, whatever it is called. */
+    private fun kindOf(file: File): String? = when {
+        file.inputStream().use { it.head(1024) }.toString(Charsets.ISO_8859_1).contains("%PDF-") -> "pdf"
+        WordFile.isWord(file) -> "docx"
+        WordFile.isSlides(file) -> "pptx"
+        else -> null
+    }
+
+    private fun extensionOf(type: String?): String? = when (type) {
+        "application/pdf" -> "pdf"
+        DOCX_TYPE -> "docx"
+        "application/epub+zip" -> "epub"
+        "application/x-cbz", "application/vnd.comicbook+zip" -> "cbz"
+        "application/oxps" -> "oxps"
+        "application/vnd.ms-xpsdocument" -> "xps"
+        "application/x-fictionbook+xml" -> "fb2"
+        else -> SLIDES_TYPES.entries.firstOrNull { it.value.equals(type, ignoreCase = true) }?.key
+    }
+
+    /** Gives a document in the app's own folder another name, or one like it when that is taken. Null when it cannot be done. Blocking. */
+    fun rename(uri: Uri, title: String): Uri? {
+        if (!isOwn(uri)) return null
+        val old = uri.toFile()
+        if (title == old.name) return uri
+        val new = newOwnFile(title)
+        if (!old.renameTo(new)) return null
+        val to = new.toUri()
+        thumbnail(uri.toString()).renameTo(thumbnail(to.toString()))
+        val before = short(uri.toString())
+        laidOutDir.listFiles()?.filter { it.name.startsWith("$before-") }?.forEach { it.renameTo(File(laidOutDir, short(to.toString()) + it.name.removePrefix(before))) }
+        return to
     }
 
     /** The copy made when the same document was received before. */
@@ -86,12 +137,7 @@ class DocumentFiles(private val context: Context) {
         val name = runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "FDP"
-        if ('.' in name) return name
-        return when (resolver.getType(uri)) {
-            "application/pdf" -> "$name.pdf"
-            DOCX_TYPE -> "$name.docx"
-            else -> name
-        }
+        return Names.tidy(name, extensionOf(resolver.getType(uri)))
     }
 
     fun canWrite(uri: Uri): Boolean {

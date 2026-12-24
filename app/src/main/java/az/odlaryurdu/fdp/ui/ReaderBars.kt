@@ -233,7 +233,7 @@ fun BoxScope.AnnotationActions(model: ReaderModel) {
     var styling by remember(a.id) { mutableStateOf(false) }
     var writing by remember(a.id) { mutableStateOf(false) }
     val canStyle = (a.kind != AnnotKind.STAMP || a.formula != null) && a.kind != AnnotKind.REDACT && a.kind != AnnotKind.FILE
-    Floating({ vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
+    Floating({ if (model.carried != null) null else vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
         Column(Modifier.widthIn(max = 360.dp)) {
             if (a.contents.isNotBlank() && a.kind != AnnotKind.FREE_TEXT && a.formula == null) {
                 Text(a.contents, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 8)

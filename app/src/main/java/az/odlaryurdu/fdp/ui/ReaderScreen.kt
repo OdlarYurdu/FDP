@@ -125,6 +125,7 @@ import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -309,7 +310,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                         annotating = true
                                         model.choose(Tool.HIGHLIGHT)
                                     },
-                                    onEditText = { if (model.word != null) editWord() else overlay = Overlay.EDIT },
+                                    onEditText = { if (model.word != null && !model.isSlides) editWord() else overlay = Overlay.EDIT },
                                     onTools = { overlay = Overlay.TOOLS },
                                 )
                             }
@@ -473,7 +474,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit,
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text((if (model.isDirty) "• " else "") + model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.page_of, model.currentPage + 1, model.pageCount), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.page_of, model.currentPage + 1, model.pageCount), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (model.canUndo || model.canRedo) {
             IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.canUndo, onClick = model::undo)
@@ -493,7 +494,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit,
                 if (model.isPdf) item(if (model.word != null) R.string.word_save_pdf else R.string.save_as, Icons.Rounded.SaveAs) { onMenu(FileAction.SAVE_AS) }
                 item(R.string.share, Icons.Rounded.Share) { onMenu(FileAction.SHARE) }
                 if (model.isPdf) item(R.string.print, Icons.Rounded.Print) { onMenu(FileAction.PRINT) }
-                if (model.word == null) item(R.string.export_word, Icons.Rounded.Description, model.canCopy) { onMenu(FileAction.WORD) }
+                if (model.word == null || model.isSlides) item(R.string.export_word, Icons.Rounded.Description, model.canCopy) { onMenu(FileAction.WORD) }
                 item(R.string.export_text, Icons.AutoMirrored.Rounded.Notes, model.canCopy) { onMenu(FileAction.TEXT) }
                 item(R.string.export_image, Icons.Rounded.Image, model.canCopy) { onMenu(FileAction.IMAGE) }
                 HorizontalDivider()
@@ -612,7 +613,7 @@ fun SystemBars(visible: Boolean, dark: Boolean? = null) {
 fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "pdf" -> "application/pdf"
     "docx" -> DOCX_TYPE
-    else -> "*/*"
+    else -> SLIDES_TYPES[name.substringAfterLast('.').lowercase()] ?: "*/*"
 }
 
 /** Links to other places, such as files or commands of other apps, are not followed: a document may come from anyone. */

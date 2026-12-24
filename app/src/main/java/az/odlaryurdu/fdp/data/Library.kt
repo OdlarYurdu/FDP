@@ -36,6 +36,13 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
         save()
     }
 
+    /** The document has got another name and with it another address. */
+    fun move(from: String, to: String, title: String) {
+        val moved = this[from]?.copy(uri = to, title = title) ?: return
+        entries = entries.mapNotNull { if (it.uri == from) moved else it.takeIf { e -> e.uri != to } }
+        save()
+    }
+
     /** Drops old entries beyond the newest [keep] and returns them. Pinned ones and those that [mustStay] are never dropped. */
     fun trim(keep: Int = MAX_ENTRIES, mustStay: (LibraryEntry) -> Boolean): List<LibraryEntry> {
         val dropped = entries.filter { !it.pinned && !mustStay(it) }.drop(keep)
