@@ -110,7 +110,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { WordFile.isWord(work) } -> {
                         val pdf = files.newWorkFile("x.pdf")
                         withContext(Dispatchers.IO) { WordFile.check(work); WordFile.useUsualNames(work) }
-                        WordToPdf.convert(getApplication(), work, pdf)
+                        val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
+                        if (withContext(Dispatchers.IO) { known.exists() }) {
+                            withContext(Dispatchers.IO) {
+                                known.copyTo(pdf)
+                                known.setLastModified(System.currentTimeMillis())
+                            }
+                        } else {
+                            WordToPdf.convert(getApplication(), work, pdf)
+                            withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+                        }
                         show(opened.uri, opened.title, pdf, unsaved = false, word = work)
                     }
                     // Only the editor can ask for the password of a Word document.

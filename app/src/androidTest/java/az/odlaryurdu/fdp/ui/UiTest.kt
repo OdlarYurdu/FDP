@@ -55,6 +55,7 @@ import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordModel
 import java.io.File
 import java.net.InetAddress
@@ -624,6 +625,34 @@ class UiTest {
         until("shown") { model.renderer.base[2502] != null }
         shot("29-long")
         assertEquals(listOf(595f, 842f), onMain { listOf(model.pageSizes[2502].width, model.viewport.layout.boxOf(2503).crop.width) })
+    }
+
+    /** A Word document that has not changed is not laid out twice, and a changed one is. */
+    @Test fun opensWordDocumentsFasterTheSecondTime() {
+        val kept = File(target.cacheDir, "word")
+        kept.listFiles()?.forEach { it.delete() }
+        var start = SystemClock.uptimeMillis()
+        open(demoFile("hesabat.docx"), "Tez.docx", DOCX_TYPE)
+        val first = SystemClock.uptimeMillis() - start
+        val pages = onMain { model.pageCount }
+        val uri = onMain { model.uri }
+        val name = kept.list()!!.single()
+        fun again() {
+            onMain { app.closeReader() }
+            onMain { app.open(uri) }
+            until("document again", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        }
+        start = SystemClock.uptimeMillis()
+        again()
+        Log.i("FDP-SPEED", "Word document: $first ms, again: ${SystemClock.uptimeMillis() - start} ms")
+        assertEquals(pages, onMain { model.pageCount })
+        assertEquals(name, kept.list()!!.single())
+        val blank = File(target.cacheDir, "blank.docx").also(WordFile::createBlank)
+        target.contentResolver.openOutputStream(uri, "wt")!!.use { o -> blank.inputStream().use { it.copyTo(o) } }
+        again()
+        assertTrue(name != kept.list()!!.single())
+        assertEquals(1, onMain { model.pageCount })
+        assertNotNull(onMain { model.word })
     }
 
     /** Scrolling must never show empty paper, however fast it goes. */

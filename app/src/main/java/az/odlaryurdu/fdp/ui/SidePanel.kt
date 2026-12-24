@@ -133,8 +133,8 @@ fun SidePanel(
 @Composable
 private fun Entry(title: String, detail: String?, selected: Boolean = false, onClick: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp),
+        Modifier.padding(horizontal = 8.dp).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .clickable(onClick = onClick).padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
@@ -178,13 +178,13 @@ private fun Contents(model: ReaderModel, onPicked: () -> Unit) {
         items(visible, key = { it }) { i ->
             val n = nodes[i]
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                Modifier.padding(horizontal = 8.dp).fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp))
                     .background(if (i == here) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                     .clickable(enabled = n.page >= 0) {
                         model.goTo(n.page, n.y?.let { PRect(0f, it, 1f, it + 1f) })
                         onPicked()
                     }
-                    .padding(start = (8 + 14 * n.depth.coerceAtMost(8)).dp, end = 16.dp),
+                    .padding(start = (14 * n.depth.coerceAtMost(8)).dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (n.hasChildren) {

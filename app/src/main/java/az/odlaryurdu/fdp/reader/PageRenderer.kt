@@ -164,8 +164,9 @@ class PageRenderer(
     private suspend fun step(): Boolean {
         if (session() == null) return false
         val p = plan
-        // Nothing on screen may be empty, now or a moment later.
-        (p.visible.map { it.page } + p.previews.take(if (p.settled) 2 else FAR)).distinct().filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
+        // Nothing on screen may be empty, now or a moment later. A document that opens shows its first page before it looks ahead.
+        p.visible.map { it.page }.filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
+        p.previews.take(if (p.settled) 2 else FAR).filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
         p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         if (p.settled) p.visible.firstNotNullOfOrNull(::detailJob)?.let { return render(it) }
         // Links and fields of a new page can wait until the page stands still; changes on a page cannot.

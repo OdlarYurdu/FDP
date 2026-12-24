@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.net.toFile
 import androidx.core.net.toUri
+import az.odlaryurdu.fdp.BuildConfig
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import java.io.File
 import java.io.IOException
@@ -25,6 +26,7 @@ class DocumentFiles(private val context: Context) {
     private val ownDir = File(context.filesDir, "documents").apply { mkdirs() }
     private val workDir = File(context.cacheDir, "work").apply { mkdirs() }
     private val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
+    private val laidOutDir = File(context.cacheDir, "word").apply { mkdirs() }
     private val thumbDir = File(context.filesDir, "thumbnails").apply { mkdirs() }
 
     class Opened(val uri: Uri, val title: String, val workFile: File)
@@ -157,15 +159,47 @@ class DocumentFiles(private val context: Context) {
     // ---- Housekeeping -------------------------------------------------------------------------
 
     fun thumbnail(uri: String): File =
-        File(thumbDir, MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).take(12).joinToString("") { "%02x".format(it) } + ".webp")
+        File(thumbDir, short(uri) + ".webp")
+
+    private fun short(uri: String) = hex(MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).copyOf(12))
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     fun saveThumbnail(uri: String, bitmap: Bitmap) {
         thumbnail(uri).outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, it) }
     }
 
+    /**
+     * Word documents as they were laid out the last time, because that takes seconds. The name tells the document and
+     * its contents, so a changed one is laid out anew. Blocking.
+     */
+    fun laidOut(uri: Uri, content: File): File {
+        val digest = MessageDigest.getInstance("SHA-256")
+        content.inputStream().use { i ->
+            val piece = ByteArray(1 shl 16)
+            while (true) digest.update(piece, 0, i.read(piece).takeIf { it > 0 } ?: break)
+        }
+        return File(laidOutDir, "${short(uri.toString())}-${hex(digest.digest())}-${BuildConfig.VERSION_CODE}.pdf")
+    }
+
+    /** Keeps [pdf] for the next time in [place], which came from [laidOut]. Blocking. */
+    fun keepLaidOut(pdf: File, place: File) {
+        dropLaidOut(place.name.substringBefore('-'))
+        val part = File(place.path + ".part")
+        try {
+            if (pdf.length() < MAX_LAID_OUT && !pdf.copyTo(part, overwrite = true).renameTo(place)) throw IOException("Cannot store ${place.name}")
+        } catch (_: IOException) {
+            // Without it the next time only takes longer.
+            part.delete()
+        }
+        laidOutDir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(LAID_OUT)?.forEach { it.delete() }
+    }
+
+    private fun dropLaidOut(document: String) = laidOutDir.listFiles()?.filter { it.name.startsWith("$document-") }?.forEach { it.delete() }
+
     /** Forgets a document. Its file is deleted only when it lives in the app's own folder. */
     fun forget(uri: Uri) {
         thumbnail(uri.toString()).delete()
+        dropLaidOut(short(uri.toString()))
         if (isOwn(uri)) uri.toFile().delete()
         else runCatching {
             val held = resolver.persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
@@ -183,6 +217,11 @@ class DocumentFiles(private val context: Context) {
         workDir.listFiles()?.filter { it.lastModified() < started - 2000 }?.forEach { it.delete() }
         val old = System.currentTimeMillis() - 24 * 3600 * 1000L
         shareDir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.deleteRecursively() }
+    }
+
+    private companion object {
+        const val LAID_OUT = 12
+        const val MAX_LAID_OUT = 40L * 1024 * 1024
     }
 }
 

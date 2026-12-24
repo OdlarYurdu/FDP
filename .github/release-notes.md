@@ -15,6 +15,7 @@ A new look for reading, colour modes that make sense, and documents that open mu
 **Speed**
 
 - The first page of a document no longer waits until all other pages have been looked at. Large files are copied faster, and the engine is ready before the first file is opened.
+- A Word document that has not changed opens at once the second time.
 - FDP started with a document goes straight to it.
 
 **Editing a PDF page**
