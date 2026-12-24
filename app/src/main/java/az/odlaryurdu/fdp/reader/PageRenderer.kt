@@ -312,12 +312,13 @@ class PageRenderer(
         /** Draws only an annotation, with nothing around it. Call on the engine thread. */
         fun drawMark(session: PdfSession, id: AnnotId, area: PRect, scale: Float, oled: Boolean): Bitmap {
             val bitmap = Bitmap.createBitmap(ceil(area.width * scale).toInt().coerceAtLeast(1), ceil(area.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            paint(bitmap, area, scale, onPaper = false) { session.annotations.draw(id, it, scale, oled) }
+            paint(bitmap, area, scale) { session.annotations.draw(id, it, scale, oled) }
             return bitmap
         }
 
-        private fun paint(bitmap: Bitmap, area: PRect, scale: Float, onPaper: Boolean = true, block: (Device) -> Unit) {
-            val device = AndroidDrawDevice(bitmap, (area.x0 * scale).roundToInt(), (area.y0 * scale).roundToInt(), onPaper)
+        private fun paint(bitmap: Bitmap, area: PRect, scale: Float, block: (Device) -> Unit) {
+            // By itself it would begin with white paper.
+            val device = AndroidDrawDevice(bitmap, (area.x0 * scale).roundToInt(), (area.y0 * scale).roundToInt(), false)
             try {
                 // A damaged page still shows whatever could be drawn.
                 runCatching {

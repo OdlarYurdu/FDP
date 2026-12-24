@@ -1328,6 +1328,8 @@ class UiTest {
         press(R.string.arrange)
         until("ready", SLOW) { app.scan.pages.all(app.scan::isReady) }
         tap(R.string.create_pdf)
+        speed("after the tap: " + onMain { "making ${app.making?.done}, opening ${app.opening}, reader ${app.reader?.phase}, pending ${app.scan.pending}, pages ${app.scan.pages.size}" })
+        shot("74-scan-making")
         until("the document", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true && app.making == null }
         assertEquals(3, onMain { model.pageCount })
         assertFalse("already saved", onMain { model.isDirty })
