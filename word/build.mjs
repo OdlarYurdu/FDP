@@ -216,6 +216,18 @@ const patches = [
   ['if (state.selection instanceof TextSelection && (state.storedMarks || !$pos.textOffset', 'if (state.selection instanceof TextSelection && (!android && state.storedMarks || !$pos.textOffset'],
   ['\t\tview.input.composing = true;\n\t}\n\tscheduleComposeEnd(view, timeoutComposition);', '\t\tview.input.composing = true;\n\t\tif (android && view.state.storedMarks) view.dispatch(view.state.tr.setStoredMarks(null));\n\t}\n\tscheduleComposeEnd(view, timeoutComposition);'],
   ['const toggleMarkCascade = (markName, options = {}) => (', 'window.fdpStyled = (state, editor, name) => isRunPropertyEnabled(getSelectionFormattingState(state, editor)?.styleRunProperties?.[name]);\nconst toggleMarkCascade = (markName, options = {}) => ('],
+  // Undo lost text. Letters without a run get one when their word is finished. As a step of its own, and as a change that undo
+  // itself brings about, that moved the text without the history knowing: what was taken back next were other letters.
+  // So the run is put around the letters, belongs to the word, and the history always hears of it.
+  ['tr.replaceWith(from$1, to, runNode));\n\tnormalizeSelectionIntoRun', `{
+		tr.step(new ReplaceAroundStep$1(from$1, to, from$1, to, new Slice(Fragment$1.from(runNode.type.create(runNode.attrs)), 0, 0), 1, true));
+		for (const mark of runNode.firstChild.marks) tr.addMark(from$1 + 1, to + 1, mark);
+	});
+	normalizeSelectionIntoRun`],
+  ['pendingRanges = [];\n\t\tif (tr) view.dispatch(tr);', 'pendingRanges = [];\n\t\tif (tr) view.dispatch(tr.setMeta("fdpWrap", true));'],
+  ['let newGroup = history$1.prevTime == 0 || !appended && history$1', 'let newGroup = history$1.prevTime == 0 || !appended && !tr.getMeta("fdpWrap") && history$1'],
+  ['return new HistoryState(history$1.done.addTransform(tr, void 0, options, mustPreserveItems(state)), history$1.undone, rangesFor(tr.mapping.maps)', 'return new HistoryState(history$1.done.addTransform(tr, void 0, options, mustPreserveItems(state)), history$1.undone.addMaps(tr.mapping.maps), rangesFor(tr.mapping.maps)'],
+  ['else return new HistoryState(history$1.done, history$1.undone.addTransform(', 'else return new HistoryState(history$1.done.addMaps(tr.mapping.maps), history$1.undone.addTransform('],
   // The Enter key of Android was left to the browser, which put a space or a line break instead of a new paragraph.
   // Keyboards send it as a key, as the letter "\n", or together with the word that it finishes.
   // The event fdpfinish ends a word at once. Otherwise that comes a moment later and puts the caret back.

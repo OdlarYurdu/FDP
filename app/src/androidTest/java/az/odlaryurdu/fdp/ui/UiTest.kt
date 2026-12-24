@@ -1450,12 +1450,12 @@ class UiTest {
             erase("t.select(t.at('Burada'))", "one paragraph fewer", "t.lines().length === ${lines - 1}", "t.lines().length === $lines", caret = true)
             // Everything can be deleted, and comes back.
             erase("fdp.touch.editor.view.focus(), fdp.selectAll()", "nothing", "t.lines().join('') === ''", "t.lines().length === $lines && t.cells() === $cells")
-            // A word written over everything has each letter once.
+            // A word written over everything has each letter once. Taken back, however slowly it came, it gives everything back.
             ask("fdp.touch.editor.view.focus(), fdp.selectAll(), sent.length = 0, 1")
             Thread.sleep(800)
             note("before a word over everything")
             try {
-                TestInputMethodManagerWrapper().write("QWZHAMI")
+                TestInputMethodManagerWrapper().write("QWZHAMI", pause = 7)
                 untilPage("only that word", "t.lines().join('') === 'QWZHAMI '", TIMEOUT)
             } catch (e: AssertionError) {
                 problems += "a word over everything: $e"

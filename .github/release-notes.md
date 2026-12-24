@@ -19,6 +19,7 @@ Editing printed text no longer loses lines, integrals with limits go right into 
 
 - Documents from Word on the web and from some other programs open. Before, some showed an empty page or lost rows and cells of tables.
 - A new table column no longer pushes the last one off the page.
+- Undo gives everything back, also after a word that was written slowly. Before, letters could stay behind or be lost.
 - Writing in documents with tracked changes no longer mixes up letters, and comments stay in their place.
 - A list that was turned off stays off after saving.
 - Pictures put into a table fit their cell. Writing over a selected picture no longer doubles the first letter.
