@@ -294,7 +294,11 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
    * invisible one at the left edge, so the text would move out of sight.
    */
   let column = null;
-  function holdColumn() { column = { x: window.scrollX, until: performance.now() + 1200 }; }
+  let height = window.innerHeight;
+  let width = window.innerWidth;
+  let tallest = height;
+  // On a slow phone the keyboard takes seconds to come. When it is there already nothing has to be waited for.
+  function holdColumn() { column = { x: window.scrollX, until: performance.now() + (window.innerHeight < tallest * 0.8 ? 1200 : 6000) }; }
   window.addEventListener('scroll', () => {
     if (column && !touch && !pinch && performance.now() < column.until && Math.abs(window.scrollX - column.x) > 1) window.scrollTo(column.x, window.scrollY);
   });
@@ -313,10 +317,16 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
       window.scrollBy(x, 0);
     }
   }
-  let height = window.innerHeight;
   window.addEventListener('resize', () => {
+    if (window.innerWidth !== width) {
+      // The phone has been turned: the text gets another place.
+      width = window.innerWidth;
+      column = null;
+      tallest = 0;
+    }
+    tallest = Math.max(tallest, window.innerHeight);
     if (window.innerHeight < height) {
-      if (column) column.until = performance.now() + 800;
+      if (column) column.until = performance.now() + 1500;
       setTimeout(showCaret, 60);
     }
     height = window.innerHeight;

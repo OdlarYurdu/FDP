@@ -1351,6 +1351,10 @@ class UiTest {
         tap(R.string.bar_edit_text)
         until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
         until("pages", SLOW) { app.word!!.pages == 3 }
+        // Web views take words from a keyboard only once they have been touched.
+        val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
+        device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
+        until("caret") { app.word!!.page.hasFocus() }
         ask("""window.t = {
             state: () => fdp.touch.editor.state,
             at: (text, by = 0) => { let at = -1; t.state().doc.descendants((n, p) => { if (at < 0 && n.isText && n.text.includes(text)) at = p + n.text.indexOf(text) + by; }); return at; },

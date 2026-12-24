@@ -155,7 +155,6 @@ class WordModel(
             "ready" -> phase = Phase.Ready
             "state" -> (value as? JSONObject)?.let {
                 state = WordState.of(it)
-                page.several = it.optBoolean("several")
                 if (!state.selected && !pasting) clipboardMenu = false
             }
             "styles" -> (value as? org.json.JSONArray)?.let { a -> styles = List(a.length()) { a.getString(it) } }

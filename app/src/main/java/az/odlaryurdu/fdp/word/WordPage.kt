@@ -23,9 +23,6 @@ class WordPage(
 
     @Volatile private var saving: File? = null
 
-    /** Whether more than a part of one paragraph is selected. Read where the keyboard is. */
-    @Volatile var several = false
-
     init {
         isVerticalScrollBarEnabled = !printing
         loadUrl(ORIGIN + "index.html?" + (if (printing) "print=1&" else "") + "author=" + Uri.encode(author))
@@ -33,7 +30,7 @@ class WordPage(
 
     override fun start() = call("open", password)
 
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? = super.onCreateInputConnection(outAttrs)?.let { DeletingConnection(it, this) }
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? = super.onCreateInputConnection(outAttrs)?.let(::DeletingConnection)
 
     override fun file(path: String): Pair<String, InputStream>? = when {
         path == "document.docx" -> typeOf(path) to document.inputStream()
