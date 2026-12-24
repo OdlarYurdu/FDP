@@ -37,9 +37,15 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Məzmunu həqiqətən silən gizlətmə (redaksiya)
 - AES-256 parol, sənəd xüsusiyyətləri, geri al / təkrarla
 
-**Skan və OCR**
-- Kamera və ya qalereyadan skan: kağızın kənarı tapılır, düzəldilir, kölgə silinir
-- İnternetsiz mətn tanıma: Azərbaycan, ingilis və türk dilləri
+**Skan və mətn tanıma** (hamısı telefonun özündə, internetsiz)
+- FDP-nin öz kamerası: kağızın kənarı canlı görünür, səhifə tərpənməyəndə şəkil özü çəkilir, səhifələr dalbadal gəlir
+- Əyilmiş səhifə düzləndirilir, kölgə silinir, tərs səhifə çevrilir, bulanıq şəkil barədə xəbər verilir
+- 4 görünüş: rəngli sənəd, “Word kimi” (tam ağ kağız, qara hərflər), boz, orijinal
+- Hər səhifənin mətni özü tanınır: Azərbaycan, türk, ingilis və latın əlifbalı digər dillər, yunan hərfləri. Alınan PDF-də axtarmaq və kopyalamaq olur
+
+**Şəkillərdən PDF**
+- Yüzlərlə şəkil bir PDF-də: sıranı dəyişmək, ada və ya tarixə görə düzmək, döndərmək, səhifə ölçüsü, keyfiyyət və gözlənilən fayl ölçüsü
+- “Orijinal” keyfiyyətdə JPEG şəkillər olduğu kimi yazılır; çəkiliş yeri kimi gizli məlumat PDF-ə düşmür
 
 ## Məhdudiyyətlər
 
@@ -47,12 +53,13 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Təqdimatlarda animasiya, keçid və video yoxdur (videonun ilk şəkli görünür); telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .doc və .ppt açılmır.
 - Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
-- Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; OCR onları axtarılan edir.
+- Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; tanınan mətn onları axtarılan edir. Əlyazma, ərəb və kiril yazısı tanınmır.
 - Sağdan sola yazılan (ərəb, ibrani) çap mətninin redaktəsi dəstəklənmir.
 
 ## Təhlükəsizlik
 
 - Şəbəkə: yalnız GitHub-un dörd ünvanı, yalnız HTTPS. Yeniləməni Android ancaq eyni açarla imzalanıbsa qəbul edir.
+- Kamera yalnız skan ekranında, icazə ilə işləyir; şəkillər və tanınan mətn telefondan çıxmır.
 - Başqa proqram FDP-yə öz sənədini verə bilər, amma FDP-nin şəxsi fayllarını açdıra bilməz.
 - Sənəddəki keçid yalnız veb, e-poçt və telefon ünvanına aparır, həmişə əvvəlcə soruşulur. PDF-dəki skriptlər işə salınmır.
 - Word sənədi və təqdimat şəbəkəsiz, faylsız, ayrıca prosesdə göstərilir; yaddaşı doldurmaq üçün düzəldilmiş fayllar rədd edilir.
@@ -102,7 +109,8 @@ Testlər:
 | `engine/word` | PDF səhifəsindən Word sənədi: abzas, cədvəl və sütunların tapılması, DOCX yazılması. Saf Kotlin |
 | `word` | Word redaktorunun ekrana, Word sənədinin və təqdimatın PDF-ə bağlanması |
 | `web` | Şəbəkədən ayrılmış veb səhifə (Word və düstur redaktoru bunun üzərindədir) |
-| `reader` | Açıq sənədin vəziyyəti, səhifə düzülüşü, çəkim, OCR, səsli oxu, şəkil emalı |
+| `reader` | Açıq sənədin vəziyyəti, səhifə düzülüşü, çəkim, səsli oxu, skan olunan səhifələr |
+| `scan` | Skanın modelləri: künclər, düzləndirmə, təmizləmə, mətn. Android-dən asılı deyil; modellərin mənbəyi [scan/README.md](scan/README.md)-də |
 | `data` | Ayarlar, son fayllar, faylların oxunub-yazılması |
 | `ui` | Jetpack Compose ekranları |
 
@@ -120,6 +128,6 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 ## English
 
-FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper and recognizes text offline (Azerbaijani, English, Turkish). Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. PowerPoint presentations (PPTX) are read like a PDF too, one slide per page. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the Word editor has no network access at all.
+FDP ("PDF" backwards) is a free PDF reader and editor for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani. It edits printed text with paragraph reflow, annotates, writes formulas (integrals, sums, matrices and the other elements of LibreOffice Math), manages pages, fills forms, places drawn signatures, redacts for real, scans paper with its own camera (live edges, photos taken by themselves, bent pages made flat, black letters on white paper), recognizes text offline in languages with Latin letters, and makes one PDF of hundreds of pictures. Word documents open like a PDF and are edited like in Word, and a PDF can be turned into a Word document with real paragraphs, lists and tables. PowerPoint presentations (PPTX) are read like a PDF too, one slide per page. Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the Word editor has no network access at all. The camera is used only on the scan screen.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

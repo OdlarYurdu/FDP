@@ -1,0 +1,30 @@
+# Models of the scanner
+
+The five small networks in `app/src/main/assets/scan` run on the phone with [ONNX Runtime](https://onnxruntime.ai/). Nothing here is needed to build the app; these files show where the models come from and how to make them again.
+
+| File | What it does | From |
+|---|---|---|
+| `corners.onnx` | finds the corners of the sheet | [DocAligner](https://github.com/DocsaidLab/DocAligner), LCNet100, Apache 2.0 |
+| `flatten.onnx` | tells how a page is bent | [UVDoc](https://huggingface.co/PaddlePaddle/UVDoc_onnx) by PaddlePaddle, only the part up to the grid, Apache 2.0 |
+| `lines.onnx` | finds lines of text | PP-OCRv6 small, detection, [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), Apache 2.0 |
+| `letters.onnx`, `letters.txt` | reads a line | PP-OCRv6 small, recognition, PaddleOCR, Apache 2.0 |
+| `clean.onnx` | black letters on white paper | trained for FDP with the files in `clean`, AGPL 3.0 like FDP |
+
+## What was changed
+
+`shrink.py DOWNLOADS OUTPUT` keeps the weights of the first four as 8-bit numbers, with a scale for every channel, and takes the signs out of `letters` that FDP does not read (1227 stay: Latin with ə, ğ, ı and ş, Greek, mathematics). It expects:
+
+| Name | SHA-256 |
+|---|---|
+| `corners.onnx` | `f4117b786e3a18470f3865c93f3c2bd69d9b998edd60f385574a5c665e79594e` |
+| `uvdoc.onnx` | `a3b1cbf9ca5216c39cd53cb63af8fbe91414e74d0f0adb1a6f1ba38f56979ae6` |
+| `det-6small.onnx` | `d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e` |
+| `rec-6small.onnx` with its settings `rec-6small.yml` | `5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634` |
+
+## Training `clean`
+
+Pages and their "photos" are drawn by `clean/data.py`: random words with Azerbaijani letters, tables, drawings and handwriting, then folds, shadows, haze, blur, noise and JPEG. No pictures of other people are used. It needs PyTorch, OpenCV, Pillow, onnx and fonts that have Azerbaijani letters (`fc-list :lang=az`).
+
+```bash
+cd scan/clean && python train.py 100 && python export.py n.pt ../../app/src/main/assets/scan/clean.onnx
+```

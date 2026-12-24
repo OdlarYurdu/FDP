@@ -46,8 +46,8 @@ class Scanner(models: Models) {
     /** Quickly about what [flat] gives, for as long as the page is not ready. */
     fun rough(photo: Pixels, corners: List<PPoint>?, turns: Int, side: Int): Pixels = flat(photo, corners, corners?.let { flattener.rough(photo, it) }, turns, side, enlarge = false)
 
-    fun finish(flat: Pixels, filter: Filter, goOn: () -> Unit): Page {
-        val words = text.read(flat, goOn)
+    /** @param words those of the page, if they are known already */
+    fun finish(flat: Pixels, filter: Filter, words: List<OcrWord> = text.read(flat), goOn: () -> Unit = {}): Page {
         if (filter == Filter.ORIGINAL) return Page(flat.w, flat.h, flat, null, words)
         val ink = cleaner.ink(flat, goOn)
         return when (filter) {

@@ -76,6 +76,10 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         override fun removeEldestEntry(eldest: Map.Entry<String, Flattener.Shape?>) = size > 60
     }
 
+    private val texts = object : LinkedHashMap<String, List<OcrWord>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, List<OcrWord>>) = size > 60
+    }
+
     init {
         folder.mkdirs()
         runCatching {
@@ -202,7 +206,10 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         goOn()
         val flat = scanner.flat(photo, page.corners, shape(page, photo), page.turns, if (filter == Filter.ORIGINAL && page.corners == null) minOf(side * 2, PHOTO) else side, enlarge = filter != Filter.ORIGINAL)
         goOn()
-        val made = scanner.finish(flat, filter, goOn)
+        // Another look does not change what is written there.
+        val place = "${page.file.name} ${page.corners} ${page.flatten} ${page.turns} ${flat.w} ${flat.h}"
+        val words = synchronized(texts) { texts[place] } ?: scanner.text.read(flat, goOn).also { synchronized(texts) { texts[place] = it } }
+        val made = scanner.finish(flat, filter, words, goOn)
         val grey = made.grey
         val shown = made.pixels ?: Pixels(made.w, made.h, IntArray(made.w * made.h) { (0xff shl 24) or ((checkNotNull(grey)[it].toInt() and 0xff) * 0x010101) })
         val finished = FinishedPage(if (grey != null) Picture.ofGrey(grey, made.w, made.h) else Images.jpeg(Images.bitmap(shown), 90), made.words)
@@ -305,6 +312,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         list.clear()
         ready.clear()
         synchronized(shapes) { shapes.clear() }
+        synchronized(texts) { texts.clear() }
         save()
     }
 

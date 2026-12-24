@@ -305,7 +305,13 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
         }
     }
     val shutter = @Composable { Shutter(if (s.scanAuto && sight?.state == Steady.State.HOLD) sight?.progress ?: 0f else 0f, camera != null && !shooting, ::shoot) }
-    val done = @Composable { TextButton(onDone, Modifier.testTag("scan-done"), enabled = scan.pages.size + scan.pending > 0) { Text(stringResource(R.string.done), color = if (scan.pages.size + scan.pending > 0) Color.White else Color.Gray) } }
+    val done = @Composable {
+        // Not while a photo is on its way: it would be lost.
+        val can = !shooting && scan.pages.size + scan.pending > 0
+        TextButton(onDone, Modifier.testTag("scan-done"), enabled = can) { Text(stringResource(R.string.done), color = if (can) Color.White else Color.Gray) }
+    }
+    // The same for the way back.
+    BackHandler(shooting) { }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth > maxHeight) Row(Modifier.fillMaxSize()) {

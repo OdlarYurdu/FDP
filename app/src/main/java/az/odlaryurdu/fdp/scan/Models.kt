@@ -40,7 +40,8 @@ class Models(private val threads: Int = (Runtime.getRuntime().availableProcessor
     private fun session(name: String) = synchronized(sessions) {
         sessions.getOrPut(name) {
             OrtSession.SessionOptions().use { o ->
-                o.setIntraOpNumThreads(threads)
+                // Lines of text are read side by side instead.
+                o.setIntraOpNumThreads(if (name == "letters") 1 else threads)
                 // Memory goes back to the system after every use: the phone needs it for the pictures.
                 o.setCPUArenaAllocator(false)
                 o.setMemoryPatternOptimization(false)

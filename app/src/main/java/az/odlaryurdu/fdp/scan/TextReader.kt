@@ -4,6 +4,7 @@ import az.odlaryurdu.fdp.engine.OcrWord
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.reader.Pixels
+import java.util.stream.Collectors
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -37,10 +38,13 @@ class TextReader(private val models: Models) {
     /** All words in the order in which one reads them, with their places in px. */
     fun read(picture: Pixels, goOn: () -> Unit = {}): List<OcrWord> = readLines(picture, goOn).flatMap { it.words }
 
-    fun readLines(picture: Pixels, goOn: () -> Unit = {}): List<Text> = inReadingOrder(lines(picture)).mapNotNull {
+    fun readLines(picture: Pixels, goOn: () -> Unit = {}): List<Text> = readAll(picture, inReadingOrder(lines(picture)), goOn).filter { it.sure > 0.5f && it.words.isNotEmpty() }
+
+    /** Several lines at the same time: the model is too small to be shared out itself. */
+    private fun readAll(picture: Pixels, lines: List<Line>, goOn: () -> Unit = {}): List<Text> = lines.parallelStream().map {
         goOn()
-        read(picture, it).takeIf { t -> t.sure > 0.5f && t.words.isNotEmpty() }
-    }
+        read(picture, it)
+    }.collect(Collectors.toList())
 
     /** Quarters by which the picture has to be turned clockwise so that its text stands upright. */
     fun turnsToUpright(picture: Pixels): Int {
@@ -49,9 +53,9 @@ class TextReader(private val models: Models) {
         // Lines are always found along their longer side, so their direction tells whether the page lies on its side.
         val lying = lines.sumOf { (if (abs(it.corners[1].y - it.corners[0].y) > abs(it.corners[1].x - it.corners[0].x)) it.width else -it.width).toDouble() } > 0
         val some = lines.sortedByDescending { it.width * min(it.height, 60f) }.take(6)
-        fun score(l: Line) = read(picture, l).let { t -> t.sure * t.words.sumOf { it.text.count(Char::isLetterOrDigit) } }
-        val asIs = some.sumOf { score(it).toDouble() }
-        val over = some.sumOf { score(Line(it.corners.drop(2) + it.corners.take(2))).toDouble() }
+        fun score(l: List<Line>) = readAll(picture, l).sumOf { t -> (t.sure * t.words.sumOf { it.text.count(Char::isLetterOrDigit) }).toDouble() }
+        val asIs = score(some)
+        val over = score(some.map { Line(it.corners.drop(2) + it.corners.take(2)) })
         val down = lying && some.first().run { corners[1].y > corners[0].y }
         // Text that runs downwards needs three quarters, or one when it is upside down besides.
         val turns = if (!lying) 0 else if (down) 3 else 1

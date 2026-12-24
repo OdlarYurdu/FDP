@@ -12,13 +12,28 @@ MuPDF 1.28.5 - PDF engine
   zxing-cpp and others under their own free licenses, see
   https://mupdf.com/releases
 
-Tesseract4Android 4.9.0 - text recognition
-  Apache License 2.0
-  Includes Tesseract OCR (Apache License 2.0), Leptonica
-  (BSD-2-Clause), libjpeg and libpng.
+ONNX Runtime 1.22.0 - runs the models of the scanner
+  Copyright (c) Microsoft Corporation
+  MIT License (text below)
+  It includes Eigen (Mozilla Public License 2.0, source code:
+  https://gitlab.com/libeigen/eigen), Protocol Buffers and FlatBuffers by
+  Google, Abseil, XNNPACK and others under their own free licenses, see
+  https://github.com/microsoft/onnxruntime/blob/v1.22.0/ThirdPartyNotices.txt
 
-Tesseract language data (aze, eng, tur) from tessdata_fast
+DocAligner (LCNet100) - finds the corners of a sheet of paper
+  Copyright DocsaidLab
   Apache License 2.0
+  Changed for FDP: the weights are kept as 8-bit numbers.
+
+UVDoc - makes bent pages flat
+  Copyright PaddlePaddle Authors
+  Apache License 2.0
+  Changed for FDP: only the part up to the grid, with 8-bit weights.
+
+PP-OCRv6 small (detection and recognition) - reads text
+  Copyright PaddlePaddle Authors
+  Apache License 2.0
+  Changed for FDP: 8-bit weights, and only the letters that FDP reads.
 
 Liberation Fonts 2
   Digitized data copyright (c) 2010 Google Corporation
@@ -110,7 +125,7 @@ emf-converter 5.0.20 - drawings of Windows in presentations
   - This software is based in part on the work of the Independent JPEG
     Group.
 
-AndroidX, Jetpack Compose, Material Components and Icons
+AndroidX, CameraX, Jetpack Compose, Material Components and Icons
   Copyright The Android Open Source Project
   Apache License 2.0
 

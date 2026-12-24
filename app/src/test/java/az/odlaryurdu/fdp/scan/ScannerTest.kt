@@ -77,7 +77,7 @@ class ScannerTest {
         assertEquals(0, scanner.turnsToUpright(flat))
         assertTrue(!scanner.isBlurred(flat))
 
-        val word = scanner.finish(flat, Filter.BLACK_WHITE) {}
+        val word = scanner.finish(flat, Filter.BLACK_WHITE)
         val text = word.words.joinToString(" ") { it.text }
         assertTrue("${mistakes(text)} mistakes in $text", mistakes(text) <= 8)
         val grey = checkNotNull(word.grey)
@@ -85,7 +85,7 @@ class ScannerTest {
         assertTrue("white like paper from a printer: $white", white > 0.85f)
         assertTrue("black letters", grey.count { it.toInt() and 0xff < 30 } > grey.size / 100)
 
-        val colours = checkNotNull(scanner.finish(flat, Filter.DOCUMENT) {}.pixels)
+        val colours = checkNotNull(scanner.finish(flat, Filter.DOCUMENT).pixels)
         val red = colours.data[(colours.h * 0.88f).toInt() * colours.w + (colours.w * 0.25f).toInt()]
         assertTrue("the red box stays red: ${red.toUInt().toString(16)}", (red shr 16 and 0xff) > 130 && (red shr 8 and 0xff) < 110)
     }
@@ -98,7 +98,7 @@ class ScannerTest {
         val flat = scanner.flat(photo, found, shape, 0, Scanner.SIDE)
         val slopes = scanner.text.lines(flat).filter { it.width > 6 * it.height }.map { l -> kotlin.math.abs(l.corners[1].y - l.corners[0].y) / (l.corners[1].x - l.corners[0].x) }
         assertTrue("lines lie level: $slopes", slopes.size >= 10 && slopes.average() < 0.008)
-        val text = scanner.finish(flat, Filter.BLACK_WHITE) {}.words.joinToString(" ") { it.text }
+        val text = scanner.finish(flat, Filter.BLACK_WHITE).words.joinToString(" ") { it.text }
         assertTrue("${mistakes(text)} mistakes in $text", mistakes(text) <= 10)
     }
 
