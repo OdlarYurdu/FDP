@@ -1333,14 +1333,17 @@ class UiTest {
 
     @Test fun makesADocumentOfManyPictures() {
         val folder = File(target.cacheDir, "share").apply { mkdirs() }
-        val count = 150
+        val count = 500
         val pictures = (1..count).map { n ->
             File(folder, "Şəkil $n.jpg").also { f ->
                 val lying = n % 5 == 0
-                val b = Bitmap.createBitmap(if (lying) 1600 else 1200, if (lying) 1200 else 1600, Bitmap.Config.ARGB_8888)
+                // Some are as large as the photos of a phone.
+                val k = if (n % 25 == 0) 2.5f else 1f
+                val b = Bitmap.createBitmap(((if (lying) 1600 else 1200) * k).toInt(), ((if (lying) 1200 else 1600) * k).toInt(), Bitmap.Config.ARGB_8888)
                 b.eraseColor(Color.HSVToColor(floatArrayOf(n * 360f / count, 0.35f, 0.95f)))
                 android.graphics.Canvas(b).drawText("$n", 200f, 800f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 500f })
                 f.writeBytes(Images.encode(b, 85))
+                b.recycle()
             }
         }
         start(Intent(Intent.ACTION_MAIN))
