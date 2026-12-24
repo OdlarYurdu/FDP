@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -57,11 +58,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import java.io.File
 import java.io.IOException
+import kotlin.math.abs
 import kotlin.math.hypot
 
 class Message(@param:StringRes val text: Int, vararg val args: Any)
@@ -306,10 +310,15 @@ class ReaderModel(
     }
 
     private suspend fun loaded(at: ReadingPosition) {
+        sizing?.cancel()
+        loadingExtras?.cancel()
         engine {
-            val sizes = pageSizes()
-            require(sizes.isNotEmpty()) { "No pages" }
-            sizes
+            val count = pageCount
+            require(count > 0) { "No pages" }
+            // In a large file it takes seconds to look at every page. Until that is done, those far away count as alike.
+            val here = at.page.coerceIn(0, count - 1)
+            val near = (maxOf(0, here - NEAR)..minOf(count - 1, here + NEAR)).associateWith(::pageSize)
+            List(count) { near[it] ?: near.getValue(here) }
         }?.let { pageSizes = it }
         engine {
             annotations.author = settings.author
@@ -325,9 +334,46 @@ class ReaderModel(
         pageKeys = engine { pageKeys() }.orEmpty()
         everythingChanged()
         if (at.zoom > 0f) viewport.applyFit(FitMode.FREE) else viewport.applyFit(settings.fit)
+        viewport.restore(at)
         relayout(at)
         refreshState()
-        loadExtras()
+        loadingExtras = scope.launch {
+            firstPageDrawn()
+            loadExtras()
+        }
+        sizing = scope.launch {
+            firstPageDrawn()
+            readAllSizes(at.page)
+        }
+    }
+
+    private var sizing: Job? = null
+
+    /** What can wait must not hold up the page that everyone is waiting for. */
+    private suspend fun firstPageDrawn() = withTimeoutOrNull(2000) { snapshotFlow { renderer.base.isNotEmpty() }.first { it } }
+
+    /** Looks at the pages that were only assumed to be like the first one shown, in pieces between which others get their turn. */
+    private suspend fun readAllSizes(from: Int) {
+        val sizes = pageSizes.toMutableList()
+        val rest = sizes.indices.filter { abs(it - from) > NEAR }.sortedBy { abs(it - from) }
+        var done = 0
+        var shown = System.nanoTime()
+        while (done < rest.size) {
+            val next = engine {
+                val end = System.nanoTime() + 6_000_000
+                ArrayList<PRect>().also { do it += pageSize(rest[done + it.size]) while (done + it.size < rest.size && System.nanoTime() < end) }
+            } ?: return
+            for (size in next) sizes[rest[done++]] = size
+            if (done < rest.size && System.nanoTime() - shown < 500_000_000) continue
+            shown = System.nanoTime()
+            if (sizes != pageSizes) {
+                // The printed areas belong to the pages, however large these are.
+                val keep = printedOf === pageSizes
+                pageSizes = sizes.toList()
+                if (keep) printedOf = pageSizes
+                relayout(null)
+            }
+        }
     }
 
     private class Facts(val pdf: Boolean, val annotate: Boolean, val edit: Boolean, val fill: Boolean, val copy: Boolean, val encrypted: Boolean)
@@ -392,7 +438,8 @@ class ReaderModel(
     private var printedOf: List<PRect>? = null
     private var measuring: Job? = null
 
-    fun relayout(at: ReadingPosition = viewport.position()) {
+    /** @param at where to go on reading; null leaves everything on screen where it is */
+    fun relayout(at: ReadingPosition? = viewport.position()) {
         measuring?.cancel()
         measuring = scope.launch {
             val sizes = pageSizes
@@ -409,7 +456,7 @@ class ReaderModel(
             // The rest is looked at in the background, one page at a time, so that reading goes on.
             for (i in sizes.indices) measure(i)
             val all = DocLayout.commonCrops(sizes, printed)
-            if (all != crops) arrange(all, viewport.position())
+            if (all != crops) arrange(all, null)
         }
     }
 
@@ -418,9 +465,11 @@ class ReaderModel(
         if (page !in printed) printed[page] = engine { runCatching { contentBounds(page) }.getOrElse { sizes.getOrNull(page) } }
     }
 
-    private fun arrange(newCrops: List<PRect>, at: ReadingPosition) {
+    private fun arrange(newCrops: List<PRect>, at: ReadingPosition?) {
         crops = newCrops
-        viewport.configure(DocLayout(crops, settings.flow, settings.rtl), settings.continuous, at)
+        val layout = DocLayout(crops, settings.flow, settings.rtl)
+        val same = viewport.isReady && viewport.layout.pageCount == layout.pageCount && viewport.continuous == settings.continuous
+        if (at == null && same) viewport.refine(layout) else viewport.configure(layout, settings.continuous, at ?: viewport.position())
     }
 
     fun setFit(mode: FitMode) {
@@ -501,6 +550,7 @@ class ReaderModel(
     }
 
     private suspend fun structureChanged() {
+        sizing?.cancel()
         val (sizes, keys) = engine { pageSizes() to pageKeys() } ?: return
         everythingChanged()
         moveBookmarks(keys)
@@ -513,6 +563,7 @@ class ReaderModel(
         loadingExtras = scope.launch { loadExtras() }
     }
 
+    /** Lists that come after the first page. */
     private var loadingExtras: Job? = null
 
     fun undo() = edit { undo() }
@@ -1201,6 +1252,8 @@ class ReaderModel(
 
     private companion object {
         const val THUMB_WIDTH = 360
+        /** So many pages before and after the first one shown are looked at before it appears. */
+        const val NEAR = 6
         /** One letter stands in a thick book hundreds of thousands of times. */
         const val MAX_HITS = 10_000
         /** Letters of a new formula, in points. */

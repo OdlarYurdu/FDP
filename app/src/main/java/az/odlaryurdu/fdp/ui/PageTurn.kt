@@ -131,7 +131,7 @@ private fun around(a: PRect, b: PRect) = PRect(min(a.x0, b.x0), min(a.y0, b.y0),
 
 /** The blank back of a sheet: a shade off the paper, so that it can be told from the page below. */
 private fun back(colors: PageColors): Color {
-    val paper = colors.mode.paper
+    val paper = colors.paper
     val to = if (colors.mode.isDark) 0.62f else 0.35f
     val k = if (colors.mode.isDark) 0.16f else 0.06f
     return Color(paper.red + (to - paper.red) * k, paper.green + (to - paper.green) * k, paper.blue + (to - paper.blue) * k)

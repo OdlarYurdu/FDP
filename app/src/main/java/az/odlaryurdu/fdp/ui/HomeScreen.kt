@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,9 +25,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -38,21 +40,24 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -62,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -102,7 +108,13 @@ fun HomeScreen(app: AppModel) {
     }) { it?.let(app::open) }
     val newTitle = stringResource(R.string.new_document) + ".pdf"
     val images = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) app.createFromImages(newTitle, it) }
-    val shown = app.library.entries.filter { query.isNullOrBlank() || it.title.contains(query!!, ignoreCase = true) }
+    val entries = app.library.entries
+    val finding = !query.isNullOrBlank()
+    // What was read last is the likeliest to be wanted again.
+    val last = if (finding) null else entries.maxByOrNull { it.openedAt }
+    val shown = entries.filter { if (finding) it.title.contains(query!!, ignoreCase = true) else it != last }
+    val list = rememberLazyGridState()
+    val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
 
     Scaffold(
         topBar = {
@@ -129,32 +141,35 @@ fun HomeScreen(app: AppModel) {
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, { open.launch(OPEN_TYPES) })
+            ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, { open.launch(OPEN_TYPES) }, expanded = atTop)
         },
     ) { padding ->
+        val whole: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
         LazyVerticalGrid(
-            GridCells.Adaptive(340.dp), Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
+            GridCells.Adaptive(340.dp), Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), list,
+            PaddingValues(16.dp, 4.dp, 16.dp, 96.dp + padding.calculateBottomPadding()),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (last != null) item("last", whole) { LastCard(app, last, Modifier.animateItem(), onRemove = { removing = last }) }
+            if (!finding) item("quick", whole) {
+                Row(Modifier.animateItem(), Arrangement.spacedBy(10.dp)) {
                     Quick(Icons.Rounded.DocumentScanner, R.string.scan, Modifier.weight(1f)) { app.screen = Screen.SCAN }
                     Quick(Icons.Rounded.Image, R.string.images_to_pdf, Modifier.weight(1f)) { images.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                     Quick(Icons.Rounded.NoteAdd, R.string.new_document, Modifier.weight(1f)) { creating = true }
                 }
             }
-            if (app.library.entries.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Welcome() }
-            else item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(stringResource(R.string.recent), Modifier.padding(top = 10.dp), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+            if (entries.isEmpty()) item("welcome", whole) { Welcome() }
+            else if (shown.isNotEmpty()) item("recent", whole) {
+                Text(stringResource(R.string.recent), Modifier.padding(top = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
             }
             items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), onRemove = { removing = e }) }
         }
-        if (app.opening) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        if (app.opening) Waiting()
     }
 
     if (creating) Sheet({ creating = false }, stringResource(R.string.new_document)) {
-        ActionRow(Icons.Rounded.PictureAsPdf, stringResource(R.string.new_pdf), stringResource(R.string.new_pdf_hint)) { creating = false; app.createBlank(newTitle) }
-        ActionRow(Icons.Rounded.Description, stringResource(R.string.new_word), stringResource(R.string.new_word_hint)) { creating = false; app.createWord(newTitle.removeSuffix(".pdf") + ".docx") }
+        ChoiceCard(Icons.Rounded.PictureAsPdf, stringResource(R.string.new_pdf), stringResource(R.string.new_pdf_hint)) { creating = false; app.createBlank(newTitle) }
+        ChoiceCard(Icons.Rounded.Description, stringResource(R.string.new_word), stringResource(R.string.new_word_hint)) { creating = false; app.createWord(newTitle.removeSuffix(".pdf") + ".docx") }
     }
 
     removing?.let { e ->
@@ -168,14 +183,17 @@ fun HomeScreen(app: AppModel) {
 
 @Composable
 private fun Quick(icon: ImageVector, label: Int, modifier: Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Column(
-        modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.secondaryContainer).clickable(role = Role.Button, onClick = onClick).padding(8.dp, 14.dp),
+        modifier.clip(RoundedCornerShape(20.dp)).background(scheme.card).clickable(role = Role.Button, onClick = onClick).padding(8.dp, 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-        Text(stringResource(label), Modifier.padding(top = 6.dp), MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2, minLines = 1)
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(scheme.primaryContainer), Alignment.Center) { Icon(icon, null, Modifier.size(22.dp), scheme.onPrimaryContainer) }
+        Text(stringResource(label), Modifier.padding(top = 8.dp), scheme.onSurface, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2)
     }
 }
+
+private val ColorScheme.card get() = if (isBlack) surfaceContainerHigh else surfaceContainer
 
 @Composable
 private fun Welcome() = Column(Modifier.fillMaxWidth().padding(top = 72.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -184,47 +202,94 @@ private fun Welcome() = Column(Modifier.fillMaxWidth().padding(top = 72.dp, star
     Text(stringResource(R.string.welcome_text), Modifier.padding(top = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
 }
 
+/** First pages that have been shown, so that they are there at once when the list comes back. */
+private val shownThumbs = LruCache<String, ImageBitmap>(40)
+
 @Composable
-private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRemove: () -> Unit) {
+private fun Thumbnail(app: AppModel, e: LibraryEntry, modifier: Modifier) {
+    val key = "${e.uri} ${e.openedAt}"
+    val thumb by produceState(shownThumbs[key], key) {
+        if (value != null) return@produceState
+        value = withContext(Dispatchers.IO) { app.files.thumbnail(e.uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
+            // Of a document just opened there is a moment without a picture.
+            ?.also { shownThumbs.put(key, it) }
+    }
+    val shape = RoundedCornerShape(8.dp)
+    Box(modifier.clip(shape).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape), Alignment.Center) {
+        val t = thumb
+        if (t != null) Image(t, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+        else Icon(Icons.Rounded.Description, null, tint = Color(0xFF9AA0A6))
+    }
+}
+
+@Composable
+private fun Progress(e: LibraryEntry, modifier: Modifier, track: Color) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    LinearProgressIndicator({ (e.page + 1f) / e.pageCount }, Modifier.weight(1f), trackColor = track, drawStopIndicator = {})
+    Text("${e.page + 1} / ${e.pageCount}", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelSmall)
+}
+
+@Composable
+private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    val thumb by produceState<ImageBitmap?>(null, e.uri, e.openedAt) {
-        value = withContext(Dispatchers.IO) { app.files.thumbnail(e.uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
+    Box {
+        IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
+        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(16.dp)) {
+            DropdownMenuItem({ Text(stringResource(if (e.pinned) R.string.unpin else R.string.pin)) }, { menu = false; app.togglePin(e) }, leadingIcon = { Icon(Icons.Rounded.PushPin, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.share)) }, {
+                menu = false
+                val uri = e.uri.toUri()
+                runCatching { share(context, if (uri.scheme == "file") app.files.shareUri(java.io.File(uri.path!!)) else uri, fileType(e.title)) }
+            }, leadingIcon = { Icon(Icons.Rounded.Share, null) })
+            DropdownMenuItem(
+                { Text(stringResource(if (app.files.isOwn(e.uri.toUri())) R.string.delete else R.string.remove)) }, { menu = false; onRemove() },
+                leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+            )
+        }
     }
-    Surface(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { app.open(e.uri.toUri()) }, RoundedCornerShape(18.dp), MaterialTheme.colorScheme.run { if (isBlack) surfaceContainerHigh else surfaceContainer }) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val shape = RoundedCornerShape(6.dp)
-            Box(Modifier.width(54.dp).height(72.dp).clip(shape).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape), Alignment.Center) {
-                val t = thumb
-                if (t != null) Image(t, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-                else Icon(Icons.Rounded.Description, null, tint = Color(0xFF9AA0A6))
+}
+
+/** The document read last, one tap away. */
+@Composable
+private fun LastCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRemove: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(26.dp)
+    CompositionLocalProvider(LocalContentColor provides scheme.onPrimaryContainer) {
+        Row(
+            modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer))).clickable { app.open(e.uri.toUri()) }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Thumbnail(app, e, Modifier.width(81.dp).height(108.dp))
+            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                Text(stringResource(R.string.continue_reading), style = MaterialTheme.typography.labelMedium, color = scheme.onPrimaryContainer.copy(alpha = 0.75f))
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (e.pinned) Icon(Icons.Rounded.PushPin, stringResource(R.string.pinned), Modifier.padding(end = 4.dp).size(16.dp))
+                    Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Text(timeAgo(e.openedAt), Modifier.padding(top = 2.dp), scheme.onPrimaryContainer.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                if (e.pageCount > 0) Progress(e, Modifier.padding(top = 10.dp), scheme.onPrimaryContainer.copy(alpha = 0.18f))
             }
+            EntryMenu(app, e, onRemove)
+        }
+    }
+}
+
+@Composable
+private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, onRemove: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(20.dp)
+    Row(modifier.fillMaxWidth().clip(shape).background(scheme.card).clickable { app.open(e.uri.toUri()) }.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Thumbnail(app, e, Modifier.width(48.dp).height(64.dp))
+        CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) {
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (e.pinned) Icon(Icons.Rounded.PushPin, stringResource(R.string.pinned), Modifier.padding(end = 4.dp).size(16.dp), MaterialTheme.colorScheme.tertiary)
-                    Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    if (e.pinned) Icon(Icons.Rounded.PushPin, stringResource(R.string.pinned), Modifier.padding(end = 4.dp).size(16.dp), scheme.tertiary)
+                    Text(e.title, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 }
-                Text(
-                    timeAgo(e.openedAt),
-                    Modifier.padding(top = 2.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                if (e.pageCount > 0) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LinearProgressIndicator({ (e.page + 1f) / e.pageCount }, Modifier.weight(1f), drawStopIndicator = {})
-                    Spacer(Modifier.width(10.dp))
-                    Text("${e.page + 1} / ${e.pageCount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(timeAgo(e.openedAt), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall)
+                if (e.pageCount > 0) Progress(e, Modifier.padding(top = 6.dp), scheme.outlineVariant.copy(alpha = 0.6f))
             }
-            Box {
-                IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(stringResource(if (e.pinned) R.string.unpin else R.string.pin)) }, { menu = false; app.togglePin(e) })
-                    DropdownMenuItem({ Text(stringResource(R.string.share)) }, {
-                        menu = false
-                        val uri = e.uri.toUri()
-                        runCatching { share(context, if (uri.scheme == "file") app.files.shareUri(java.io.File(uri.path!!)) else uri, fileType(e.title)) }
-                    })
-                    DropdownMenuItem({ Text(stringResource(if (app.files.isOwn(e.uri.toUri())) R.string.delete else R.string.remove)) }, { menu = false; onRemove() })
-                }
-            }
+            EntryMenu(app, e, onRemove)
         }
     }
 }

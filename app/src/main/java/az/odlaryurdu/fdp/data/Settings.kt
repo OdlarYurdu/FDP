@@ -22,7 +22,9 @@ class Settings(context: Context) {
 
     var theme by enum(ThemeMode.SYSTEM)
     var dynamicColor by boolean(false)
-    var colorMode by enum(ColorMode.NORMAL)
+    var colorMode by enum(ColorMode.NORMAL, ColorMode.FORMER)
+    /** Share of the blue light that the eye comfort mode holds back. */
+    var comfort by float(ColorMode.COMFORT_DEFAULT)
     var flow by enum(PageFlow.SINGLE)
     var continuous by boolean(true)
     var rtl by boolean(false)
@@ -79,7 +81,7 @@ class Settings(context: Context) {
     private fun string(default: String) =
         Provider { n -> Pref({ prefs.getString(it, null) ?: default }, { k, v -> putString(k, v) }, n) }
 
-    private inline fun <reified T : Enum<T>> enum(default: T) = Provider { n ->
-        Pref({ key -> prefs.getString(key, null)?.let { v -> enumValues<T>().firstOrNull { it.name == v } } ?: default }, { k, v -> putString(k, v.name) }, n)
+    private inline fun <reified T : Enum<T>> enum(default: T, former: Map<String, T> = emptyMap()) = Provider { n ->
+        Pref({ key -> prefs.getString(key, null)?.let { v -> enumValues<T>().firstOrNull { it.name == v } ?: former[v] } ?: default }, { k, v -> putString(k, v.name) }, n)
     }
 }

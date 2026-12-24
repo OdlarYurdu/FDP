@@ -2,10 +2,18 @@ package az.odlaryurdu.fdp.ui
 
 import android.text.format.DateUtils
 import androidx.annotation.StringRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +22,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -24,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +43,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,8 +70,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,9 +93,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import az.odlaryurdu.fdp.R
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** Colours offered for annotations and text, with names for screen readers. */
 val PALETTE = listOf(
@@ -145,12 +165,86 @@ fun ValueSlider(
 fun percent(v: Float) = "${(v * 100).roundToInt()}%"
 fun points(v: Float) = if (v < 10) "%.1f".format(v) else v.roundToInt().toString()
 
+/** Corners of everything that lies on top of a page. */
+val PANEL_SHAPE = RoundedCornerShape(24.dp)
+
+/** A bar that floats over the page. A fine line keeps it apart from pages of its own colour. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier, PANEL_SHAPE, if (scheme.isBlack) scheme.surfaceContainerHigh else scheme.surfaceContainerLow,
+        shadowElevation = 4.dp, border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+    ) { Box(Modifier.animateContentSize()) { content() } }
+}
+
+/** Appears only when something takes long enough to be noticed: most documents are there before that. */
+@Composable
+fun Waiting() {
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(250)
+        late = true
+    }
+    if (late) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+}
+
+/** One of a few, side by side. The mark slides to what is chosen. */
+@Composable
+fun <T> Segments(options: List<Pair<T, Int>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val at by animateFloatAsState(options.indexOfFirst { it.first == selected }.coerceAtLeast(0).toFloat(), spring(stiffness = Spring.StiffnessMediumLow), label = "segment")
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.fillMaxWidth().clip(shape).background(scheme.surfaceContainerHighest).padding(4.dp)
+            .drawBehind {
+                val w = size.width / options.size
+                val left = if (layoutDirection == LayoutDirection.Rtl) size.width - (at + 1) * w else at * w
+                drawRoundRect(scheme.primary, Offset(left, 0f), Size(w, size.height), CornerRadius(10.dp.toPx()))
+            }
+            .selectableGroup(),
+    ) {
+        options.forEach { (value, label) ->
+            val on = value == selected
+            val color by animateColorAsState(if (on) scheme.onPrimary else scheme.onSurfaceVariant, label = "segment text")
+            Box(
+                Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).selectable(on, role = Role.RadioButton) { onSelect(value) }.padding(horizontal = 4.dp),
+                Alignment.Center,
+            ) { Text(stringResource(label), color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/** A large choice with its picture and what it does. */
+@Composable
+fun ChoiceCard(icon: ImageVector, label: String, supporting: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val alpha = if (enabled) 1f else 0.38f
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(scheme.surfaceContainerHighest.copy(alpha = 0.6f))
+            .clickable(enabled, role = Role.Button, onClick = onClick).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(scheme.primaryContainer.copy(alpha = alpha)), Alignment.Center) {
+            Icon(icon, null, tint = scheme.onPrimaryContainer.copy(alpha = alpha))
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(label, color = scheme.onSurface.copy(alpha = alpha), style = MaterialTheme.typography.titleMedium)
+            Text(supporting, Modifier.padding(top = 2.dp), scheme.onSurfaceVariant.copy(alpha = alpha), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** @param clear leaves the page behind the sheet in full light, for settings whose effect one wants to watch */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(onDismiss: () -> Unit, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+fun Sheet(onDismiss: () -> Unit, title: String? = null, clear: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(
+        onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        scrimColor = if (clear) Color.Transparent else BottomSheetDefaults.ScrimColor,
+    ) {
         Column(Modifier.semantics { testTagsAsResourceId = true }.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp).navigationBarsPadding()) {
-            if (title != null) Text(title, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+            if (title != null) Text(title, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp), style = MaterialTheme.typography.titleLarge)
             content()
         }
     }
@@ -159,7 +253,7 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, content: @Composable Col
 @Composable
 fun SheetSection(@StringRes title: Int) {
     Text(
-        stringResource(title), Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
+        stringResource(title), Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp),
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
     )
 }

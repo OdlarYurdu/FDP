@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.engine
 
 import com.artifex.mupdf.fitz.ColorSpace
+import com.artifex.mupdf.fitz.Context
 import com.artifex.mupdf.fitz.Cookie
 import com.artifex.mupdf.fitz.Device
 import com.artifex.mupdf.fitz.Document
@@ -371,6 +372,9 @@ class PdfSession private constructor(
          * a long outline overflows the usual 1 MB stack. The memory is only used if it is needed.
          */
         fun newThread(name: String, work: Runnable) = Thread(null, work, name, 64L * 1024 * 1024)
+
+        /** Loads the engine, which takes a moment the first time. */
+        fun warmUp() = Context.init()
 
         /** @throws PasswordRequiredException when the password is missing or wrong. */
         fun open(file: File, password: String? = null, fonts: FontProvider): PdfSession {

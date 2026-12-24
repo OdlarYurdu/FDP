@@ -2,6 +2,8 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.ClipData
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,13 +15,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
@@ -48,9 +58,7 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,8 +73,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -83,6 +93,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,54 +122,41 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun <T> Choice(options: List<Pair<T, Int>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-        options.forEachIndexed { i, (value, label) ->
-            SegmentedButton(value == selected, { onSelect(value) }, SegmentedButtonDefaults.itemShape(i, options.size), icon = {}) {
-                Text(stringResource(label), maxLines = 1)
-            }
-        }
-    }
-}
+private fun <T> Choice(options: List<Pair<T, Int>>, selected: T, onSelect: (T) -> Unit) = Segments(options, selected, Modifier.padding(horizontal = 24.dp), onSelect)
 
 // ---- View -------------------------------------------------------------------------------------
 
 fun ColorMode.label(): Int = when (this) {
     ColorMode.NORMAL -> R.string.mode_normal
-    ColorMode.PAPER -> R.string.mode_paper
-    ColorMode.SEPIA -> R.string.mode_sepia
-    ColorMode.GREEN -> R.string.mode_green
-    ColorMode.NIGHT -> R.string.mode_night
-    ColorMode.BLACK -> R.string.mode_black
+    ColorMode.COMFORT -> R.string.mode_comfort
     ColorMode.INVERT -> R.string.mode_invert
-    ColorMode.GRAYSCALE -> R.string.mode_gray
     ColorMode.HIGH_CONTRAST -> R.string.mode_contrast
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ViewSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stringResource(R.string.bar_view)) {
+fun ViewSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stringResource(R.string.bar_view), clear = true) {
     val s = model.settings
-    SheetSection(R.string.page_colors)
-    FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp), Arrangement.spacedBy(4.dp)) {
-        ColorMode.entries.forEach { m ->
-            val name = stringResource(m.label())
-            val on = m == s.colorMode
-            Column(
-                Modifier.width(80.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.RadioButton) { s.colorMode = m }
-                    .semantics(mergeDescendants = true) { selected = on }.padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape).background(m.paper)
-                        .border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                    Alignment.Center,
-                ) {
-                    Text("Aə", color = if (m.isDark) Color(0xFFE3E3E6) else if (m == ColorMode.GRAYSCALE) Color.Gray else Color.Black, fontSize = 15.sp, fontWeight = if (m == ColorMode.HIGH_CONTRAST) FontWeight.Black else FontWeight.Medium)
-                }
-                Text(name, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            }
+    // The page that is open shows what each mode makes of it.
+    val page = remember { model.currentPage }
+    val sample by produceState(model.renderer.cachedThumbnail(page), page) { if (value == null) value = model.renderer.thumbnail(page, 320) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).selectableGroup(), Arrangement.spacedBy(8.dp)) {
+        ColorMode.entries.forEach { m -> ModeCard(m, s.comfort, sample, m == s.colorMode, Modifier.weight(1f)) { s.colorMode = m } }
+    }
+    AnimatedVisibility(s.colorMode == ColorMode.COMFORT) {
+        val name = stringResource(R.string.blue_light)
+        Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Text(name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Slider(s.comfort, { s.comfort = it }, Modifier.weight(1f).semantics { contentDescription = name }, valueRange = ColorMode.COMFORT_RANGE)
+            Text("−" + percent(s.comfort), Modifier.width(44.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End, maxLines = 1)
         }
+    }
+    SheetSection(R.string.movement)
+    Choice(listOf(true to R.string.move_scroll, false to R.string.move_book), s.continuous) {
+        if (it == s.continuous) return@Choice
+        s.continuous = it
+        // One page at a time is best seen whole.
+        model.setFit(if (it) FitMode.WIDTH else FitMode.PAGE)
+        model.relayout()
     }
     SheetSection(R.string.page_layout)
     Choice(listOf(PageFlow.SINGLE to R.string.flow_single, PageFlow.FACING to R.string.flow_facing, PageFlow.FACING_COVER to R.string.flow_cover), s.flow) {
@@ -166,52 +165,78 @@ fun ViewSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stri
     }
     SheetSection(R.string.fit)
     Choice(listOf(FitMode.WIDTH to R.string.fit_width, FitMode.PAGE to R.string.fit_page), if (s.fit == FitMode.PAGE) FitMode.PAGE else FitMode.WIDTH) { model.setFit(it) }
-    SwitchRow(R.string.continuous, s.continuous, {
-        s.continuous = it
-        // One page at a time is best seen whole.
-        model.setFit(if (it) FitMode.WIDTH else FitMode.PAGE)
-        model.relayout()
-    }, R.string.continuous_hint)
+    Spacer(Modifier.height(6.dp))
     SwitchRow(R.string.trim, s.trimMargins, { s.trimMargins = it; model.relayout() }, R.string.trim_hint)
     // In one column of pages there is no left and right.
     SwitchRow(R.string.rtl, s.rtl, { s.rtl = it; model.relayout() }, R.string.rtl_hint, enabled = s.flow != PageFlow.SINGLE || !s.continuous)
+}
+
+/** A small page as it looks in one of the modes. */
+@Composable
+private fun ModeCard(mode: ColorMode, comfort: Float, sample: ImageBitmap?, on: Boolean, modifier: Modifier, onSelect: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val filter = remember(mode, comfort) { mode.filter(comfort) }
+    val frame by animateColorAsState(if (on) scheme.primary else scheme.outlineVariant, label = "frame")
+    val shape = RoundedCornerShape(14.dp)
+    Column(modifier.clip(shape).selectable(on, role = Role.RadioButton, onClick = onSelect).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.78f).clip(shape).background(mode.paper(comfort)).border(if (on) 2.5.dp else 1.dp, frame, shape)) {
+            if (sample != null) Image(sample, null, Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(11.dp)), Alignment.TopCenter, ContentScale.Crop, colorFilter = filter)
+            if (on) Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).size(20.dp).clip(CircleShape).background(scheme.primary), Alignment.Center) {
+                Icon(Icons.Rounded.Check, null, Modifier.size(14.dp), scheme.onPrimary)
+            }
+        }
+        Text(
+            stringResource(mode.label()), Modifier.padding(top = 6.dp), if (on) scheme.primary else scheme.onSurface, style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 // ---- Tools ------------------------------------------------------------------------------------
 
 enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, FORMULA, READ_ALOUD, PRESENTATION, COPY_AREA, REDACT, APPLY_REDACTIONS, FLATTEN }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction) -> Unit) = Sheet(onDismiss, stringResource(R.string.bar_tools)) {
+    val scheme = MaterialTheme.colorScheme
+
     @Composable
-    fun tile(icon: ImageVector, label: Int, action: ToolAction, enabled: Boolean = true) {
+    fun RowScope.tile(icon: ImageVector, label: Int, action: ToolAction, back: Color, front: Color, enabled: Boolean = true) {
         val alpha = if (enabled) 1f else 0.38f
         Column(
-            Modifier.width(100.dp).heightIn(min = 92.dp).clip(RoundedCornerShape(16.dp)).clickable(enabled, role = Role.Button) { onAction(action) }.padding(6.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(enabled, role = Role.Button) { onAction(action) }.padding(horizontal = 2.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = alpha)), Alignment.Center) {
-                Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = alpha))
-            }
+            Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(back.copy(alpha = alpha)), Alignment.Center) { Icon(icon, null, tint = front.copy(alpha = alpha)) }
             Text(
-                stringResource(label), Modifier.padding(top = 6.dp), MaterialTheme.colorScheme.onSurface.copy(alpha = alpha), style = MaterialTheme.typography.labelMedium,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2,
+                stringResource(label), Modifier.padding(top = 6.dp), scheme.onSurface.copy(alpha = alpha), style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
     }
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.SpaceEvenly, Arrangement.spacedBy(8.dp)) {
-        tile(Icons.Rounded.AutoStories, R.string.tool_pages, ToolAction.PAGES, model.canEdit)
-        tile(Icons.Rounded.Draw, R.string.signature, ToolAction.SIGNATURE, model.canAnnotate)
-        tile(Icons.Rounded.AddPhotoAlternate, R.string.tool_image, ToolAction.IMAGE, model.canAnnotate)
-        tile(Icons.Rounded.Functions, R.string.formula, ToolAction.FORMULA, model.canAnnotate)
-        tile(Icons.Rounded.DocumentScanner, R.string.tool_ocr, ToolAction.OCR, model.canEdit)
-        tile(Icons.AutoMirrored.Rounded.VolumeUp, R.string.read_aloud, ToolAction.READ_ALOUD)
-        tile(Icons.Rounded.Slideshow, R.string.presentation, ToolAction.PRESENTATION)
-        tile(Icons.Rounded.Crop, R.string.tool_area, ToolAction.COPY_AREA, model.canCopy)
-        tile(Icons.Rounded.VisibilityOff, R.string.tool_redact, ToolAction.REDACT, model.canEdit)
-        tile(Icons.Rounded.LayersClear, R.string.redact_apply, ToolAction.APPLY_REDACTIONS, model.canEdit)
-        tile(Icons.Rounded.Layers, R.string.flatten, ToolAction.FLATTEN, model.canEdit)
+
+    @Composable
+    fun group(title: Int, tiles: @Composable RowScope.() -> Unit) {
+        SheetSection(title)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(4.dp), content = tiles)
+    }
+    group(R.string.tools_add) {
+        tile(Icons.Rounded.AutoStories, R.string.tool_pages, ToolAction.PAGES, scheme.primaryContainer, scheme.onPrimaryContainer, model.canEdit)
+        tile(Icons.Rounded.Draw, R.string.signature, ToolAction.SIGNATURE, scheme.primaryContainer, scheme.onPrimaryContainer, model.canAnnotate)
+        tile(Icons.Rounded.AddPhotoAlternate, R.string.tool_image, ToolAction.IMAGE, scheme.primaryContainer, scheme.onPrimaryContainer, model.canAnnotate)
+        tile(Icons.Rounded.Functions, R.string.formula, ToolAction.FORMULA, scheme.primaryContainer, scheme.onPrimaryContainer, model.canAnnotate)
+    }
+    group(R.string.tools_read) {
+        tile(Icons.AutoMirrored.Rounded.VolumeUp, R.string.read_aloud, ToolAction.READ_ALOUD, scheme.secondaryContainer, scheme.onSecondaryContainer)
+        tile(Icons.Rounded.Slideshow, R.string.presentation, ToolAction.PRESENTATION, scheme.secondaryContainer, scheme.onSecondaryContainer)
+        tile(Icons.Rounded.DocumentScanner, R.string.tool_ocr, ToolAction.OCR, scheme.secondaryContainer, scheme.onSecondaryContainer, model.canEdit)
+        tile(Icons.Rounded.Crop, R.string.tool_area, ToolAction.COPY_AREA, scheme.secondaryContainer, scheme.onSecondaryContainer, model.canCopy)
+    }
+    group(R.string.tools_protect) {
+        tile(Icons.Rounded.VisibilityOff, R.string.tool_redact, ToolAction.REDACT, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
+        tile(Icons.Rounded.LayersClear, R.string.redact_apply, ToolAction.APPLY_REDACTIONS, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
+        tile(Icons.Rounded.Layers, R.string.flatten, ToolAction.FLATTEN, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
+        Spacer(Modifier.weight(1f))
     }
 }
 
@@ -291,7 +316,7 @@ fun TextEditSheet(model: ReaderModel, edit: TextEdit) {
                     },
                 ),
                 visualTransformation = remember(formulas, accent) { FormulaSigns(formulas.toMap(), accent) },
-                supportingText = { Text(now.fontName.substringAfter('+') + " · " + points(now.size)) },
+                supportingText = { Text(now.fontName.substringAfter('+') + " · " + points(now.size)) }, shape = RoundedCornerShape(16.dp),
             )
             if (formulas.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
                 formulas.forEachIndexed { i, (code, latex) ->
@@ -315,8 +340,9 @@ fun TextEditSheet(model: ReaderModel, edit: TextEdit) {
             ValueSlider(R.string.text_size, style.size ?: now.size, 4f..maxOf(72f, now.size), ::points) { v ->
                 edit.style = style.copy(size = v.takeIf { kotlin.math.abs(it - now.size) > 0.25f }?.let { (it * 2).roundToInt() / 2f })
             }
-            Row(Modifier.fillMaxWidth(), Arrangement.End) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ model.replaceText(target, "", StyleOverride()) }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+                Spacer(Modifier.weight(1f))
                 TextButton({ model.textEdit = null }) { Text(stringResource(R.string.cancel)) }
                 Button({ model.replaceText(target, edit.text.text, style, edit.added) }) { Text(stringResource(R.string.apply)) }
             }

@@ -2,7 +2,10 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,14 +13,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -75,7 +78,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ClipEntry
@@ -91,6 +98,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AnnotStyle
@@ -120,8 +128,8 @@ fun SearchBar(model: ReaderModel, onList: () -> Unit, onClose: () -> Unit) {
         delay(300)
         model.find(text.text, options)
     }
-    Column(Modifier.statusBarsPadding().fillMaxWidth()) {
-        Row(Modifier.height(BAR_HEIGHT).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.close, onClick = onClose)
             TextField(
                 text, { text = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true, isError = s.badPattern,
@@ -147,7 +155,7 @@ fun SearchBar(model: ReaderModel, onList: () -> Unit, onClose: () -> Unit) {
             IconAction(Icons.Rounded.KeyboardArrowUp, R.string.previous, s.hits.isNotEmpty()) { model.nextHit(-1) }
             IconAction(Icons.Rounded.KeyboardArrowDown, R.string.next, s.hits.isNotEmpty()) { model.nextHit(1) }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             if (s.hits.isNotEmpty()) FilterChip(false, onList, { Text(stringResource(R.string.search_list)) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, null, Modifier.size(18.dp)) })
             @Composable
             fun chip(label: Int, on: Boolean, change: SearchOptions) = FilterChip(on, { options = change }, { Text(stringResource(label)) })
@@ -179,7 +187,8 @@ private fun BoxScope.Floating(target: () -> PRect?, content: @Composable () -> U
                 p.place(x, if (above >= top) above.coerceAtMost(limit) else below.coerceIn(top, limit.coerceAtLeast(top)))
             }
         },
-        RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
+        PANEL_SHAPE, MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
     ) { content() }
 }
 
@@ -261,6 +270,7 @@ private val FILL_KINDS = setOf(AnnotKind.SQUARE, AnnotKind.CIRCLE, AnnotKind.POL
 private fun StyleControls(
     style: AnnotStyle, hasWidth: Boolean, hasFill: Boolean, hasSize: Boolean, hasOpacity: Boolean, onChange: (AnnotStyle) -> Unit,
 ) = Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(4.dp)) {
+    StyleSample(style, hasWidth, hasFill, hasSize)
     ColorRow(style.color, { onChange(style.copy(color = it!!)) })
     if (hasFill) {
         Text(stringResource(R.string.fill), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -269,6 +279,28 @@ private fun StyleControls(
     if (hasWidth) ValueSlider(R.string.width, style.width, 0.5f..16f, ::points) { onChange(style.copy(width = it)) }
     if (hasSize) ValueSlider(R.string.text_size, style.fontSize, 6f..72f, ::points) { onChange(style.copy(fontSize = it.roundToInt().toFloat())) }
     if (hasOpacity) ValueSlider(R.string.opacity, style.opacity, 0.1f..1f, ::percent) { onChange(style.copy(opacity = it)) }
+}
+
+/** Shows what comes out before anything is drawn. */
+@Composable
+private fun StyleSample(style: AnnotStyle, hasWidth: Boolean, hasFill: Boolean, hasSize: Boolean) {
+    val color = Color(style.color).copy(alpha = style.opacity)
+    Box(Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)), Alignment.Center) {
+        if (hasSize) Text("Aə", color = color, fontSize = style.fontSize.sp, maxLines = 1)
+        else Canvas(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 16.dp)) {
+            val width = (if (hasWidth) style.width else 10f).dp.toPx()
+            if (hasFill) {
+                style.fillColor?.let { drawRoundRect(Color(it).copy(alpha = style.opacity), cornerRadius = CornerRadius(4.dp.toPx())) }
+                drawRoundRect(color, cornerRadius = CornerRadius(4.dp.toPx()), style = Stroke(width))
+            } else {
+                val wave = Path().apply {
+                    moveTo(0f, size.height * 0.7f)
+                    cubicTo(size.width * 0.3f, -size.height * 0.5f, size.width * 0.6f, size.height * 1.5f, size.width, size.height * 0.3f)
+                }
+                drawPath(wave, color, style = Stroke(width, cap = StrokeCap.Round))
+            }
+        }
+    }
 }
 
 // ---- Annotation tools -------------------------------------------------------------------------
@@ -304,7 +336,7 @@ val Tool.label: Int
 fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit) {
     var settings by remember { mutableStateOf(false) }
     val tool = model.tool
-    Column(Modifier.navigationBarsPadding()) {
+    Column {
         AnimatedVisibility(tool.hasColor) {
             Row(Modifier.padding(start = 12.dp, top = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val style = model.settings.style(tool)
@@ -318,14 +350,14 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                 IconAction(Icons.Rounded.Check, R.string.done, onClick = model::finishPolygon)
             }
         }
-        Row(Modifier.height(BAR_HEIGHT).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 for (t in ANNOTATION_TOOLS) {
                     val name = stringResource(t.label)
                     val on = t == tool
                     val scheme = MaterialTheme.colorScheme
                     Box(
-                        Modifier.padding(2.dp).size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (on) scheme.secondaryContainer else Color.Transparent)
+                        Modifier.padding(2.dp).size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (on) scheme.primaryContainer else Color.Transparent)
                             .clickable(role = Role.RadioButton) {
                                 when {
                                     t == Tool.STAMP -> {
@@ -339,7 +371,9 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                             .semantics { contentDescription = name; selected = on },
                         Alignment.Center,
                     ) {
-                        Icon(t.icon, null, tint = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+                        Icon(t.icon, null, tint = if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
+                        // What the tool will draw with.
+                        if (t.hasColor) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(16.dp, 3.dp).clip(CircleShape).background(Color(model.settings.style(t).color)))
                     }
                 }
                 IconAction(Icons.Rounded.Functions, R.string.formula, tint = MaterialTheme.colorScheme.onSurfaceVariant) { model.formula = FormulaDraft() }

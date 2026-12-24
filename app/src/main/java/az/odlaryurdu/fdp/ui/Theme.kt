@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.ui
 
 import android.app.Activity
+import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -49,6 +52,14 @@ private fun ColorScheme.onBlack() = copy(
 
 val ColorScheme.isBlack get() = surface == Color.Black
 
+val ColorScheme.isDark get() = surface.luminance() < 0.4f
+
+private fun schemeOf(context: Context, settings: Settings, dark: Boolean): ColorScheme = when {
+    settings.dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    dark -> Dark
+    else -> Light
+}.let { if (settings.theme == ThemeMode.OLED) it.onBlack() else it }
+
 @Composable
 fun FdpTheme(settings: Settings, content: @Composable () -> Unit) {
     val dark = when (settings.theme) {
@@ -57,11 +68,7 @@ fun FdpTheme(settings: Settings, content: @Composable () -> Unit) {
         ThemeMode.DARK, ThemeMode.OLED -> true
     }
     val context = LocalContext.current
-    val scheme = when {
-        settings.dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> Dark
-        else -> Light
-    }.let { if (settings.theme == ThemeMode.OLED) it.onBlack() else it }
+    val scheme = remember(context, settings.theme, settings.dynamicColor, dark) { schemeOf(context, settings, dark) }
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -73,19 +80,49 @@ fun FdpTheme(settings: Settings, content: @Composable () -> Unit) {
     MaterialTheme(scheme, content = content)
 }
 
+/** The same colours in the light of the eye comfort mode, so that bars and sheets give no more blue light than the page. */
+fun ColorScheme.warmed(comfort: Float): ColorScheme {
+    val light = ColorMode.warmth(comfort)
+    fun Color.warm() = Color(red * light.red, green * light.green, blue * light.blue, alpha)
+    return copy(
+        primary = primary.warm(), onPrimary = onPrimary.warm(), primaryContainer = primaryContainer.warm(), onPrimaryContainer = onPrimaryContainer.warm(),
+        secondary = secondary.warm(), onSecondary = onSecondary.warm(), secondaryContainer = secondaryContainer.warm(), onSecondaryContainer = onSecondaryContainer.warm(),
+        tertiary = tertiary.warm(), onTertiary = onTertiary.warm(), tertiaryContainer = tertiaryContainer.warm(), onTertiaryContainer = onTertiaryContainer.warm(),
+        background = background.warm(), onBackground = onBackground.warm(), surface = surface.warm(), onSurface = onSurface.warm(),
+        surfaceVariant = surfaceVariant.warm(), onSurfaceVariant = onSurfaceVariant.warm(), inverseSurface = inverseSurface.warm(), inverseOnSurface = inverseOnSurface.warm(),
+        outline = outline.warm(), outlineVariant = outlineVariant.warm(), surfaceBright = surfaceBright.warm(), surfaceDim = surfaceDim.warm(),
+        surfaceContainerLowest = surfaceContainerLowest.warm(), surfaceContainerLow = surfaceContainerLow.warm(), surfaceContainer = surfaceContainer.warm(),
+        surfaceContainerHigh = surfaceContainerHigh.warm(), surfaceContainerHighest = surfaceContainerHighest.warm(),
+    )
+}
+
+/** The colours around a page: warm next to a warm one, and dark next to a dark one, where white bars would dazzle. */
+@Composable
+fun readingScheme(settings: Settings): ColorScheme {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val mode = settings.colorMode
+    val comfort = if (mode == ColorMode.COMFORT) settings.comfort else 0f
+    return remember(scheme, mode, comfort) {
+        if (mode == ColorMode.COMFORT) scheme.warmed(comfort) else if (mode.isDark && !scheme.isDark) schemeOf(context, settings, dark = true) else scheme
+    }
+}
+
 /** Colours of the page area. */
 class PageColors(
-    val mode: ColorMode, val desk: Color, val shadow: Color, val accent: Color,
+    val mode: ColorMode, val paper: Color, val filter: ColorFilter?, val desk: Color, val shadow: Color, val accent: Color,
     val selection: Color, val hit: Color, val currentHit: Color, val field: Color,
 )
 
 @Composable
-fun pageColors(mode: ColorMode): PageColors {
+fun pageColors(mode: ColorMode, comfort: Float): PageColors {
     val scheme = MaterialTheme.colorScheme
-    return remember(mode, scheme) {
+    return remember(mode, comfort, scheme) {
         PageColors(
             mode = mode,
-            desk = if (mode == ColorMode.BLACK || scheme.isBlack) Color.Black else if (mode.isDark) Color(0xFF08090B) else scheme.surfaceContainerHighest,
+            paper = mode.paper(comfort),
+            filter = mode.filter(comfort),
+            desk = if (mode.isDark || scheme.isBlack) Color.Black else scheme.surfaceContainerHighest,
             shadow = if (mode.isDark) Color(0xFF2B2E33) else Color(0x26000000),
             accent = if (mode.isDark) Color(0xFFB3A4FF) else Color(0xFF6A46F0),
             selection = Color(0x556E4DFF),

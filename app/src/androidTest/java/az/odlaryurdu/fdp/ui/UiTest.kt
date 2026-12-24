@@ -287,10 +287,10 @@ class UiTest {
 
         tap(R.string.bar_view)
         shot("05-view")
-        tap(R.string.mode_night)
+        tap(R.string.mode_invert)
         device.pressBack()
-        assertEquals(ColorMode.NIGHT, onMain { app.settings.colorMode })
-        shot("06-night")
+        assertEquals(ColorMode.INVERT, onMain { app.settings.colorMode })
+        shot("06-inverted")
         onMain { app.settings.colorMode = ColorMode.NORMAL }
 
         press(R.string.search)
@@ -538,7 +538,7 @@ class UiTest {
             for (flow in listOf(PageFlow.SINGLE, PageFlow.FACING)) {
                 goTo(0)
                 set(flow)
-                onMain { app.settings.colorMode = if (flow == PageFlow.SINGLE) ColorMode.NORMAL else ColorMode.BLACK }
+                onMain { app.settings.colorMode = if (flow == PageFlow.SINGLE) ColorMode.NORMAL else ColorMode.INVERT }
                 val rows = onMain { vp.layout.rows.size }
                 for (i in 1 until rows) {
                     sweep(0.9f, 0.3f, 0.1f + 0.8f * i / rows, rest = 0)
@@ -589,6 +589,41 @@ class UiTest {
         for (i in 1..steps) send(MotionEvent.ACTION_MOVE, i)
         send(MotionEvent.ACTION_UP, steps)
         SystemClock.sleep(250)
+    }
+
+    /** The first page must not wait for all others, and pages of another size must find their place afterwards. */
+    @Test fun opensLongDocumentsAtOnce() {
+        val long = File(target.cacheDir, "thick.pdf")
+        val count = 3000
+        long.outputStream().buffered().use { out ->
+            val places = ArrayList<Int>()
+            var at = 0
+            fun write(text: String) = text.toByteArray(Charsets.ISO_8859_1).let { at += it.size; out.write(it) }
+            fun add(text: String) {
+                places += at
+                write("${places.size} 0 obj\n$text\nendobj\n")
+            }
+            write("%PDF-1.7\n")
+            add("<</Type/Catalog/Pages 2 0 R>>")
+            add("<</Type/Pages/Count $count/Resources<</Font<</F1 3 0 R>>>>/Kids[${(0 until count).joinToString(" ") { "${it + 5} 0 R" }}]>>")
+            add("<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+            val text = "BT /F1 40 Tf 72 400 Td (FDP) Tj ET"
+            add("<</Length ${text.length}>>stream\n$text\nendstream")
+            for (i in 0 until count) add("<</Type/Page/Parent 2 0 R/Contents 4 0 R/MediaBox[0 0 ${if (i > 20 && i % 10 == 3) "842 595" else "595 842"}]>>")
+            val table = at
+            write("xref\n0 ${places.size + 1}\n0000000000 65535 f \n" + places.joinToString("") { "%010d 00000 n \n".format(Locale.ROOT, it) })
+            write("trailer<</Size ${places.size + 1}/Root 1 0 R>>\nstartxref\n$table\n%%EOF")
+        }
+        val start = SystemClock.uptimeMillis()
+        open(long, "Qalın.pdf")
+        until("first page") { model.renderer.base.isNotEmpty() }
+        Log.i("FDP-SPEED", "3000 pages: first page after ${SystemClock.uptimeMillis() - start} ms")
+        until("all sizes") { model.pageSizes[2993].width == 842f }
+        assertEquals(0, onMain { model.currentPage })
+        goTo(2502)
+        until("shown") { model.renderer.base[2502] != null }
+        shot("29-long")
+        assertEquals(listOf(595f, 842f), onMain { listOf(model.pageSizes[2502].width, model.viewport.layout.boxOf(2503).crop.width) })
     }
 
     /** Scrolling must never show empty paper, however fast it goes. */
@@ -1013,11 +1048,11 @@ class UiTest {
         shot("77-home-oled")
         click(By.textStartsWith("Avionika"))
         click(By.text(s(R.string.bar_view)))
-        tap(R.string.mode_black)
+        tap(R.string.mode_comfort)
         shot("78-view-oled")
         device.pressBack()
-        assertEquals(ColorMode.BLACK, onMain { app.settings.colorMode })
-        shot("79-reader-oled")
+        assertEquals(ColorMode.COMFORT, onMain { app.settings.colorMode })
+        shot("79-reader-comfort")
         onMain { app.settings.colorMode = ColorMode.NORMAL }
         press(R.string.back)
         onMain { app.settings.theme = ThemeMode.SYSTEM }

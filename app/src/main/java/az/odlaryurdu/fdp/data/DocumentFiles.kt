@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.FileUtils
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
@@ -109,7 +110,8 @@ class DocumentFiles(private val context: Context) {
             throw IOException(e)
         } ?: throw IOException("Cannot read $from")
         try {
-            input.use { i -> to.outputStream().use { i.copyTo(it) } }
+            // The system copies from file to file by itself, many times faster than piece by piece.
+            input.use { i -> to.outputStream().use { FileUtils.copy(i, it) } }
         } catch (e: IOException) {
             // Half a copy is of no use and may have filled the storage.
             to.delete()

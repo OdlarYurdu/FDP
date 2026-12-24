@@ -4,61 +4,65 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 
-/** Accessibility colours, applied while drawing: the document itself never changes. */
-enum class ColorMode(val paper: Color) {
-    NORMAL(Color.White),
-    PAPER(Color(0xFFF7EEDC)),
-    SEPIA(Color(0xFFE9D8B4)),
-    GREEN(Color(0xFFD3E8CF)),
+/** Colours for reading, applied while drawing: the document itself never changes. */
+enum class ColorMode {
+    NORMAL,
 
-    /** Dark background; hues stay recognisable, so charts and links keep their meaning. */
-    NIGHT(Color(0xFF16181C)),
-    /** The same on true black, for OLED screens. */
-    BLACK(Color.Black),
-    INVERT(Color.Black),
-    GRAYSCALE(Color.White),
-    HIGH_CONTRAST(Color.White);
+    /** Holds blue light back, by as much as the user likes. */
+    COMFORT,
+    INVERT,
 
-    val isDark get() = this == NIGHT || this == BLACK || this == INVERT
+    /** Everything that is printed turns black. */
+    HIGH_CONTRAST;
 
-    val filter: ColorFilter? by lazy {
-        when (this) {
-            NORMAL -> null
-            PAPER, SEPIA, GREEN -> ColorFilter.colorMatrix(tint(paper))
-            INVERT -> ColorFilter.colorMatrix(row(-1f, 0f, 0f, 255f, 0f, -1f, 0f, 255f, 0f, 0f, -1f, 255f))
-            NIGHT, BLACK -> ColorFilter.colorMatrix(night(paper, Color(0xFFE3E3E6)))
-            GRAYSCALE -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-            HIGH_CONTRAST -> {
-                val k = 2.6f
-                val shift = 255f * (0.5f - k * 0.62f)
-                ColorFilter.colorMatrix(row(k * R, k * G, k * B, shift, k * R, k * G, k * B, shift, k * R, k * G, k * B, shift))
-            }
+    val isDark get() = this == INVERT
+
+    /** @param comfort the share of the blue light that is held back, from 0 to 1 */
+    fun paper(comfort: Float): Color = when (this) {
+        INVERT -> Color.Black
+        COMFORT -> warmth(comfort)
+        else -> Color.White
+    }
+
+    fun filter(comfort: Float): ColorFilter? = matrix(comfort)?.let(ColorFilter::colorMatrix)
+
+    internal fun matrix(comfort: Float): ColorMatrix? = when (this) {
+        NORMAL -> null
+        COMFORT -> warmth(comfort).let { row(it.red, 0f, 0f, 0f, 0f, it.green, 0f, 0f, 0f, 0f, it.blue, 0f) }
+        INVERT -> row(-1f, 0f, 0f, 255f, 0f, -1f, 0f, 255f, 0f, 0f, -1f, 255f)
+        HIGH_CONTRAST -> {
+            // Up to BLACK all is black, from WHITE on all is paper: the soft edges of letters get dark too, which makes thin lines bolder.
+            val k = 1 / (WHITE - BLACK)
+            val shift = -255f * BLACK * k
+            row(k * R, k * G, k * B, shift, k * R, k * G, k * B, shift, k * R, k * G, k * B, shift)
         }
     }
 
-    private companion object {
-        const val R = 0.2126f
-        const val G = 0.7152f
-        const val B = 0.0722f
+    companion object {
+        private const val R = 0.2126f
+        private const val G = 0.7152f
+        private const val B = 0.0722f
+        private const val BLACK = 0.68f
+        private const val WHITE = 0.93f
 
-        fun row(vararg v: Float) = ColorMatrix(
+        const val COMFORT_DEFAULT = 0.25f
+        val COMFORT_RANGE = 0.1f..1f
+
+        /**
+         * White light with less blue. Some green goes with it, as in the light of a lamp: without that the page would
+         * be plainly yellow. The warmest light is a little dimmer too.
+         */
+        fun warmth(comfort: Float): Color {
+            val c = comfort.coerceIn(0f, 1f)
+            val bright = 1f - 0.15f * c * c
+            return Color(bright, bright * (1f - 0.4f * c), bright * (1f - c))
+        }
+
+        /** What modes of earlier versions have become. */
+        val FORMER = mapOf("PAPER" to COMFORT, "SEPIA" to COMFORT, "NIGHT" to INVERT, "BLACK" to INVERT)
+
+        private fun row(vararg v: Float) = ColorMatrix(
             floatArrayOf(v[0], v[1], v[2], 0f, v[3], v[4], v[5], v[6], 0f, v[7], v[8], v[9], v[10], 0f, v[11], 0f, 0f, 0f, 1f, 0f),
         )
-
-        fun tint(c: Color) = row(c.red, 0f, 0f, 0f, 0f, c.green, 0f, 0f, 0f, 0f, c.blue, 0f)
-
-        /** Mirrors the brightness (new = colour + 1 - 2 * brightness), then fits it between [dark] and [light]. */
-        fun night(dark: Color, light: Color): ColorMatrix {
-            val d = floatArrayOf(dark.red, dark.green, dark.blue)
-            val l = floatArrayOf(light.red, light.green, light.blue)
-            val w = floatArrayOf(R, G, B)
-            val m = FloatArray(12)
-            for (i in 0..2) {
-                val span = l[i] - d[i]
-                for (j in 0..2) m[i * 4 + j] = span * ((if (i == j) 1f else 0f) - 2 * w[j])
-                m[i * 4 + 3] = 255f * (d[i] + span)
-            }
-            return row(*m)
-        }
     }
 }

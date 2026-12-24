@@ -12,7 +12,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Fasiləsiz sürüşdürmə və ya kitab kimi vərəqləmə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
 - Mündəricat, miniatürlər, qeydlər, əlfəcinlər, qatlar, əlavə fayllar
 - Bütün sənəddə axtarış: böyük/kiçik hərf, diakritiksiz, müntəzəm ifadə
-- 9 rəng rejimi (gecə, OLED qarası, sepiya, yüksək kontrast və s.), OLED tema, kənarların kəsilməsi
+- 4 rəng rejimi (adi, mavi işığı kəsən göz qoruma, tərsinə, kontrast), OLED tema, kənarların kəsilməsi
 - Səsli oxu, təqdimat rejimi (ekranda çəkməklə), çap
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
 

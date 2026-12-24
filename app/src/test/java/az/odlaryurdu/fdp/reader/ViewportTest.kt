@@ -50,6 +50,45 @@ class ViewportTest {
         assertEquals(9, v.currentPage)
     }
 
+    @Test fun betterKnownSizesMoveNothingOnScreen() {
+        val real = List(20) { if (it < 2 || it == 13) wide else a4 }
+        for (flow in PageFlow.entries) for (zoomed in listOf(false, true)) {
+            val v = viewport(List(20) { a4 }, flow)
+            v.moveTo(0f, -v.layout.boxOf(5).y * v.scale - 200f)
+            if (zoomed) {
+                v.zoomBy(2f, 200f, 900f)
+                v.panBy(130f, -40f)
+            }
+            val page = v.currentPage
+            fun place() = v.layout.boxOf(page).let { v.toScreen(it, PPoint(100f, 300f)) }
+            val before = place()
+            val height = v.layout.height
+            v.refine(DocLayout(real, flow))
+            assertTrue(v.layout.height != height)
+            assertEquals(page, v.currentPage)
+            assertEquals(before.x, place().x, 0.5f)
+            assertEquals(before.y, place().y, 0.5f)
+        }
+        // A page that is being turned stays in hand.
+        val book = viewport(List(20) { a4 }, continuous = false)
+        book.showRow(5)
+        book.swipe = -300f
+        book.refine(DocLayout(real))
+        assertEquals(-300f, book.swipe, 0f)
+        assertEquals(5, book.currentPage)
+    }
+
+    @Test fun progressGoesFromTheStartToTheEnd() {
+        val v = viewport()
+        assertEquals(0f, v.progress, 0.001f)
+        v.panBy(0f, -1e7f)
+        assertEquals(1f, v.progress, 0.001f)
+        val book = viewport(continuous = false)
+        book.showRow(9)
+        assertEquals(1f, book.progress, 0f)
+        assertEquals(0f, viewport(listOf(a4), continuous = false).progress, 0f)
+    }
+
     @Test fun zoomKeepsThePointUnderTheFingers() {
         val v = viewport()
         v.moveTo(0f, -3000f)

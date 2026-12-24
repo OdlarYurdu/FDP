@@ -93,6 +93,23 @@ class Viewport {
         restore(at)
     }
 
+    /**
+     * Takes another layout of the same pages, whose sizes are known better now. What is on screen stays where it is, and
+     * whatever moves goes on moving.
+     */
+    fun refine(next: DocLayout) {
+        val old = layout.boxOf(currentPage)
+        val at = toPage(old, width / 2f, topInset)
+        layout = next
+        val box = next.boxOf(old.page)
+        row = next.rowOf(old.page).index
+        if (fit != FitMode.FREE) scale = fitScale(row)
+        val p = box.toLayout(at)
+        ox = width / 2f - p.x * scale
+        oy = topInset - p.y * scale
+        clamp()
+    }
+
     fun applyFit(mode: FitMode) {
         val at = position()
         fit = mode
@@ -116,6 +133,14 @@ class Viewport {
                 (bottom - top) - b.page * 1e-3f
             }
             return rowsByArea?.page ?: 0
+        }
+    /** How much of the document lies above the screen, 0..1. */
+    val progress: Float
+        get() {
+            if (!isReady) return 0f
+            if (!continuous) return row / (layout.rows.size - 1f).coerceAtLeast(1f)
+            val way = layout.height * scale - (height - topInset - bottomInset)
+            return if (way <= 0f) 0f else ((topInset - oy) / way).coerceIn(0f, 1f)
         }
     /** Wanted position while there is no document or no screen size yet. */
     private var pending = ReadingPosition(0)

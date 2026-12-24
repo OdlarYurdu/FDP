@@ -17,6 +17,7 @@ import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.PageEditor
+import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.Message
@@ -78,6 +79,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Development builds are signed differently and could not be replaced anyway.
         if (settings.checkUpdates && !BuildConfig.DEBUG) updates.check(asked = false)
         scope.launch(Dispatchers.IO) { files.cleanUp() }
+        // The first document need not wait for the engine then.
+        scope.launch(Engine.dispatcher) { PdfSession.warmUp() }
     }
 
     // ---- Documents ----------------------------------------------------------------------------

@@ -3,10 +3,13 @@ package az.odlaryurdu.fdp
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -24,6 +27,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -31,6 +35,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.ui.AboutScreen
 import az.odlaryurdu.fdp.ui.BAR_HEIGHT
 import az.odlaryurdu.fdp.ui.FdpTheme
@@ -55,12 +60,15 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         smoothDisplay()
         // After a rotation the document is still open; the intent must not open it again.
         if (savedInstanceState == null) handle(intent) else app.returnFromCamera()
+        // Started with a document, FDP shows that at once and not its list first, unless it takes too long.
+        val patience = SystemClock.uptimeMillis() + 900
+        splash.setKeepOnScreenCondition { (app.opening || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
         setContent {
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }
@@ -70,7 +78,14 @@ class MainActivity : ComponentActivity() {
                 val background = if (app.screen == Screen.READER || app.screen == Screen.WORD || app.screen == Screen.SCAN) scheme.surfaceContainer else scheme.surface
                 Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }, color = background) {
                     // The reader does this itself, because a presentation covers the whole screen.
-                    Box(if (app.screen == Screen.READER) Modifier else Modifier.sideInsetsPadding()) {
+                    // Every screen comes in softly. The editor is a view of its own, which does not like that.
+                    val shown = remember(app.screen) { Animatable(if (app.screen == Screen.WORD) 1f else 0f) }
+                    LaunchedEffect(shown) { shown.animateTo(1f, tween(200)) }
+                    val soft = Modifier.graphicsLayer {
+                        alpha = shown.value
+                        translationY = (1f - shown.value) * 12.dp.toPx()
+                    }
+                    Box(if (app.screen == Screen.READER) soft else soft.sideInsetsPadding()) {
                         when (app.screen) {
                             Screen.HOME -> HomeScreen(app)
                             Screen.READER -> app.reader?.let { key(it) { ReaderScreen(app, it) } }

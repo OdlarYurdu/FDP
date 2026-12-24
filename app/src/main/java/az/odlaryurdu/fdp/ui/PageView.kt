@@ -794,7 +794,7 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
     val x1 = r.x1.roundToInt().toFloat()
     val y1 = r.y1.roundToInt().toFloat()
     drawRect(colors.shadow, Offset(x0 - edge, y0 - edge), Size(x1 - x0 + 2 * edge, y1 - y0 + 3 * edge))
-    drawRect(colors.mode.paper, Offset(x0, y0), Size(x1 - x0, y1 - y0))
+    drawRect(colors.paper, Offset(x0, y0), Size(x1 - x0, y1 - y0))
     fun image(b: PageBitmap) {
         val kx = r.width / box.crop.width
         val left = r.x0 + (b.area.x0 - box.crop.x0) * kx
@@ -802,7 +802,7 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
         val at = IntOffset(left.roundToInt(), top.roundToInt())
         val size = IntSize((b.image.width / b.scale * kx).roundToInt(), (b.image.height / b.scale * kx).roundToInt())
         drawImage(
-            b.image, dstOffset = at, dstSize = size, colorFilter = colors.mode.filter,
+            b.image, dstOffset = at, dstSize = size, colorFilter = colors.filter,
             filterQuality = if (size.width == b.image.width) FilterQuality.None else FilterQuality.Medium,
         )
     }
@@ -817,7 +817,7 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
                 val k = r.width / box.crop.width
                 drawImage(
                     preview, dstOffset = IntOffset((r.x0 - box.crop.x0 * k).roundToInt(), (r.y0 - box.crop.y0 * k).roundToInt()),
-                    dstSize = IntSize((full.width * k).roundToInt(), (full.height * k).roundToInt()), colorFilter = colors.mode.filter,
+                    dstSize = IntSize((full.width * k).roundToInt(), (full.height * k).roundToInt()), colorFilter = colors.filter,
                 )
             }
         }

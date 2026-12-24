@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +46,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -53,10 +57,17 @@ import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SaveAs
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +92,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -95,6 +108,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
@@ -115,7 +129,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** What a bar takes from the page, with the gap around it. */
 val BAR_HEIGHT = 64.dp
+private val PANEL_HEIGHT = 56.dp
 
 /** Everything that opens on top of the page. */
 enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT }
@@ -123,7 +139,7 @@ enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWOR
 @Composable
 fun ReaderScreen(app: AppModel, model: ReaderModel) {
     when (val phase = model.phase) {
-        ReaderModel.Phase.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        ReaderModel.Phase.Loading -> Waiting()
         is ReaderModel.Phase.Password -> {
             Box(Modifier.fillMaxSize())
             PromptDialog(
@@ -137,7 +153,7 @@ fun ReaderScreen(app: AppModel, model: ReaderModel) {
             Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
             Button(app::closeReader) { Text(stringResource(R.string.back)) }
         }
-        ReaderModel.Phase.Ready -> OpenDocument(app, model)
+        ReaderModel.Phase.Ready -> MaterialTheme(readingScheme(model.settings)) { OpenDocument(app, model) }
     }
     if (phase(model) != ReaderModel.Phase.Ready) BackHandler { app.closeReader() }
 }
@@ -226,9 +242,10 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
 
     KeepScreenOn(model.settings.keepScreenOn)
     val showChrome = chrome || annotating || model.tool != Tool.VIEW || searching
-    SystemBars(showChrome || overlay != Overlay.NONE)
+    SystemBars(showChrome || overlay != Overlay.NONE, MaterialTheme.colorScheme.isDark)
 
-    BoxWithConstraints(Modifier.fillMaxSize().sideInsetsPadding()) {
+    val colors = pageColors(model.settings.colorMode, model.settings.comfort)
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.desk).sideInsetsPadding()) {
         val wide = maxWidth >= 840.dp
         val top = with(density) { WindowInsets.statusBars.getTop(this) + BAR_HEIGHT.toPx() }
         val bottom = with(density) { WindowInsets.navigationBars.getBottom(this) + BAR_HEIGHT.toPx() }
@@ -240,7 +257,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             }
             Box(Modifier.weight(1f)) {
                 PageView(
-                    model, top, bottom, pageColors(model.settings.colorMode),
+                    model, top, bottom, colors,
                     onLink = { if (isWebLink(it)) openLink = it else model.say(R.string.msg_link_blocked) },
                     onTapEmpty = { if (!annotating && !searching) chrome = !chrome },
                     marker = marker, onMarker = { overlay = Overlay.GO_TO },
@@ -252,8 +269,13 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 })
                 AnnotationActions(model)
 
-                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically { -it } + fadeIn(), slideOutVertically { -it } + fadeOut()) {
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
+                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) {
+                    // The clock stays readable whatever the page has below it.
+                    val shade = MaterialTheme.colorScheme.surface
+                    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(shade.copy(alpha = 0.92f), shade.copy(alpha = 0.7f), shade.copy(alpha = 0f)))).statusBarsPadding().height(BAR_HEIGHT / 2))
+                }
+                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically(BAR_MOVE) { -it } + fadeIn(), slideOutVertically(BAR_MOVE) { -it } + fadeOut()) {
+                    Panel(Modifier.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 720.dp)) {
                         if (searching) SearchBar(model, onList = { tab = PanelTab.RESULTS; panel = true }, onClose = { searching = false; model.endSearch() })
                         else TopBar(
                             model, onBack = ::leave, onSearch = { searching = true }, onSave = { save() },
@@ -272,10 +294,10 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                         )
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.BottomCenter), slideInVertically { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
+                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.BottomCenter), slideInVertically(BAR_MOVE) { it } + fadeIn(), slideOutVertically(BAR_MOVE) { it } + fadeOut()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SpeechBar(app.speech, model)
-                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
+                        Panel(Modifier.navigationBarsPadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = 560.dp)) {
                             when {
                                 annotating -> AnnotationBar(model, onStamps = { overlay = Overlay.STAMPS }, onClose = ::endModes)
                                 model.tool != Tool.VIEW -> ModeHint(model.tool, ::endModes)
@@ -315,8 +337,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     when (overlay) {
         Overlay.NONE -> Unit
         Overlay.EDIT -> Sheet(close, stringResource(R.string.bar_edit_text)) {
-            ActionRow(Icons.Rounded.Description, stringResource(R.string.edit_word), stringResource(R.string.edit_word_hint), model.canCopy) { close(); app.editAsWord() }
-            ActionRow(Icons.Rounded.EditNote, stringResource(R.string.edit_in_place), stringResource(R.string.edit_in_place_hint), model.canEdit) { close(); model.choose(Tool.EDIT_TEXT) }
+            ChoiceCard(Icons.Rounded.Description, stringResource(R.string.edit_word), stringResource(R.string.edit_word_hint), model.canCopy) { close(); app.editAsWord() }
+            ChoiceCard(Icons.Rounded.EditNote, stringResource(R.string.edit_in_place), stringResource(R.string.edit_in_place_hint), model.canEdit) { close(); model.choose(Tool.EDIT_TEXT) }
         }
         Overlay.VIEW -> ViewSheet(model, close)
         Overlay.TOOLS -> ToolsSheet(model, close) { action ->
@@ -437,6 +459,9 @@ private fun Drawer(open: Boolean, onClose: () -> Unit, content: @Composable () -
     }
 }
 
+/** Quick at first, soft at the end. */
+private val BAR_MOVE = tween<IntOffset>(260, easing = FastOutSlowInEasing)
+
 // ---- Bars -------------------------------------------------------------------------------------
 
 private enum class FileAction { SAVE_AS, SHARE, PRINT, WORD, TEXT, IMAGE, PASSWORD, INFO }
@@ -444,7 +469,7 @@ private enum class FileAction { SAVE_AS, SHARE, PRINT, WORD, TEXT, IMAGE, PASSWO
 @Composable
 private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit, onSave: () -> Unit, onMenu: (FileAction) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.height(PANEL_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text((if (model.isDirty) "• " else "") + model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -458,26 +483,22 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit,
         IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
-            DropdownMenu(menu, { menu = false }) {
+            DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp)) {
                 val marked = model.bookmarks.any { it.page == model.currentPage }
                 @Composable
-                fun item(label: Int, enabled: Boolean = true, onClick: () -> Unit) =
-                    DropdownMenuItem({ Text(stringResource(label)) }, { menu = false; onClick() }, enabled = enabled)
-                DropdownMenuItem(
-                    { Text(stringResource(if (marked) R.string.bookmark_remove else R.string.bookmark_add)) },
-                    { menu = false; model.toggleBookmark(model.currentPage) },
-                    trailingIcon = { Icon(if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) },
-                )
+                fun item(label: Int, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
+                    DropdownMenuItem({ Text(stringResource(label)) }, { menu = false; onClick() }, leadingIcon = { Icon(icon, null) }, enabled = enabled)
+                item(if (marked) R.string.bookmark_remove else R.string.bookmark_add, if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder) { model.toggleBookmark(model.currentPage) }
                 HorizontalDivider()
-                if (model.isPdf) item(if (model.word != null) R.string.word_save_pdf else R.string.save_as) { onMenu(FileAction.SAVE_AS) }
-                item(R.string.share) { onMenu(FileAction.SHARE) }
-                if (model.isPdf) item(R.string.print) { onMenu(FileAction.PRINT) }
-                if (model.word == null) item(R.string.export_word, model.canCopy) { onMenu(FileAction.WORD) }
-                item(R.string.export_text, model.canCopy) { onMenu(FileAction.TEXT) }
-                item(R.string.export_image, model.canCopy) { onMenu(FileAction.IMAGE) }
+                if (model.isPdf) item(if (model.word != null) R.string.word_save_pdf else R.string.save_as, Icons.Rounded.SaveAs) { onMenu(FileAction.SAVE_AS) }
+                item(R.string.share, Icons.Rounded.Share) { onMenu(FileAction.SHARE) }
+                if (model.isPdf) item(R.string.print, Icons.Rounded.Print) { onMenu(FileAction.PRINT) }
+                if (model.word == null) item(R.string.export_word, Icons.Rounded.Description, model.canCopy) { onMenu(FileAction.WORD) }
+                item(R.string.export_text, Icons.AutoMirrored.Rounded.Notes, model.canCopy) { onMenu(FileAction.TEXT) }
+                item(R.string.export_image, Icons.Rounded.Image, model.canCopy) { onMenu(FileAction.IMAGE) }
                 HorizontalDivider()
-                if (model.isPdf && model.word == null) item(R.string.password) { onMenu(FileAction.PASSWORD) }
-                item(R.string.properties) { onMenu(FileAction.INFO) }
+                if (model.isPdf && model.word == null) item(R.string.password, Icons.Rounded.Lock) { onMenu(FileAction.PASSWORD) }
+                item(R.string.properties, Icons.Rounded.Info) { onMenu(FileAction.INFO) }
             }
         }
     }
@@ -485,7 +506,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit,
 
 @Composable
 private fun BottomBar(model: ReaderModel, onPanel: () -> Unit, onView: () -> Unit, onAnnotate: () -> Unit, onEditText: () -> Unit, onTools: () -> Unit) {
-    Row(Modifier.navigationBarsPadding().height(BAR_HEIGHT).fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+    Row(Modifier.height(PANEL_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         BarButton(Icons.AutoMirrored.Rounded.Toc, R.string.bar_contents, onClick = onPanel)
         BarButton(Icons.Rounded.Tune, R.string.bar_view, onClick = onView)
         BarButton(Icons.Rounded.Brush, R.string.bar_annotate, model.canAnnotate, onAnnotate)
@@ -495,14 +516,14 @@ private fun BottomBar(model: ReaderModel, onPanel: () -> Unit, onView: () -> Uni
 }
 
 @Composable
-private fun BarButton(icon: ImageVector, label: Int, enabled: Boolean = true, onClick: () -> Unit) {
+private fun RowScope.BarButton(icon: ImageVector, label: Int, enabled: Boolean = true, onClick: () -> Unit) {
     val tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.35f)
     Column(
-        Modifier.fillMaxHeight().widthIn(min = 64.dp).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 6.dp),
+        Modifier.weight(1f).fillMaxHeight().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp)).clickable(enabled, role = Role.Button, onClick = onClick),
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, tint = tint)
-        Text(stringResource(label), Modifier.padding(top = 2.dp), tint, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Icon(icon, null, Modifier.size(22.dp), tint)
+        Text(stringResource(label), Modifier.padding(top = 2.dp), tint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -514,7 +535,7 @@ private fun ModeHint(tool: Tool, onDone: () -> Unit) {
         Tool.REDACT -> R.string.hint_redact
         else -> R.string.hint_draw
     }
-    Row(Modifier.navigationBarsPadding().heightIn(min = BAR_HEIGHT).fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.heightIn(min = PANEL_HEIGHT).fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(text), Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
         TextButton(onDone) { Text(stringResource(R.string.done)) }
     }
@@ -530,11 +551,10 @@ private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: Mar
     val track = with(density) { vp.height - (BAR_HEIGHT * 2 + 130.dp).toPx() }
     if (track <= 0) return
     AnimatedVisibility(visible, Modifier.align(Alignment.TopEnd), fadeIn(), fadeOut()) {
-        val at = if (model.pageCount > 1) model.currentPage / (model.pageCount - 1f) else 0f
         DisposableEffect(place) { onDispose { place.bounds = null } }
         // Without a touch handler of its own: see MarkerPlace.
         Box(
-            Modifier.statusBarsPadding().padding(top = BAR_HEIGHT + 12.dp).offset { androidx.compose.ui.unit.IntOffset(0, (track * at).toInt()) }
+            Modifier.statusBarsPadding().padding(top = BAR_HEIGHT + 12.dp).offset { IntOffset(0, (track * vp.progress).toInt()) }
                 .onGloballyPositioned {
                     place.bounds = it.boundsInRoot()
                     place.track = track
@@ -545,7 +565,10 @@ private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: Mar
                 }
                 .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.82f), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)),
         ) {
-            Text("${model.currentPage + 1}", Modifier.padding(horizontal = 14.dp, vertical = 9.dp), MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.padding(start = 8.dp, end = 12.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.UnfoldMore, null, Modifier.size(16.dp), MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.7f))
+                Text("${model.currentPage + 1}", Modifier.padding(start = 4.dp), MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -562,8 +585,20 @@ private fun KeepScreenOn(on: Boolean) {
 }
 
 @Composable
-fun SystemBars(visible: Boolean) {
+fun SystemBars(visible: Boolean, dark: Boolean? = null) {
     val view = LocalView.current
+    if (dark != null) DisposableEffect(dark) {
+        val controller = (view.context as? android.app.Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+        val before = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = !dark
+        controller?.isAppearanceLightNavigationBars = !dark
+        onDispose {
+            if (before != null) {
+                controller.isAppearanceLightStatusBars = before
+                controller.isAppearanceLightNavigationBars = before
+            }
+        }
+    }
     DisposableEffect(visible) {
         val window = (view.context as? android.app.Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }

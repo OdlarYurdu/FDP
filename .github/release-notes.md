@@ -1,7 +1,21 @@
 A free PDF and Word reader and editor for Android 12 and newer.
 
 ## What's new
-Editing printed text no longer loses lines, integrals with limits go right into the text, and PDFs with charts and colours become much better Word documents.
+A new look for reading, colour modes that make sense, and documents that open much faster.
+
+**Reading**
+
+- The bars float over the page, so more of it can be seen, and they take on its colours: dark next to an inverted page, warm in the eye comfort mode.
+- The View sheet shows the open page in every colour mode, fits on one screen and lets you watch the page while you choose.
+- **Eye comfort** replaces Paper and Sepia. It holds blue light back, from a light cream page down to no blue light at all, with one slider.
+- **Contrast** now makes black print and thin lines bolder too. Night, Black (OLED), Green and Gray are gone; Inverted stays.
+- The page number at the edge follows your scrolling smoothly.
+- The home screen offers what you read last with one tap. The tools are sorted, and pens show what they will draw.
+
+**Speed**
+
+- The first page of a document no longer waits until all other pages have been looked at. Large files are copied faster, and the engine is ready before the first file is opened.
+- FDP started with a document goes straight to it.
 
 **Editing a PDF page**
 
