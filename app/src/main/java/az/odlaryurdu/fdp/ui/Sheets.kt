@@ -97,7 +97,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.DocumentInfo

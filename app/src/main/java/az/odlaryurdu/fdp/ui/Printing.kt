@@ -33,5 +33,10 @@ fun printPdf(context: Context, title: String, file: File, pages: Int) {
                 }
             }
         }
+
+        // The copy has no password and nobody else needs it.
+        override fun onFinish() {
+            file.delete()
+        }
     }, null)
 }

@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.reader
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -18,6 +19,7 @@ import az.odlaryurdu.fdp.scan.shrunk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -72,6 +74,8 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
 
     /** The work needs much memory, so only one thing is done at a time. */
     private val lane = Mutex()
+    /** The pictures that are being made into pages, so that giving up the scan can stop that. */
+    private var adding = SupervisorJob(scope.coroutineContext[Job])
     private val shapes = object : LinkedHashMap<String, Flattener.Shape?>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, Flattener.Shape?>) = size > 60
     }
@@ -118,20 +122,29 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     /** Makes pages of pictures. They come in this order after what is there already. */
     fun add(pictures: List<() -> ByteArray>, onKept: () -> Unit = {}): Job {
         pending += pictures.size
-        return scope.launch {
+        // Taken at once: closing the camera forgets it before the new page is ready.
+        var old = retaking
+        retaking = null
+        return scope.launch(adding) {
+            var kept = true
             for (picture in pictures) {
-                val page = lane.withLock { withContext(Dispatchers.Default) { runCatching { prepare(picture()) }.getOrNull() } }
+                val made = lane.withLock { withContext(Dispatchers.Default) { runCatching { prepare(picture()) } } }
+                val page = made.getOrNull()
                 pending--
-                if (page == null) onBad() else {
-                    // Taken again, a page keeps its place.
-                    val old = retaking?.let(list::indexOf) ?: -1
-                    retaking = null
-                    if (old >= 0) list[old] = page else list += page
-                    save()
+                if (page == null) {
+                    // What is no picture will not be one at the next start either.
+                    if (made.exceptionOrNull() !is ImageDecoder.DecodeException) kept = false
+                    onBad()
+                } else {
+                    // Taken again, a page keeps its place, even if its look has been changed meanwhile.
+                    val at = list.indexOfFirst { it.file == old?.file }
+                    old = null
+                    if (at >= 0) list[at] = page else list += page
+                    if (!save()) kept = false
                     work()
                 }
             }
-            onKept()
+            if (kept) onKept()
         }
     }
 
@@ -258,18 +271,20 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         return ScannedPage(file, corners, filter, o.getInt("turns"), o.optBoolean("flatten", true), o.optBoolean("blurred"))
     }
 
-    private fun save() {
+    /** False when the list could not be written. */
+    private fun save(): Boolean {
         val pages = JSONArray()
         for (p in list) {
             val corners = p.corners?.let { c -> JSONArray().apply { c.forEach { put(it.x.toDouble()).put(it.y.toDouble()) } } }
             pages.put(JSONObject().put("file", p.file.name).put("corners", corners).put("filter", p.filter.name).put("turns", p.turns).put("flatten", p.flatten).put("blurred", p.blurred))
         }
         val part = File(folder, "pages.part")
-        runCatching {
+        val written = runCatching {
             part.writeText(JSONObject().put("pages", pages).toString())
             part.renameTo(index)
-        }
+        }.getOrDefault(false)
         tidy()
+        return written
     }
 
     /** Deletes what belongs to no page any more. */
@@ -310,7 +325,19 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         save()
     }
 
+    fun removeAll(gone: List<ScannedPage>) {
+        val files = gone.mapTo(HashSet()) { it.file }
+        list.removeAll { it.file in files }
+        save()
+    }
+
     fun clear() {
+        adding.cancel()
+        adding = SupervisorJob(scope.coroutineContext[Job])
+        pending = 0
+        retaking = null
+        // Otherwise they would become pages again at the next start.
+        photos().forEach { it.delete() }
         list.clear()
         ready.clear()
         synchronized(shapes) { shapes.clear() }

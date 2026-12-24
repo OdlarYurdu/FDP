@@ -126,14 +126,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             try {
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
                 if (opened.isNew || isStray(opened.uri)) made = opened.uri
-                // Getting the file can take long, and meanwhile one can go on writing in the open one.
-                if (hasUnsaved()) {
-                    opened.workFile.delete()
-                    openNext = opened.uri
-                    return@launch
-                }
-                closeWord(reopen = false)
                 val work = opened.workFile
+                // Getting and converting the file can take long, and meanwhile one can go on writing in the open one.
+                fun later(): Boolean {
+                    if (!hasUnsaved()) {
+                        closeWord(reopen = false)
+                        return false
+                    }
+                    work.delete()
+                    openNext = opened.uri
+                    return true
+                }
+                if (later()) return@launch
                 val isWord = withContext(Dispatchers.IO) { WordFile.isWord(work) }
                 val isSlides = !isWord && withContext(Dispatchers.IO) { WordFile.isSlides(work) }
                 when {
@@ -142,13 +146,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         withContext(Dispatchers.IO) { WordFile.check(work); if (isWord) WordFile.useUsualNames(work) }
                         val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
                         if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
-                            if (isSlides) WordToPdf.convertSlides(getApplication(), work, pdf) else WordToPdf.convert(getApplication(), work, pdf)
-                            withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+                            val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), work, pdf) else { WordToPdf.convert(getApplication(), work, pdf); true }
+                            // Next time a slide that is missing now may be drawn.
+                            if (whole) withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
                         }
-                        show(opened.uri, opened.title, pdf, unsaved = false, word = work, isSlides = isSlides)
+                        if (later()) pdf.delete() else show(opened.uri, opened.title, pdf, unsaved = false, word = work, isSlides = isSlides)
                     }
                     // Only the editor can ask for the password of a Word document.
                     withContext(Dispatchers.IO) { WordFile.isEncrypted(work, opened.title) } -> {
+                        if (later()) return@launch
                         closeReader()
                         library.update(opened.uri.toString(), opened.title) { it.copy(openedAt = System.currentTimeMillis()) }
                         editWord(opened.uri, opened.title, work, unsaved = false, protected = true)
@@ -157,13 +163,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         val slides = opened.title.substringAfterLast('.').lowercase() in SLIDES_TYPES
                         throw IOException(getApplication<Application>().getString(if (slides) R.string.slides_protected else R.string.office_old))
                     }
-                    else -> show(opened.uri, opened.title, work, unsaved = false)
+                    else -> if (!later()) show(opened.uri, opened.title, work, unsaved = false)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // A document that is too large for the memory is one that cannot be opened.
+                if (e !is Exception && e !is OutOfMemoryError) throw e
                 messages.trySend(Message(R.string.msg_cannot_open, e.message.orEmpty()))
                 // The file is gone or access was withdrawn: such an entry is only in the way.
-                val gone = e is FileNotFoundException || e.cause is SecurityException
-                if (gone && library[source.toString()] != null) library.remove(source.toString())
+                // A full storage also reads as "file not found", so a file of our own that is there is not gone.
+                val gone = (e is FileNotFoundException || e.cause is SecurityException) && !(source.scheme == "file" && source.toFile().exists())
+                val entry = library[source.toString()]
+                // What the user has pinned or marked stays until the user removes it.
+                if (gone && entry != null && !entry.pinned && entry.bookmarks.isEmpty()) {
+                    library.remove(entry.uri)
+                    files.forget(source)
+                }
                 // A copy of what cannot be opened is nowhere to be seen, so nobody could delete it.
                 made?.takeIf(::isStray)?.let(files::forget)
             } finally {
@@ -461,7 +475,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun createFromScan(title: String) {
         val words = HashMap<ScannedPage, List<OcrWord>>()
         val widths = HashMap<ScannedPage, Int>()
-        make(title, scan.pages.toList(), PictureLayout.PICTURE, 1, { 0 }, 0, ::endScan, finish = { file, pages ->
+        val all = scan.pages.toList()
+        var placed = emptyList<ScannedPage>()
+        val done: () -> Unit = {
+            // A page that had to be left out stays, to be looked at or taken again.
+            if (placed.size == all.size) endScan() else {
+                scan.removeAll(placed)
+                scope.launch { ocr.rest() }
+            }
+        }
+        make(title, all, PictureLayout.PICTURE, 1, { 0 }, 0, done, finish = { file, pages ->
+            placed = pages
             if (words.values.any { it.isNotEmpty() }) withContext(Engine.dispatcher) {
                 val part = files.newWorkFile("x.pdf")
                 try {
@@ -515,13 +539,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun storeWord(): Boolean = storing.withLock {
         val w = word?.takeIf { it.isDirty } ?: return true
+        // There is nothing to copy yet, and nothing has failed.
+        if (w.phase == WordModel.Phase.Loading || w.phase is WordModel.Phase.Password) return false
         store(recovery.word, { recovery.word.describe(w.uri?.toString().orEmpty(), w.title, w.protected) }, w::snapshot) { w === word && w.isDirty }
     }
 
     private suspend fun storeReader(): Boolean = storing.withLock {
-        val doc = reader?.takeIf { it.isDirty } ?: return true
+        val doc = reader ?: return true
         // Restored work that waits for its password still has its copy.
         if (doc.phase != ReaderModel.Phase.Ready) return true
+        if (!doc.isDirty) {
+            // Changes that have been undone must not be offered again.
+            recovery.reader.forget()
+            return true
+        }
         // Marks on a Word document are kept in a PDF, which must never be written over it.
         val asPdf = doc.word != null
         store(
@@ -534,7 +565,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private suspend fun store(slot: Recovery.Slot, describe: () -> Unit, copy: suspend (File) -> Boolean, wanted: () -> Boolean): Boolean {
         // Before, so that the system can never end the app between a copy and its name; and after, because the
         // document may have been saved in another place meanwhile.
-        if (runCatching(describe).isFailure || !copy(slot.file)) return false
+        if (runCatching(describe).isFailure || !copy(slot.file)) {
+            if (wanted()) messages.trySend(Message(R.string.msg_not_kept))
+            return false
+        }
         // Meanwhile the user may have come back and saved or discarded the changes.
         if (wanted()) runCatching(describe) else slot.forget()
         return true

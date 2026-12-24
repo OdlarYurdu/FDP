@@ -394,9 +394,6 @@ object ScanMath {
         private val weight = FloatArray(isPaper.size) { if (isPaper[it]) 1f else 0f }
         val share get() = isPaper.count { it } / isPaper.size.toFloat()
 
-        fun lightAt(x: Int, y: Int) = read(light, x, y)
-        fun paperAt(x: Int, y: Int) = read(weight, x, y)
-
         private fun read(v: FloatArray, x: Int, y: Int): Float {
             val gx = ((x + 0.5f) / cell - 0.5f).coerceIn(0f, gw - 1f)
             val gy = ((y + 0.5f) / cell - 0.5f).coerceIn(0f, gh - 1f)

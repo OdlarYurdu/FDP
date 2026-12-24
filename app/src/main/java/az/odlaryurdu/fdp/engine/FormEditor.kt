@@ -44,31 +44,38 @@ class FormEditor internal constructor(private val session: PdfSession) {
 
     fun toggle(field: FormField) = change(field) { it.toggle() }
 
-    private fun change(field: FormField, block: (PDFWidget) -> Unit) {
-        session.edit("Fill form") {
-            val widget = session.pdfPage(field.page).widgets.orEmpty().getOrNull(field.index) ?: return@edit
+    /** @return other pages on which the field can be seen as well */
+    private fun change(field: FormField, block: (PDFWidget) -> Unit): List<Int> {
+        val others = session.edit("Fill form", everywhere = true) { pdf ->
+            val widget = session.pdfPage(field.page).widgets.orEmpty().getOrNull(field.index) ?: return@edit emptyList<Int>()
             block(widget)
             widget.update()
             session.pageChanged(field.page)
+            // Fields with the same name share a value and may sit on other pages. Looking for them takes a while.
+            val kids = widget.`object`.get("Parent").get("Kids")
+            val here = pdf.findPage(field.page).asIndirect()
+            if (!kids.isArray || (0 until kids.size()).all { i -> kids.get(i).get("P").let { it.isIndirect && it.asIndirect() == here } }) return@edit emptyList<Int>()
+            val name = widget.name
+            (0 until session.pageCount).filter { p ->
+                p != field.page && runCatching { session.pdfPage(p).widgets.orEmpty().any { it.name == name } }.getOrDefault(false)
+            }.onEach(session::pageChanged)
         }
-        // Fields with the same name share a value and may sit on other pages.
         session.dropCaches()
+        return others
     }
 
-    fun signatures(): List<SignatureInfo> {
-        val pdf = session.pdf ?: return emptyList()
-        if (pdf.countSignatures() == 0) return emptyList()
-        return (0 until session.pageCount).flatMap { page ->
-            session.pdfPage(page).widgets.orEmpty().filter { it.fieldType == PDFWidget.TYPE_SIGNATURE }.map { w ->
-                val signed = w.isSigned
-                val name = if (signed) w.`object`.get("V").get("Name").let { if (it.isString) it.asString() else "" } else ""
-                val state = when {
-                    !signed -> SignatureState.UNSIGNED
-                    w.incrementalChangeAfterSigning() -> SignatureState.CHANGED_AFTER_SIGNING
-                    else -> SignatureState.UNCHANGED
-                }
-                SignatureInfo(page, w.bounds.toPRect(), name.ifBlank { w.label.orEmpty() }, state)
+    val hasSignatures get() = (session.pdf?.countSignatures() ?: 0) > 0
+
+    /** The signature fields of one page, so that a long document can be looked through bit by bit. */
+    fun signatures(page: Int): List<SignatureInfo> =
+        session.pdfPage(page).widgets.orEmpty().filter { it.fieldType == PDFWidget.TYPE_SIGNATURE }.map { w ->
+            val signed = w.isSigned
+            val name = if (signed) w.`object`.get("V").get("Name").let { if (it.isString) it.asString() else "" } else ""
+            val state = when {
+                !signed -> SignatureState.UNSIGNED
+                w.incrementalChangeAfterSigning() -> SignatureState.CHANGED_AFTER_SIGNING
+                else -> SignatureState.UNCHANGED
             }
+            SignatureInfo(page, w.bounds.toPRect(), name.ifBlank { w.label.orEmpty() }, state)
         }
-    }
 }

@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.ui
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.provider.Settings
@@ -67,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -85,6 +87,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -97,6 +100,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -133,6 +137,22 @@ fun ScanCamera(app: AppModel, onGallery: () -> Unit, onDone: () -> Unit) {
         onPauseOrDispose { }
     }
     BackHandler(onBack = onDone)
+    // The camera is black behind the system bars. On its side, the bar at the edge is beside it and not over it.
+    val view = LocalView.current
+    val bars = activity?.window?.let { WindowCompat.getInsetsController(it, view) }
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val light = !MaterialTheme.colorScheme.isDark
+    // Not an effect that runs once: after a rotation the theme sets the bars after that.
+    SideEffect {
+        bars?.isAppearanceLightStatusBars = false
+        if (portrait) bars?.isAppearanceLightNavigationBars = false
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            bars?.isAppearanceLightStatusBars = light
+            bars?.isAppearanceLightNavigationBars = light
+        }
+    }
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("scan-camera")) {
             if (exists && may && !broken) Running(app, { broken = true }, onGallery, onDone)
@@ -291,11 +311,11 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
         val small by produceState<Bitmap?>(null, page, page?.let(scan::isReady)) {
             value = page?.let { withContext(Dispatchers.Default) { runCatching { scan.picture(it, 240) }.getOrNull() } }
         }
-        val label = stringResource(R.string.gallery)
+        val label = if (count == 0) stringResource(R.string.gallery) else "${stringResource(R.string.done)}, $count"
         val shape = RoundedCornerShape(10.dp)
         Box(
             Modifier.size(56.dp).clip(shape).background(Color.White.copy(alpha = 0.14f)).border(1.dp, Color.White.copy(alpha = 0.5f), shape)
-                .clickable(role = Role.Button, onClick = if (count == 0) onGallery else onDone).then(if (count == 0) Modifier.semantics { contentDescription = label } else Modifier),
+                .clickable(role = Role.Button, onClick = if (count == 0) onGallery else onDone).semantics { contentDescription = label },
             Alignment.Center,
         ) {
             if (count == 0) Icon(Icons.Rounded.PhotoLibrary, null) else {

@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -269,6 +270,11 @@ class ReaderModel(
     var afterSaveAs: () -> Unit = {}
     var wordFile: File? = null
     var attachment: AttachmentInfo? = null
+    var saveAsProtection: Encryption = Encryption.Keep
+    /** The signature field that the signature being drawn is for. */
+    var signatureField: FormField? = null
+    /** What has been drawn on the slides of the presentation: strokes per page, as fractions of the screen. */
+    val slideDrawings = mutableStateMapOf<Int, List<List<Offset>>>()
 
     var pending by mutableStateOf<List<PendingMark>>(emptyList())
         private set
@@ -282,7 +288,9 @@ class ReaderModel(
 
     class Busy(@param:StringRes val label: Int, val progress: Float?, val cancel: (() -> Unit)?)
 
-    val bookmarks by derivedStateOf { library[this.uri.toString()]?.bookmarks.orEmpty() }
+    /** The bookmarks once pages have moved and that is not saved. The list of documents keeps the places in the file. */
+    private var movedBookmarks by mutableStateOf<List<Bookmark>?>(null)
+    val bookmarks by derivedStateOf { movedBookmarks ?: library[this.uri.toString()]?.bookmarks.orEmpty() }
     val currentPage by derivedStateOf { viewport.currentPage }
 
     init {
@@ -346,7 +354,7 @@ class ReaderModel(
             canCopy = it.copy
             isEncrypted = it.encrypted
         }
-        pageKeys = engine { pageKeys() }.orEmpty()
+        pageKeys = emptyList()
         everythingChanged()
         if (at.zoom > 0f) viewport.applyFit(FitMode.FREE) else viewport.applyFit(settings.fit)
         viewport.restore(at)
@@ -354,6 +362,7 @@ class ReaderModel(
         refreshState()
         loadingExtras = scope.launch {
             firstPageDrawn()
+            readKeys()
             loadExtras()
         }
         sizing = scope.launch {
@@ -398,7 +407,23 @@ class ReaderModel(
         outline = engine { runCatching { outline() }.getOrDefault(emptyList()) }.orEmpty()
         layers = engine { runCatching { layers() }.getOrDefault(emptyList()) }.orEmpty()
         attachments = engine { runCatching { attachments() }.getOrDefault(emptyList()) }.orEmpty()
-        signatures = engine { if (isPdf) runCatching { forms.signatures() }.getOrDefault(emptyList()) else emptyList() }.orEmpty()
+        signatures = readSignatures()
+    }
+
+    /** Every page is looked at, in pieces between which others get their turn. */
+    private suspend fun readSignatures(): List<SignatureInfo> {
+        if (engine { runCatching { forms.hasSignatures }.getOrDefault(false) } != true) return emptyList()
+        val found = ArrayList<SignatureInfo>()
+        var page = 0
+        while (page < pageCount) {
+            page = engine {
+                val end = System.nanoTime() + 6_000_000
+                var next = page
+                do found += runCatching { forms.signatures(next++) }.getOrDefault(emptyList()) while (next < pageCount && System.nanoTime() < end)
+                next
+            } ?: break
+        }
+        return found
     }
 
     private fun storeThumbnail() = scope.launch {
@@ -432,7 +457,6 @@ class ReaderModel(
 
     fun close() {
         remember()
-        if (isDirty) bringBookmarksBack()
         renderer.clear()
         val s = scope
         // The document may be closed before there was time for its picture in the list.
@@ -519,6 +543,7 @@ class ReaderModel(
     /** Runs a change of the document, then updates what depends on it. A change can touch a second page [too]. */
     private fun <T> edit(page: Int? = null, too: Int? = null, after: (T) -> Unit = {}, block: PdfSession.() -> T) {
         scope.launch {
+            if (page == null) readKeys()
             val result = attempt { engine(block) }
             if (result == null) {
                 // What was not added must not stay on the screen either.
@@ -569,6 +594,11 @@ class ReaderModel(
         epoch++
         pageRevisions.clear()
         pageInfo.clear()
+        letGo()
+    }
+
+    /** Gives up what is selected or unfinished on the pages. */
+    private fun letGo() {
         selection = null
         selectedAnnot = null
         carried = null
@@ -590,7 +620,9 @@ class ReaderModel(
         val (sizes, keys) = engine { pageSizes() to pageKeys() } ?: return
         everythingChanged()
         moveBookmarks(keys)
-        if (sizes != pageSizes) {
+        // Other pages may stand in the same places now, with other margins to trim.
+        printedOf = null
+        if (sizes != pageSizes || settings.trimMargins) {
             pageSizes = sizes
             relayout(viewport.position().let { it.copy(page = it.page.coerceAtMost(sizes.lastIndex)) })
         }
@@ -602,8 +634,30 @@ class ReaderModel(
     /** Lists that come after the first page. */
     private var loadingExtras: Job? = null
 
-    fun undo() = edit { undo() }
-    fun redo() = edit { redo() }
+    fun undo() = step { undo() }
+    fun redo() = step { redo() }
+
+    /** Takes back or repeats a change. Where it is known which pages that touches, only those are drawn again. */
+    private fun step(block: PdfSession.() -> Set<Int>) {
+        scope.launch {
+            readKeys()
+            val pages = attempt { engine(block) } ?: return@launch
+            // While pages are still being measured, one that changes its size here would get the old one back.
+            if (pages.isEmpty() || sizing?.isActive == true) {
+                structureChanged()
+            } else {
+                letGo()
+                for (p in pages) {
+                    resized(p)
+                    pageInfo.remove(p)
+                    pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
+                }
+                searchAgain()
+            }
+            refreshState()
+            renderer.refresh()
+        }
+    }
 
     // ---- Tools --------------------------------------------------------------------------------
 
@@ -830,7 +884,7 @@ class ReaderModel(
         info?.fields?.firstOrNull { it.rect.inset(-2f).contains(at) && it.kind != FieldKind.BUTTON }?.let { f ->
             if (canFill && !f.readOnly) {
                 selectedAnnot = null
-                if (f.kind == FieldKind.CHECKBOX || f.kind == FieldKind.RADIO) edit(page) { forms.toggle(f) } else openField = f
+                if (f.kind == FieldKind.CHECKBOX || f.kind == FieldKind.RADIO) edit(page, after = ::fieldsChanged) { forms.toggle(f) } else openField = f
                 return
             }
         }
@@ -854,17 +908,22 @@ class ReaderModel(
 
     fun fillField(field: FormField, value: String) {
         openField = null
-        edit(field.page) { if (field.kind == FieldKind.TEXT) forms.setText(field, value) else forms.setChoice(field, value) }
+        edit(field.page, after = ::fieldsChanged) { if (field.kind == FieldKind.TEXT) forms.setText(field, value) else forms.setChoice(field, value) }
+    }
+
+    /** A field can be seen on other pages too, which then show the new value. */
+    private fun fieldsChanged(others: List<Int>) {
+        for (p in others) pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
+        renderer.refresh()
     }
 
     // ---- Text selection -----------------------------------------------------------------------
 
-    fun selectWord(page: Int, at: PPoint, onResult: (Boolean) -> Unit = {}) {
+    fun selectWord(page: Int, at: PPoint) {
         scope.launch {
             selectedAnnot = null
             val word = engine { wordAt(page, at) }
             if (word != null) setSelection(page, word.first, word.second)
-            onResult(word != null)
         }
     }
 
@@ -988,13 +1047,21 @@ class ReaderModel(
     fun renameBookmark(mark: Bookmark, title: String) = setBookmarks(bookmarks.map { if (it == mark) it.copy(title = title) else it })
     fun removeBookmark(mark: Bookmark) = setBookmarks(bookmarks - mark)
 
-    private fun setBookmarks(list: List<Bookmark>) = library.update(uri.toString(), title) { it.copy(bookmarks = list.sortedBy(Bookmark::page)) }
+    private fun setBookmarks(list: List<Bookmark>) {
+        val sorted = list.sortedBy(Bookmark::page)
+        if (movedBookmarks != null) movedBookmarks = sorted else library.update(uri.toString(), title) { it.copy(bookmarks = sorted) }
+    }
 
     private var pageKeys: List<Int> = emptyList()
-    /** The bookmarks of the file as it is on disk, once pages have moved here. */
-    private var bookmarksOnDisk: List<Bookmark>? = null
     /** Bookmarks of deleted pages, for when the user takes that back. */
     private val bookmarksOfDeleted = HashMap<Int, Bookmark>()
+
+    /** Needed before pages move for the first time; until then it can wait, as every page has to be looked up. */
+    private suspend fun readKeys() {
+        if (pageKeys.isNotEmpty()) return
+        val keys = engine { pageKeys() }.orEmpty()
+        if (pageKeys.isEmpty()) pageKeys = keys
+    }
 
     /** Bookmarks stay with their pages when these move. */
     private fun moveBookmarks(keys: List<Int>) {
@@ -1009,14 +1076,12 @@ class ReaderModel(
             val key = old.getOrNull(mark.page) ?: return@mapNotNull null
             places[key]?.let { mark.copy(page = it) } ?: null.also { bookmarksOfDeleted[key] = mark }
         } + back.map { bookmarksOfDeleted.remove(it)!!.copy(page = places.getValue(it)) }
-        if (bookmarksOnDisk == null) bookmarksOnDisk = marks
-        setBookmarks(moved)
+        movedBookmarks = moved.sortedBy(Bookmark::page)
     }
 
     /** The changes are given up, and with them where the pages went. */
     private fun bringBookmarksBack() {
-        bookmarksOnDisk?.let(::setBookmarks)
-        bookmarksOnDisk = null
+        movedBookmarks = null
         bookmarksOfDeleted.clear()
     }
 
@@ -1031,6 +1096,7 @@ class ReaderModel(
     fun insertImages(at: Int, sources: List<Uri>) = longTask(R.string.busy_adding) {
         val file = files.newWorkFile("insert.pdf")
         try {
+            readKeys()
             var missing = 0
             withContext(Dispatchers.IO) {
                 PicturePdf(file.outputStream()).use { pdf ->
@@ -1053,6 +1119,7 @@ class ReaderModel(
     fun insertDocument(at: Int, source: Uri, sourcePassword: String? = null, onPassword: () -> Unit) = longTask(R.string.busy_adding) {
         val file = files.newWorkFile("insert.pdf")
         try {
+            readKeys()
             withContext(Dispatchers.IO) { files.copy(source, file) }
             val n = engine { pages.insertDocument(at, file, sourcePassword) }
             structureChanged()
@@ -1177,7 +1244,8 @@ class ReaderModel(
         everythingChanged()
         // The history of the old session is gone.
         refreshState()
-        return engine { saver.state } ?: 0
+        // The file has the new session as it began, whatever has been done to it since.
+        return 0
     }
 
     /** Opens a copy of [file] in place of the open document. Call on the engine thread. */
@@ -1246,9 +1314,9 @@ class ReaderModel(
             word = null
             uri = to
             title = files.displayName(to)
-            setBookmarks(marks)
         }
-        bookmarksOnDisk = null
+        movedBookmarks = null
+        setBookmarks(marks)
         remember()
     }
 
@@ -1259,13 +1327,18 @@ class ReaderModel(
         files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { if (withoutPassword && isEncrypted) writeProtected(it, Encryption.Remove) else writeTo(it) }
     }
 
+    /** The session and its state that the last snapshot has. */
+    private var kept: Pair<PdfSession, Long>? = null
+
     /** Keeps unsaved work safe when the system ends the app in the background. */
     suspend fun snapshot(file: File): Boolean {
         if (!isDirty || !isPdf) return false
+        // Writing the same again would end the history of a protected or signed document for nothing.
+        if (kept != null && file.exists() && engine { this to saver.state } == kept) return true
         val part = File(file.path + ".part")
         return runCatching {
-            writeTo(part)
-            part.renameTo(file)
+            val state = writeTo(part)
+            part.renameTo(file).also { done -> if (done) kept = engine { this to state } }
         }.getOrDefault(false)
     }
 
@@ -1306,11 +1379,10 @@ class ReaderModel(
         val image = engine { PageRenderer.draw(this, page, size, minOf(300f / 72f, 5000f / maxOf(size.width, size.height))) } ?: return@longTask
         val file = files.newWorkFile("page.png")
         try {
-            withContext(Dispatchers.IO) {
-                file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                files.write(file, to)
+            val done = withContext(Dispatchers.IO) {
+                file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.also { if (it) files.write(file, to) }
             }
-            say(R.string.msg_saved)
+            if (done) say(R.string.msg_saved) else say(R.string.msg_failed, title)
         } finally {
             image.recycle()
             file.delete()
@@ -1321,11 +1393,6 @@ class ReaderModel(
     suspend fun slide(page: Int, width: Int, height: Int): Bitmap? {
         val size = pageSizes.getOrNull(page) ?: return null
         return engine { PageRenderer.draw(this, page, size, minOf(width / size.width, height / size.height)) }
-    }
-
-    fun setAuthor(name: String) {
-        settings.author = name
-        scope.launch { engine { annotations.author = name } }
     }
 
     private companion object {

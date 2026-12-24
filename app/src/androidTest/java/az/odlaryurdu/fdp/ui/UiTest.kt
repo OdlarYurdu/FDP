@@ -1883,6 +1883,32 @@ class UiTest {
         assertTrue(onMain { model.word != null })
     }
 
+    /**
+     * A Word document is edited itself and not made anew from the PDF that shows it: what the PDF could not give
+     * back, such as headers and the picture as it was, is still there after a change.
+     */
+    @Test fun aWordDocumentStaysTheOneItWas() {
+        val original = demoFile("hesabat.docx")
+        open(original, "Hesabat.docx", DOCX_TYPE)
+        tap(R.string.bar_edit_text)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        onMain { app.word!!.page.evaluateJavascript("(() => { const v = fdp.touch.editor.view; v.dispatch(v.state.tr.insertText('QWZYENI ', 1)) })()", null) }
+        until("changed") { app.word!!.isDirty }
+        assertTrue("QWZYENI" in wordText())
+        fun part(file: File, name: String) = ZipFile(file).use { zip -> zip.getEntry(name)?.let { zip.getInputStream(it).readBytes() } }
+        fun words(file: File, name: String) = part(file, name)?.decodeToString()?.replace(Regex("<[^>]*>"), " ")?.trim()?.replace(Regex("\\s+"), " ")
+        val saved = File(target.cacheDir, "saved.docx")
+        for (name in listOf("word/header1.xml", "word/footer1.xml")) assertEquals(name, words(original, name), words(saved, name))
+        for (name in listOf("word/media/image1.png", "word/theme/theme1.xml")) assertTrue(name, part(original, name).contentEquals(part(saved, name)))
+        val before = textOf(original)
+        val after = textOf(saved)
+        for (piece in listOf("<w:tbl>", "<w:tr[ >]", "<w:drawing", "<w:pict", "<w:numPr>", "<m:oMath>", "<w:headerReference", "<w:footerReference", "<w:sectPr")) {
+            assertEquals(piece, Regex(piece).findAll(before).count(), Regex(piece).findAll(after).count())
+        }
+        onMain { app.closeWord(reopen = false) }
+        until("reader") { app.word == null && app.reader != null }
+    }
+
     /** A PDF of a new Word document is a copy: the document itself still has to be saved. */
     @Test fun aNewWordDocumentIsNotSavedByItsPdf() {
         start(Intent(Intent.ACTION_MAIN))

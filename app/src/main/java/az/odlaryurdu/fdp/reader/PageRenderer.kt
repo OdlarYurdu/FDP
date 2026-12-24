@@ -68,10 +68,10 @@ class PageRenderer(
     val detail = mutableStateMapOf<Int, PageBitmap>()
 
     /** What the engine is drawing right now. */
-    private class Job(val page: Int, val isPreview: Boolean) {
+    private class Job(val page: Int, val isPreview: Boolean, val detail: Sharp?) {
         @Volatile var aborted = false
     }
-    private class Sharp(val page: Int, val area: PRect, val scale: Float, val store: (PageBitmap) -> Unit)
+    private class Sharp(val page: Int, val area: PRect, val scale: Float, val isDetail: Boolean = false, val store: (PageBitmap) -> Unit)
     private class ThumbRequest(val page: Int, val width: Int, val oled: Boolean, val result: CompletableDeferred<ImageBitmap?>)
 
     private var plan = Plan()
@@ -121,9 +121,16 @@ class PageRenderer(
             val isVisible = plan.visible.any { it.page == job.page }
             // A sharp page takes many times longer than a preview: at speed it would hold up all that follow.
             val late = plan.visible.any { isEmpty(it.page) } || !plan.settled && plan.previews.take(SOON).any(::isEmpty)
-            if (!isVisible && job.page !in wanted || late && !(isVisible && plan.settled)) abort()
+            if (!isVisible && job.page !in wanted || late && !(isVisible && plan.settled) || job.detail?.let(::isOutdated) == true) abort()
         }
         signal.trySend(Unit)
+    }
+
+    /** A sharp part that no longer fits: the view moves, or has been zoomed or moved elsewhere. */
+    private fun isOutdated(sharp: Sharp): Boolean {
+        val w = plan.visible.firstOrNull { it.page == sharp.page } ?: return true
+        val part = w.part ?: return true
+        return abs(sharp.scale / w.scale - 1) >= 0.02f || !sharp.area.covers(part)
     }
 
     private val PageBitmap.bytes get() = image.width * image.height * 4L
@@ -239,7 +246,7 @@ class PageRenderer(
         val margin = min(part.width, part.height) * 0.2f
         val c = w.crop
         val area = PRect(maxOf(part.x0 - margin, c.x0), maxOf(part.y0 - margin, c.y0), minOf(part.x1 + margin, c.x1), minOf(part.y1 + margin, c.y1))
-        return Sharp(w.page, area, w.scale) { detail[w.page] = it }
+        return Sharp(w.page, area, w.scale, isDetail = true) { detail[w.page] = it }
     }
 
     private fun PRect.covers(o: PRect) = x0 <= o.x0 + 0.5f && y0 <= o.y0 + 0.5f && x1 >= o.x1 - 0.5f && y1 >= o.y1 - 0.5f
@@ -247,14 +254,14 @@ class PageRenderer(
     private suspend fun render(want: Sharp): Boolean {
         val rev = revision(want.page)
         val oled = isOled()
-        val bitmap = working(want.page) { s, job, cookie -> picture(s, job, want.page, want.area, want.scale, cookie, oled) }
+        val bitmap = working(want.page, detail = want.takeIf { it.isDetail }) { s, job, cookie -> picture(s, job, want.page, want.area, want.scale, cookie, oled) }
         if (bitmap != null) want.store(PageBitmap(want.page, rev, oled, want.area, want.scale, bitmap.asImageBitmap()))
         return true
     }
 
     /** Draws on the engine thread. Null when it was aborted meanwhile or the document is gone. */
-    private suspend fun <T : Any> working(page: Int = -1, isPreview: Boolean = false, block: (PdfSession, Job, Cookie) -> T?): T? {
-        val job = Job(page, isPreview)
+    private suspend fun <T : Any> working(page: Int = -1, isPreview: Boolean = false, detail: Sharp? = null, block: (PdfSession, Job, Cookie) -> T?): T? {
+        val job = Job(page, isPreview, detail)
         val c = Cookie()
         cookie = c
         running = job

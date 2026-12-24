@@ -20,6 +20,7 @@ import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.head
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -109,13 +110,18 @@ class DocumentFiles(private val context: Context) {
     }
 
     /** Compared piece by piece: whole documents may not fit into the memory. */
-    private fun same(a: File, b: File): Boolean = a.inputStream().buffered(1 shl 16).use { x ->
-        b.inputStream().buffered(1 shl 16).use { y ->
-            var c: Int
-            do {
-                c = x.read()
-                if (c != y.read()) return false
-            } while (c >= 0)
+    private fun same(a: File, b: File): Boolean = DataInputStream(a.inputStream()).use { x ->
+        DataInputStream(b.inputStream()).use { y ->
+            val one = ByteArray(1 shl 16)
+            val two = ByteArray(1 shl 16)
+            var left = a.length()
+            while (left > 0) {
+                val n = minOf(left, one.size.toLong()).toInt()
+                x.readFully(one, 0, n)
+                y.readFully(two, 0, n)
+                if (!one.contentEquals(two)) return false
+                left -= n
+            }
             true
         }
     }
@@ -208,13 +214,27 @@ class DocumentFiles(private val context: Context) {
             }
             return
         }
+        // Writing empties the document first, so what was in it is put back when writing fails.
+        val before = newWorkFile("x.old")
+        val saved = runCatching { copy(to, before) }.isSuccess
+        try {
+            pour(from, to)
+        } catch (e: Throwable) {
+            if (saved) runCatching { pour(before, to) }
+            throw e
+        } finally {
+            before.delete()
+        }
+        keepAccess(to)
+    }
+
+    private fun pour(from: File, to: Uri) {
         try {
             val out = resolver.openOutputStream(to, "wt") ?: throw IOException("Cannot write $to")
             out.use { o -> from.inputStream().use { it.copyTo(o) } }
         } catch (e: SecurityException) {
             throw IOException(e)
         }
-        keepAccess(to)
     }
 
     fun readBytes(uri: Uri): ByteArray = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Cannot read $uri")

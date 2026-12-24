@@ -262,10 +262,14 @@ fun AnnotKind.label(): Int = when (this) {
 private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
     var reading by remember { mutableStateOf(true) }
     val list = remember { mutableStateListOf<AnnotInfo>() }
+    // What was read of a page holds until its next change.
+    val known = remember(model) { HashMap<Int, Pair<Int, List<AnnotInfo>>>() }
     LaunchedEffect(model, model.changes) {
         val fresh = ArrayList<AnnotInfo>()
         for (p in 0 until model.pageCount) {
-            fresh += model.annotationsOf(p).filter { it.kind != AnnotKind.OTHER }
+            val revision = model.revision(p)
+            val page = known[p]?.takeIf { it.first == revision } ?: (revision to model.annotationsOf(p).filter { it.kind != AnnotKind.OTHER }).also { known[p] = it }
+            fresh += page.second
             // The first reading fills the list as it goes; later ones replace it at once.
             if (reading && fresh.size > list.size) {
                 list.clear()

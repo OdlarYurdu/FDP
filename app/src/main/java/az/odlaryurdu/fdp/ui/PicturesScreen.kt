@@ -17,9 +17,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,8 +29,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
@@ -171,34 +176,48 @@ fun PicturesScreen(app: AppModel) {
                 }
             }
         }
-        if (items.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(72.dp), MaterialTheme.colorScheme.primary)
-            Text(stringResource(R.string.pictures_empty), Modifier.padding(vertical = 16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
-            Button({ adding = true }) { Text(stringResource(R.string.add_pictures)) }
-        } else ReorderGrid(items, items, grid, "pictures", Modifier.weight(1f), list::move, PickedPicture::id) { i, p, place ->
-            PictureCell(i, p, p.id in selected, place) { chosen = if (p.id in chosen) chosen - p.id else chosen + p.id }
+        val pictures = @Composable { modifier: Modifier ->
+            if (items.isEmpty()) Column(modifier.padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(72.dp), MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.pictures_empty), Modifier.padding(vertical = 16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+                Button({ adding = true }) { Text(stringResource(R.string.add_pictures)) }
+            } else ReorderGrid(items, items, grid, "pictures", modifier, list::move, PickedPicture::id) { i, p, place ->
+                PictureCell(i, p, p.id in selected, place) { chosen = if (p.id in chosen) chosen - p.id else chosen + p.id }
+            }
         }
-        if (items.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.navigationBarsPadding().fillMaxWidth().padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.pictures_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                Setting(R.string.quality) {
-                    Segments(listOf(Images.Quality.SMALL to R.string.quality_small, Images.Quality.MEDIUM to R.string.quality_medium, Images.Quality.ORIGINAL to R.string.quality_original), s.pictureQuality) { s.pictureQuality = it }
-                }
-                Setting(R.string.page_size) {
-                    Segments(listOf(PictureLayout.PICTURE to R.string.page_picture, PictureLayout.A4 to R.string.page_a4, PictureLayout.A4_BORDER to R.string.page_a4_border), s.pictureLayout) { s.pictureLayout = it }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val size = expected
-                    Text(
-                        if (size == null) stringResource(R.string.pictures_n, items.size) else stringResource(R.string.pictures_size, items.size, sizeText(size)),
-                        Modifier.weight(1f).padding(end = 12.dp).testTag("expected"), style = MaterialTheme.typography.bodyMedium,
-                    )
-                    val name = datedName(stringResource(R.string.from_images))
-                    Button({ app.createFromPictures(name, expected) }, enabled = app.making == null) {
-                        Icon(Icons.Rounded.PictureAsPdf, null, Modifier.padding(end = 8.dp).size(20.dp))
-                        Text(stringResource(R.string.create_pdf))
+        val choices = @Composable { modifier: Modifier ->
+            if (items.isNotEmpty()) Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.pictures_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Setting(R.string.quality) {
+                        Segments(listOf(Images.Quality.SMALL to R.string.quality_small, Images.Quality.MEDIUM to R.string.quality_medium, Images.Quality.ORIGINAL to R.string.quality_original), s.pictureQuality) { s.pictureQuality = it }
+                    }
+                    Setting(R.string.page_size) {
+                        Segments(listOf(PictureLayout.PICTURE to R.string.page_picture, PictureLayout.A4 to R.string.page_a4, PictureLayout.A4_BORDER to R.string.page_a4_border), s.pictureLayout) { s.pictureLayout = it }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val size = expected
+                        Text(
+                            if (size == null) stringResource(R.string.pictures_n, items.size) else stringResource(R.string.pictures_size, items.size, sizeText(size)),
+                            Modifier.weight(1f).padding(end = 12.dp).testTag("expected"), style = MaterialTheme.typography.bodyMedium,
+                        )
+                        val name = datedName(stringResource(R.string.from_images))
+                        Button({ app.createFromPictures(name, expected) }, enabled = app.making == null) {
+                            Icon(Icons.Rounded.PictureAsPdf, null, Modifier.padding(end = 8.dp).size(20.dp))
+                            Text(stringResource(R.string.create_pdf))
+                        }
                     }
                 }
+            }
+        }
+        // A phone on its side has no height to spare, so the settings go beside the pictures.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            if (maxWidth > maxHeight && maxHeight < 480.dp) Row(Modifier.fillMaxSize()) {
+                pictures(Modifier.weight(1f).fillMaxHeight())
+                if (items.isNotEmpty()) choices(Modifier.width(360.dp).fillMaxHeight())
+            } else Column(Modifier.fillMaxSize()) {
+                pictures(Modifier.weight(1f).fillMaxWidth())
+                choices(Modifier.fillMaxWidth())
             }
         }
     }

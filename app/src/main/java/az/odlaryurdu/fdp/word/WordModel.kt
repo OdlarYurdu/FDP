@@ -290,9 +290,9 @@ class WordModel(
     /** Writes the document as it is now to a private file. Returns which of the [changes] it has. */
     private suspend fun writeTo(file: File, quietly: Boolean = false): Int = saving.withLock {
         if (phase is Phase.Failed) {
-            // The last copy is all there is.
+            // The last copy is all there is. It may lack the latest changes.
             withContext(Dispatchers.IO) { source.copyTo(file, overwrite = true) }
-            return@withLock changes
+            return@withLock kept
         }
         if (phase != Phase.Ready) throw IOException("Not open")
         val answer = CompletableDeferred<String?>()
@@ -347,7 +347,7 @@ class WordModel(
             title = withContext(Dispatchers.IO) { files.displayName(to) }
             if (changes == has) isDirty = false
             onSaved()
-            say(if (opened) R.string.msg_saved_open else R.string.msg_saved)
+            sayWritten(has, if (opened) R.string.msg_saved_open else R.string.msg_saved)
             then()
         } finally {
             file.delete()
@@ -362,13 +362,18 @@ class WordModel(
             withContext(Dispatchers.IO) { files.write(pdf, to) }
             savedAs = to
             // A copy made from a PDF is meant to become one again; nothing is left to save.
-            if (fromPdf && uri == null && changes == has) isDirty = false
-            say(R.string.msg_saved)
+            if (fromPdf && uri == null && changes == has) {
+                isDirty = false
+                onSaved()
+            }
+            sayWritten(has, R.string.msg_saved)
             then()
         } finally {
             pdf.delete()
         }
     }
+
+    private fun sayWritten(has: Int, usual: Int) = say(if (phase is Phase.Failed && changes != has) R.string.msg_saved_older else usual)
 
     private suspend fun pdfTo(pdf: File): Int {
         val word = files.newWorkFile("x.docx")
@@ -382,6 +387,8 @@ class WordModel(
     fun share(asPdf: Boolean, then: (File) -> Unit) = task(R.string.busy_saving) {
         val file = files.shareFile(title.substringBeforeLast('.') + if (asPdf) ".pdf" else ".docx")
         if (asPdf) pdfTo(file) else writeTo(file)
+        // The editor writes without a password, and whoever gets the copy can open it.
+        if (protected && withContext(Dispatchers.IO) { asPdf || WordFile.isWord(file) }) say(R.string.msg_saved_open)
         then(file)
     }
 

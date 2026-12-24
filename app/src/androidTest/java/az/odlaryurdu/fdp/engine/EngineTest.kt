@@ -3,7 +3,6 @@ package az.odlaryurdu.fdp.engine
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.PDFDocument
-import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.Pixmap
 import com.artifex.mupdf.fitz.Rect
 import org.junit.After
@@ -1559,6 +1558,35 @@ class EngineTest {
         out.annotations.flatten()
         assertTrue(out.plainText(0), out.plainText(0).contains("Əli Şükürov"))
         assertEquals(0, out.forms.fields(0).size)
+    }
+
+    /** A field that is on two pages shows the same on both, and those who draw the pages are told which. */
+    @Test fun aFieldOnTwoPagesChangesOnBoth() {
+        val s = session(Samples.sharedField(File(dir, "shared.pdf")))
+        val empty = (0..2).map { s.pixels(it) }
+        assertEquals(listOf(2), s.forms.setText(s.forms.fields(0).single(), "Bakı"))
+        assertEquals("Bakı", s.forms.fields(2).single().value)
+        val full = (0..2).map { s.pixels(it) }
+        assertEquals(listOf(false, true, false), (0..2).map { empty[it].contentEquals(full[it]) })
+        assertArrayEquals(full[0], full[2])
+        assertEquals("Any page may be another one again", emptySet<Int>(), s.undo())
+        for (p in 0..2) assertArrayEquals("$p", empty[p], s.pixels(p))
+        assertEquals("Only this one", emptyList<Int>(), session(formPdf()).run { forms.setText(forms.fields(0)[0], "Ad") })
+    }
+
+    /** Only the pages that undo and redo name are drawn again, so no other one may look different. */
+    @Test fun undoSaysWhichPagesItChanges() {
+        val s = session(TestEnv.sample("avionika.pdf"))
+        val before = (0 until s.pageCount).map { s.pixels(it) }
+        s.annotations.addShape(1, AnnotKind.SQUARE, PRect(100f, 300f, 200f, 350f), style)
+        val marked = s.pixels(1)
+        s.pages.rotate(listOf(0), 90)
+        assertEquals("Pages were turned", emptySet<Int>(), s.undo())
+        assertEquals(setOf(1), s.undo())
+        for ((i, p) in before.withIndex()) assertArrayEquals("Page $i", p, s.pixels(i))
+        assertEquals(setOf(1), s.redo())
+        assertArrayEquals(marked, s.pixels(1))
+        assertArrayEquals(before[0], s.pixels(0))
     }
 
     // ---- Black paper --------------------------------------------------------------------------

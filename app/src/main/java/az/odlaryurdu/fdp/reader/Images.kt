@@ -110,12 +110,6 @@ object Images {
         return out
     }
 
-    fun isImage(bytes: ByteArray): Boolean {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-        return o.outWidth > 0
-    }
-
     private fun hasClearPixels(b: Bitmap): Boolean {
         val small = b.scale(64, 64)
         val px = IntArray(64 * 64)

@@ -14,7 +14,7 @@ class Formula internal constructor(internal val parts: List<MathPart>, val box: 
     private fun plain(parts: List<MathPart>, out: StringBuilder) {
         for (p in parts) when (p) {
             is Letters -> out.append(p.text)
-            is Fraction -> { out.append('('); plain(p.top, out); out.append(if (p.line) ")/(" else ")¦("); plain(p.bottom, out); out.append(')') }
+            is Fraction -> { out.append('('); plain(p.top, out); out.append(")/("); plain(p.bottom, out); out.append(')') }
             is Root -> { out.append('√'); if (p.degree.isNotEmpty()) { out.append('['); plain(p.degree, out); out.append(']') }; out.append('('); plain(p.inside, out); out.append(')') }
             is Scripts -> { plain(p.base, out); script('_', p.sub, out); script('^', p.sup, out) }
             is Operator -> { out.appendCodePoint(p.sign); script(if (p.stacked) '↓' else '_', p.sub, out); script(if (p.stacked) '↑' else '^', p.sup, out); out.append('⟦'); plain(p.over, out); out.append('⟧') }
@@ -55,7 +55,6 @@ class Formula internal constructor(internal val parts: List<MathPart>, val box: 
                     out.append("<m:t xml:space=\"preserve\">").append(DocxWriter.escape(p.text)).append("</m:t>")
                 }
                 is Fraction -> tag("f") {
-                    if (!p.line) tag("fPr") { value("type", "noBar") }
                     part("num", p.top)
                     part("den", p.bottom)
                 }
@@ -113,7 +112,7 @@ internal enum class Style(val word: String) { UPRIGHT("p"), ITALIC("i"), BOLD("b
 
 internal sealed interface MathPart
 internal data class Letters(val text: String, val style: Style) : MathPart
-internal data class Fraction(val top: List<MathPart>, val bottom: List<MathPart>, val line: Boolean = true) : MathPart
+internal data class Fraction(val top: List<MathPart>, val bottom: List<MathPart>) : MathPart
 internal data class Root(val degree: List<MathPart>, val inside: List<MathPart>) : MathPart
 internal data class Scripts(val base: List<MathPart>, val sub: List<MathPart>, val sup: List<MathPart>) : MathPart
 /** An integral or a sum. Its limits are [stacked] above and below it or stand to its right. */

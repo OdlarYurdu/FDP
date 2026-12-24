@@ -184,6 +184,8 @@
     <string name="mode_normal">Normal</string>
     <string name="more">More</string>
     <string name="move_book">Like a book</string>
+    <string name="move_earlier">Move one place back</string>
+    <string name="move_later">Move one place forward</string>
     <string name="move_scroll">Scroll</string>
     <string name="movement">Turning pages</string>
     <string name="msg_already_text">These pages already have text</string>
@@ -199,6 +201,7 @@
     <string name="msg_no_space">There is not enough free space on the device</string>
     <string name="msg_no_speech">No voice that works without internet is available</string>
     <string name="msg_no_text_here">There is no text here</string>
+    <string name="msg_not_kept">Unsaved changes could not be kept safe. Save the document to be sure.</string>
     <string name="msg_not_shared">Files that can no longer be reached are left out: %1$d</string>
     <string name="msg_ocr_done">Recognized words: %1$d. The text can now be selected and searched.</string>
     <string name="msg_pages_added">Pages added: %1$d</string>
@@ -207,6 +210,7 @@
     <string name="msg_save_first">Save or discard your changes first, then add the pictures</string>
     <string name="msg_saved_open">Saved without a password: anyone can open this copy</string>
     <string name="msg_saved">Saved</string>
+    <string name="msg_saved_older">Saved, but without the latest changes: the editor had stopped</string>
     <string name="msg_scan_needs_ocr">This page is a picture. Run “Recognize text” to search and copy it.</string>
     <string name="msg_up_to_date">You have the latest version</string>
     <string name="msg_update_failed">The update failed: %1$s</string>

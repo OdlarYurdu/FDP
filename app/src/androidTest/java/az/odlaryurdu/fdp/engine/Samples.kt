@@ -49,4 +49,33 @@ object Samples {
         pdf.destroy()
         return file
     }
+
+    /** One text field that is seen on the first and the last of three pages. */
+    fun sharedField(file: File): File {
+        val pdf = PDFDocument()
+        repeat(3) { pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, pdf.newDictionary(), "")) }
+        val field = pdf.addIndirect(pdf.newDictionary().apply {
+            put("FT", pdf.newName("Tx"))
+            put("T", pdf.newString("ad"))
+            put("DA", pdf.newString("/Helv 12 Tf 0 g"))
+        })
+        val kids = pdf.newArray()
+        for (p in listOf(0, 2)) {
+            val seen = pdf.addIndirect(pdf.newDictionary().apply {
+                put("Type", pdf.newName("Annot"))
+                put("Subtype", pdf.newName("Widget"))
+                put("F", 4)
+                put("Rect", Rect(72f, 700f, 272f, 724f))
+                put("Parent", field)
+                put("P", pdf.findPage(p))
+            })
+            kids.append(seen)
+            pdf.findPage(p).put("Annots", pdf.newArray().apply { append(seen) })
+        }
+        field.put("Kids", kids)
+        pdf.trailer.get("Root").put("AcroForm", pdf.newDictionary().apply { put("Fields", pdf.newArray().apply { append(field) }) })
+        pdf.save(file.path, "")
+        pdf.destroy()
+        return file
+    }
 }

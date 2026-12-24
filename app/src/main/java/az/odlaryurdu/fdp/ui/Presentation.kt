@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -63,14 +62,14 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var bar by remember { mutableStateOf(true) }
     var pen by remember { mutableStateOf(false) }
-    // Strokes per page, as fractions of the screen so that they survive rotation.
-    val drawings = remember { mutableStateMapOf<Int, List<List<Offset>>>() }
+    val drawings = model.slideDrawings
     val view = LocalView.current
     fun turn(step: Int) {
         page = (page + step).coerceIn(0, model.pageCount - 1)
     }
     fun close() {
         if (page != model.currentPage) model.goTo(page, jump = false)
+        drawings.clear()
         onClose()
     }
     BackHandler { close() }

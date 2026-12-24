@@ -29,7 +29,12 @@ object WordToPdf {
     suspend fun convert(context: Context, source: File, target: File, password: String? = null) =
         convert(context, target) { on -> WordPage(context, source, printing = true, author = "", password = password, on = on) }
 
-    suspend fun convertSlides(context: Context, source: File, target: File) = convert(context, target) { on -> SlidesPage(context, source, on) }
+    /** Returns false when a slide could not be drawn and its page is empty. */
+    suspend fun convertSlides(context: Context, source: File, target: File): Boolean {
+        var whole = true
+        convert(context, target) { on -> SlidesPage(context, source) { event, value -> if (event == "blank") whole = false else on(event, value) } }
+        return whole
+    }
 
     private suspend fun convert(context: Context, target: File, open: (on: (String, Any?) -> Unit) -> OfflinePage) = withContext(Dispatchers.Main) {
         val sizes = CompletableDeferred<List<Pair<Int, Int>>>()

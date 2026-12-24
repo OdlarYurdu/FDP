@@ -133,7 +133,7 @@ fun ColorRow(selected: Int?, onSelect: (Int?) -> Unit, modifier: Modifier = Modi
 }
 
 @Composable
-private fun Dot(color: Color?, name: String, isSelected: Boolean, onClick: () -> Unit) {
+fun Dot(color: Color?, name: String, isSelected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.RadioButton, onClick = onClick)
@@ -284,13 +284,12 @@ fun SwitchRow(@StringRes label: Int, checked: Boolean, onChange: (Boolean) -> Un
 }
 
 @Composable
-fun ActionRow(icon: ImageVector, label: String, supporting: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
-    val alpha = if (enabled) 1f else 0.38f
+fun ActionRow(icon: ImageVector, label: String, supporting: String? = null, onClick: () -> Unit) {
     ListItem(
-        headlineContent = { Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)) },
+        headlineContent = { Text(label) },
         supportingContent = supporting?.let { { Text(it) } },
-        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)) },
-        modifier = Modifier.clickable(enabled, onClick = onClick).padding(horizontal = 8.dp),
+        leadingContent = { Icon(icon, null) },
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }

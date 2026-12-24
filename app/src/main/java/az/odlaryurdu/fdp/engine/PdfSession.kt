@@ -62,7 +62,11 @@ class PdfSession private constructor(
     }
 
     /** A step of the history: [id] keeps "has unsaved changes" right after undo followed by new edits. */
-    private class Step(val id: Long, val createdObjects: IntRange?)
+    private class Step(val id: Long, val createdObjects: IntRange?, val pages: Set<Int>)
+
+    /** What the running change has said about the pages. Only changes of annotations call [pageChanged]. */
+    private val touched = HashSet<Int>()
+    private var onlyAnnotations = false
 
     private val history = ArrayList<Step>()
     private var nextStepId = 1L
@@ -92,11 +96,14 @@ class PdfSession private constructor(
     /**
      * Runs [block] as a single undo step. If it throws, the document is left as it was.
      * @param reuses whether MuPDF may use the fonts and pictures added here again, see [Resources]
+     * @param everywhere whether pages may look different that the change does not name
      */
-    internal fun <T> edit(label: String, reuses: Boolean = true, block: (PDFDocument) -> T): T {
+    internal fun <T> edit(label: String, reuses: Boolean = true, everywhere: Boolean = false, block: (PDFDocument) -> T): T {
         val pdf = checkNotNull(pdf) { "Read-only document" }
         val before = pdf.undoRedoPosition()
         val objects = pdf.countObjects()
+        touched.clear()
+        onlyAnnotations = false
         pdf.beginOperation(label)
         val result = try {
             resources?.restore()
@@ -110,7 +117,8 @@ class PdfSession private constructor(
         val after = pdf.undoRedoPosition()
         if (after != before) {
             while (history.size >= after) history.removeAt(history.lastIndex)
-            history.add(Step(nextStepId++, (objects until pdf.countObjects()).takeIf { reuses }))
+            val changed = if (onlyAnnotations && !everywhere) touched.toSet() else emptySet()
+            history.add(Step(nextStepId++, (objects until pdf.countObjects()).takeIf { reuses }, changed))
         }
         return result
     }
@@ -120,17 +128,23 @@ class PdfSession private constructor(
         resources?.takeIf { it.mayBeUnused }?.let { edit("Drop unused") { _ -> it.drop() } }
     }
 
-    fun undo() {
-        if (!canUndo) return
+    /** @return the pages that look different now; empty when that is not known and it can be any of them */
+    fun undo(): Set<Int> {
+        if (!canUndo) return emptySet()
         dropCaches()
-        history.getOrNull(pdf!!.undoRedoPosition() - 1)?.createdObjects?.let { resources?.keep(it) }
+        val step = history.getOrNull(pdf!!.undoRedoPosition() - 1)
+        step?.createdObjects?.let { resources?.keep(it) }
         pdf.undo()
+        return step?.pages.orEmpty()
     }
 
-    fun redo() {
-        if (!canRedo) return
+    /** @return as [undo] */
+    fun redo(): Set<Int> {
+        if (!canRedo) return emptySet()
         dropCaches()
-        pdf?.redo()
+        val step = history.getOrNull(pdf!!.undoRedoPosition())
+        pdf.redo()
+        return step?.pages.orEmpty()
     }
 
     // ---- Pages --------------------------------------------------------------------------------
@@ -147,12 +161,15 @@ class PdfSession private constructor(
     /** Call after changing a page: rebuilds appearances and forgets the extracted text. */
     internal fun pageChanged(index: Int) {
         (page(index) as? PDFPage)?.update()
+        touched.add(index)
+        onlyAnnotations = true
         oledCache.remove(index)
         textCache.remove(index)?.destroy()
     }
 
     /** Call after changing page contents or resources directly: MuPDF has to read the page again. */
     internal fun reloadPage(index: Int) {
+        touched.add(index)
         pageCache.remove(index)?.destroy()
         oledCache.remove(index)
         textCache.remove(index)?.destroy()
@@ -274,7 +291,8 @@ class PdfSession private constructor(
         if (!options.matchCase) flags = flags or StructuredText.SEARCH_IGNORE_CASE
         if (options.ignoreDiacritics) flags = flags or StructuredText.SEARCH_IGNORE_DIACRITICS
         if (options.regex) flags = flags or StructuredText.SEARCH_REGEXP
-        val st = structuredText(index)
+        // Only for the lines around what was found: most pages have nothing.
+        val st by lazy { structuredText(index) }
         // Not StructuredText.search: its Java binding in MuPDF 1.28 passes a missing argument and crashes.
         return page(index).search(query, flags).orEmpty().filter { it.isNotEmpty() }.map { quads ->
             val list = quads.map { it.toPQuad() }
@@ -352,7 +370,7 @@ class PdfSession private constructor(
 
     fun attachments(): List<AttachmentInfo> = attachmentObjects().mapIndexed { i, spec ->
         val params = pdf!!.getFilespecParams(spec)
-        AttachmentInfo(i, params.filename.orEmpty().ifBlank { "file-${i + 1}" }, params.mimetype.orEmpty(), params.size)
+        AttachmentInfo(i, params.filename.orEmpty().ifBlank { "file-${i + 1}" }, params.size)
     }
 
     fun attachmentBytes(key: Int): ByteArray =

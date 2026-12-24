@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.engine.PdfSession
+import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.word.WordToPdf
 import kotlinx.coroutines.runBlocking
@@ -53,6 +54,29 @@ class SlidesTest {
                 }
             }
         }
+    }
+
+    /** The way a presentation goes that is edited like in Word: every slide stays one page, and its words are there once. */
+    @Test fun slidesBecomeWordPages() {
+        val pdf = File(context.cacheDir, "teqdimat.pdf")
+        val docx = File(context.cacheDir, "teqdimat.docx")
+        val back = File(context.cacheDir, "teqdimat-back.pdf")
+        fun <T> on(file: File, block: PdfSession.() -> T): T = runBlocking {
+            withContext(Engine.dispatcher) { PdfSession.open(file, null, BundledFonts(context)).run { try { block() } finally { close() } } }
+        }
+        fun PdfSession.words() = (0 until pageCount).map { plainText(it).replace(Regex("\\s+"), " ") }
+        runBlocking { WordToPdf.convertSlides(context, asset("teqdimat.pptx"), pdf) }
+        val slides = on(pdf) {
+            WordExport(File(context.cacheDir, "pictures"), slides = true).use { export ->
+                for (i in 0 until pageCount) export.add(this, i)
+                docx.outputStream().use { export.write(it, "Təqdimat") }
+            }
+            words()
+        }
+        runBlocking { WordToPdf.convert(context, docx, back) }
+        val pages = on(back) { words() }
+        assertEquals(slides.size, pages.size)
+        for (word in WORDS) for ((slide, page) in slides zip pages) assertEquals("$word\n$slide\n$page", slide.split(word).size, page.split(word).size)
     }
 
     @Test fun aDamagedPresentationIsRefusedSoon() {

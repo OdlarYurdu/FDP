@@ -11,10 +11,12 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +34,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
@@ -128,13 +131,14 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
     val page = pages.getOrNull(current)
     LaunchedEffect(page) { scan.watched = page }
     fun leave() { if (pages.isNotEmpty() || scan.pending > 0) leaving = true else onClose() }
-    BackHandler { if (cropping) cropping = false else if (arranging) arranging = false else leave() }
+    fun back() { if (cropping) cropping = false else if (arranging) arranging = false else leave() }
+    BackHandler(onBack = ::back)
     val busy = app.making != null
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back) { if (arranging) arranging = false else leave() }
+                IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = ::back)
                 Text(
                     if (page == null) stringResource(R.string.scan) else stringResource(R.string.n_of_m, current + 1, pages.size),
                     Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -147,94 +151,108 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                 if (page != null) Button({ app.createFromScan(name) }, enabled = scan.pending == 0 && !busy) { Text(stringResource(R.string.create_pdf)) }
             }
         }
-        if (page != null && arranging) ReorderGrid(pages, pages.toList(), rememberLazyGridState(), "scan-grid", Modifier.weight(1f), scan::move, { it.file.name }) { i, p, place ->
-            Column(place.clip(RoundedCornerShape(8.dp)).clickable { scope.launch { arranging = false; pager.scrollToPage(i) } }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Small(scan, p, i, 320, Modifier.fillMaxWidth().aspectRatio(0.75f))
-                Text("${i + 1}", Modifier.padding(4.dp), style = MaterialTheme.typography.labelMedium)
-            }
-        } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-            when {
-                page == null && scan.pending > 0 -> CircularProgressIndicator()
-                page == null -> Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.DocumentScanner, null, Modifier.size(72.dp), MaterialTheme.colorScheme.primary)
-                    Text(stringResource(R.string.scan_text), Modifier.padding(top = 16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        val sheets = @Composable { modifier: Modifier ->
+            if (page != null && arranging) ReorderGrid(pages, pages.toList(), rememberLazyGridState(), "scan-grid", modifier, scan::move, { it.file.name }) { i, p, place ->
+                Column(place.clip(RoundedCornerShape(8.dp)).clickable { scope.launch { arranging = false; pager.scrollToPage(i) } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Small(scan, p, i, 320, Modifier.fillMaxWidth().aspectRatio(0.75f))
+                    Text("${i + 1}", Modifier.padding(4.dp), style = MaterialTheme.typography.labelMedium)
                 }
-                cropping -> CornerEditor(page) { scan.replace(current, page.copy(corners = it)) }
-                else -> HorizontalPager(pager, Modifier.fillMaxSize().testTag("scan-pages"), key = { pages.getOrNull(it)?.file?.name ?: it }) { i ->
-                    val p = pages.getOrNull(i) ?: return@HorizontalPager
-                    val ready = scan.isReady(p)
-                    val preview by produceState<Bitmap?>(null, p, ready) { value = withContext(Dispatchers.Default) { runCatching { scan.picture(p, 1400) }.getOrNull() } ?: value }
-                    Box(Modifier.fillMaxSize(), Alignment.Center) {
-                        preview?.let { Image(it.asImageBitmap(), stringResource(R.string.page_n, i + 1), Modifier.fillMaxSize().padding(16.dp), contentScale = ContentScale.Fit) }
-                        if (!ready) Row(Modifier.align(Alignment.BottomCenter).padding(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.inverseSurface).padding(16.dp, 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(18.dp), MaterialTheme.colorScheme.inversePrimary, 2.dp)
-                            Text(stringResource(R.string.improving), color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+            } else Box(modifier, Alignment.Center) {
+                when {
+                    page == null && scan.pending > 0 -> CircularProgressIndicator()
+                    page == null -> Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.DocumentScanner, null, Modifier.size(72.dp), MaterialTheme.colorScheme.primary)
+                        Text(stringResource(R.string.scan_text), Modifier.padding(top = 16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    cropping -> CornerEditor(page) { scan.replace(current, page.copy(corners = it)) }
+                    else -> HorizontalPager(pager, Modifier.fillMaxSize().testTag("scan-pages"), key = { pages.getOrNull(it)?.file?.name ?: it }) { i ->
+                        val p = pages.getOrNull(i) ?: return@HorizontalPager
+                        val ready = scan.isReady(p)
+                        val preview by produceState<Bitmap?>(null, p, ready) { value = withContext(Dispatchers.Default) { runCatching { scan.picture(p, 1400) }.getOrNull() } ?: value }
+                        Box(Modifier.fillMaxSize(), Alignment.Center) {
+                            preview?.let { Image(it.asImageBitmap(), stringResource(R.string.page_n, i + 1), Modifier.fillMaxSize().padding(16.dp), contentScale = ContentScale.Fit) }
+                            if (!ready) Row(Modifier.align(Alignment.BottomCenter).padding(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.inverseSurface).padding(16.dp, 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(18.dp), MaterialTheme.colorScheme.inversePrimary, 2.dp)
+                                Text(stringResource(R.string.improving), color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
             }
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.navigationBarsPadding().fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-                if (page != null && !arranging) {
-                    if (page.blurred) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.BlurOn, null, tint = MaterialTheme.colorScheme.error)
-                        Text(stringResource(R.string.scan_blurred), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        TextButton({
-                            scan.retaking = page
-                            camera = true
-                        }) { Text(stringResource(R.string.retake)) }
-                    }
-                    val looks = rememberScrollState()
-                    val differ = pages.any { it.filter != page.filter }
-                    // On a narrow screen the last button would not be seen.
-                    LaunchedEffect(differ, cropping) { if (differ && !cropping) snapshotFlow { looks.maxValue }.collect { if (it != Int.MAX_VALUE) looks.animateScrollTo(it) } }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(looks).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        if (cropping) {
-                            Button({ cropping = false }) { Text(stringResource(R.string.done)) }
-                            FilledTonalButton({ scan.replace(current, page.copy(corners = null)) }, enabled = page.corners != null) { Text(stringResource(R.string.whole_photo)) }
-                        } else {
-                            FILTERS.forEach { (f, name) ->
-                                FilterChip(page.filter == f, {
-                                    app.settings.scanFilter = f
-                                    scan.replace(current, page.copy(filter = f))
-                                }, { Text(stringResource(name)) })
-                            }
-                            if (differ) AssistChip({ scan.filterAll(page.filter) }, { Text(stringResource(R.string.filter_all)) }, leadingIcon = { Icon(Icons.Rounded.DoneAll, null, Modifier.size(18.dp)) })
+        val controls = @Composable { modifier: Modifier ->
+            Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+                    if (page != null && !arranging) {
+                        if (page.blurred) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.BlurOn, null, tint = MaterialTheme.colorScheme.error)
+                            Text(stringResource(R.string.scan_blurred), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton({
+                                scan.retaking = page
+                                camera = true
+                            }) { Text(stringResource(R.string.retake)) }
                         }
-                    }
-                    if (!cropping) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        AssistChip({ cropping = true }, { Text(stringResource(R.string.crop)) }, leadingIcon = { Icon(Icons.Rounded.CropFree, null, Modifier.size(18.dp)) })
-                        FilterChip(page.flatten, { scan.replace(current, page.copy(flatten = !page.flatten)) }, { Text(stringResource(R.string.flatten_page)) })
-                        IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { scan.replace(current, page.copy(turns = (page.turns + 1) % 4)) }
-                        IconAction(Icons.Rounded.Delete, R.string.delete, enabled = !busy) { scan.remove(current) }
-                    }
-                    if (!cropping && pages.size > 1) {
-                        val thumbs = rememberLazyListState()
-                        LaunchedEffect(current) { thumbs.animateScrollToItem((current - 2).coerceAtLeast(0)) }
-                        LazyRow(state = thumbs, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(pages, key = { _, p -> p.file.name }) { i, p ->
-                                val on = i == current
-                                Small(
-                                    scan, p, i, 240,
-                                    Modifier.width(48.dp).height(64.dp).border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
-                                        .clickable { scope.launch { pager.scrollToPage(i) } },
-                                )
+                        val looks = rememberScrollState()
+                        val differ = pages.any { it.filter != page.filter }
+                        // On a narrow screen the last button would not be seen.
+                        LaunchedEffect(differ, cropping) { if (differ && !cropping) snapshotFlow { looks.maxValue }.collect { if (it != Int.MAX_VALUE) looks.animateScrollTo(it) } }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(looks).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            if (cropping) {
+                                Button({ cropping = false }) { Text(stringResource(R.string.done)) }
+                                FilledTonalButton({ scan.replace(current, page.copy(corners = null)) }, enabled = page.corners != null) { Text(stringResource(R.string.whole_photo)) }
+                            } else {
+                                FILTERS.forEach { (f, name) ->
+                                    FilterChip(page.filter == f, {
+                                        app.settings.scanFilter = f
+                                        scan.replace(current, page.copy(filter = f))
+                                    }, { Text(stringResource(name)) })
+                                }
+                                if (differ) AssistChip({ scan.filterAll(page.filter) }, { Text(stringResource(R.string.filter_all)) }, leadingIcon = { Icon(Icons.Rounded.DoneAll, null, Modifier.size(18.dp)) })
                             }
                         }
+                        if (!cropping) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            AssistChip({ cropping = true }, { Text(stringResource(R.string.crop)) }, leadingIcon = { Icon(Icons.Rounded.CropFree, null, Modifier.size(18.dp)) })
+                            FilterChip(page.flatten, { scan.replace(current, page.copy(flatten = !page.flatten)) }, { Text(stringResource(R.string.flatten_page)) })
+                            IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { scan.replace(current, page.copy(turns = (page.turns + 1) % 4)) }
+                            IconAction(Icons.Rounded.Delete, R.string.delete, enabled = !busy) { scan.remove(current) }
+                        }
+                        if (!cropping && pages.size > 1) {
+                            val thumbs = rememberLazyListState()
+                            LaunchedEffect(current) { thumbs.animateScrollToItem((current - 2).coerceAtLeast(0)) }
+                            LazyRow(state = thumbs, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                itemsIndexed(pages, key = { _, p -> p.file.name }) { i, p ->
+                                    val on = i == current
+                                    Small(
+                                        scan, p, i, 240,
+                                        Modifier.width(48.dp).height(64.dp).border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+                                            .clickable { scope.launch { pager.scrollToPage(i) } },
+                                    )
+                                }
+                            }
+                        }
                     }
+                    if (!cropping) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
+                        Button({ scan.retaking = null; camera = true }, Modifier.weight(1f), enabled = !busy) {
+                            Icon(Icons.Rounded.PhotoCamera, null, Modifier.padding(end = 8.dp))
+                            Text(stringResource(R.string.camera))
+                        }
+                        FilledTonalButton(gallery, Modifier.weight(1f), enabled = !busy) {
+                            Icon(Icons.Rounded.PhotoLibrary, null, Modifier.padding(end = 8.dp))
+                            Text(stringResource(R.string.gallery))
+                        }
+                    }
+                    if (scan.pending > 0) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                 }
-                if (!cropping) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
-                    Button({ scan.retaking = null; camera = true }, Modifier.weight(1f), enabled = !busy) {
-                        Icon(Icons.Rounded.PhotoCamera, null, Modifier.padding(end = 8.dp))
-                        Text(stringResource(R.string.camera))
-                    }
-                    FilledTonalButton(gallery, Modifier.weight(1f), enabled = !busy) {
-                        Icon(Icons.Rounded.PhotoLibrary, null, Modifier.padding(end = 8.dp))
-                        Text(stringResource(R.string.gallery))
-                    }
-                }
-                if (scan.pending > 0) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            }
+        }
+        // A phone on its side has no height to spare, so the controls go beside the page.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            if (maxWidth > maxHeight && maxHeight < 480.dp) Row(Modifier.fillMaxSize()) {
+                sheets(Modifier.weight(1f).fillMaxHeight())
+                controls(Modifier.width(320.dp).fillMaxHeight())
+            } else Column(Modifier.fillMaxSize()) {
+                sheets(Modifier.weight(1f).fillMaxWidth())
+                controls(Modifier.fillMaxWidth())
             }
         }
     }

@@ -45,6 +45,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +64,7 @@ import kotlinx.coroutines.launch
 /** All pages at a glance: reorder by dragging, select to rotate, copy, extract or delete. */
 @Composable
 fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
-    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var selected by rememberSaveable(stateSaver = listSaver<Set<Int>, Int>(save = { it.toList() }, restore = { it.toSet() })) { mutableStateOf(emptySet()) }
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf<Uri?>(null) }

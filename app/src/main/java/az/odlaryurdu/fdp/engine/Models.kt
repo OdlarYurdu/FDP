@@ -124,7 +124,7 @@ enum class SignatureState { UNSIGNED, UNCHANGED, CHANGED_AFTER_SIGNING }
 data class SignatureInfo(val page: Int, val rect: PRect, val name: String, val state: SignatureState)
 
 data class LayerInfo(val index: Int, val name: String, val visible: Boolean)
-data class AttachmentInfo(val key: Int, val name: String, val mimeType: String, val size: Int)
+data class AttachmentInfo(val key: Int, val name: String, val size: Int)
 
 data class DocumentInfo(
     val title: String,

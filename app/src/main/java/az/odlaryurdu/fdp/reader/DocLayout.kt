@@ -130,9 +130,9 @@ class DocLayout(crops: List<PRect>, val flow: PageFlow = PageFlow.SINGLE, val rt
         private fun sideOf(sizes: List<PRect>, i: Int) = Triple(sizes[i].width.toInt(), sizes[i].height.toInt(), i % 2)
 
         /** Pages worth looking at to find the common margins. */
-        fun sampleForCrop(sizes: List<PRect>, perGroup: Int = 7): List<Int> =
+        fun sampleForCrop(sizes: List<PRect>): List<Int> =
             sizes.indices.groupBy { sideOf(sizes, it) }.values.flatMap { group ->
-                if (group.size <= perGroup) group else List(perGroup) { group[it * (group.size - 1) / (perGroup - 1)] }
+                if (group.size <= 7) group else List(7) { group[it * (group.size - 1) / 6] }
             }
     }
 }

@@ -18,7 +18,6 @@ internal class Row(val parts: List<Segment>) {
     val visible = parts.flatMap { it.visible }
     val firstWord: Float = parts.first().chars.takeWhile { it.c > 32 }.let { w -> if (w.isEmpty()) 0f else w.last().x1 - w.first().x0 }
     val allBold = visible.all { it.look.bold }
-    val allItalic = visible.all { it.look.italic }
     val color = visible.groupingBy { it.look.color }.eachCount().maxBy { it.value }.key
     val leader = parts.any { LEADER.matches(it.text) } || LEADER_IN.containsMatchIn(parts.joinToString("") { it.text })
 

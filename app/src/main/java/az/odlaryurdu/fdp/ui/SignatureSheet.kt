@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -53,7 +52,7 @@ import kotlin.math.hypot
 
 private class InkPoint(val x: Float, val y: Float, val width: Float)
 
-private val INKS = listOf(Color(0xFF0D2B6B), Color(0xFF111111), Color(0xFF9B1C1C))
+private val INKS = listOf(Color(0xFF0D2B6B) to R.string.color_blue, Color(0xFF111111) to R.string.color_black, Color(0xFF9B1C1C) to R.string.color_red)
 
 /** Draw a signature, or take the one drawn last time. It stays in the app's private storage. */
 @Composable
@@ -61,7 +60,7 @@ fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(o
     val context = LocalContext.current
     val store = remember { File(context.filesDir, "signature.png") }
     var saved by remember { mutableStateOf(store.takeIf { it.exists() }?.readBytes()) }
-    var ink by remember { mutableStateOf(INKS[0]) }
+    var ink by remember { mutableStateOf(INKS[0].first) }
     val strokes = remember { mutableStateListOf<List<InkPoint>>() }
 
     saved?.let { png ->
@@ -116,12 +115,7 @@ fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(o
         }
     }
     Row(Modifier.fillMaxWidth().padding(24.dp, 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        INKS.forEach { c ->
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(17.dp)).background(c).border(if (c == ink) 3.dp else 0.dp, if (c == ink) MaterialTheme.colorScheme.tertiary else c, RoundedCornerShape(17.dp))
-                    .clickable { ink = c },
-            )
-        }
+        INKS.forEach { (c, name) -> Dot(c, stringResource(name), c == ink) { ink = c } }
         Box(Modifier.weight(1f))
         TextButton({ strokes.clear() }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.clear)) }
         Button({
