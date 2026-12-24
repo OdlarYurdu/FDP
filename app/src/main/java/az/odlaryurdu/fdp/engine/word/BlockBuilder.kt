@@ -142,6 +142,114 @@ internal class BlockBuilder(private val page: PageItems) {
         return full >= 4 && full > lines.size * (if (ragged) 0.6f else 0.4f)
     }
 
+    // ---- Slides -------------------------------------------------------------------------------
+
+    /** Text that belongs together, as in one box of a slide. */
+    private class Group(val items: List<Item>) {
+        val box = items.map { it.box }.reduce(PRect::union)
+        val size = items.maxOf { (it as? TextItem)?.segment?.size ?: 0f }
+    }
+
+    private fun groups(items: List<Item>): List<Group> {
+        // Lines below each other first.
+        var groups = ArrayList<List<Segment>>()
+        for (s in items.filterIsInstance<TextItem>().map { it.segment }.sortedBy { it.base }) {
+            val home = groups.filter { g ->
+                g.takeLast(4).any { a ->
+                    val large = max(a.size, s.size)
+                    if (abs(a.base - s.base) < large * 0.3f) s.x0 - a.x1 < large && a.x0 - s.x1 < large
+                    else min(a.x1, s.x1) > max(a.x0, s.x0) && min(a.size, s.size) > large * 0.75f && s.base - a.base < large * 2.3f
+                }
+            }
+            groups = ArrayList(groups - home.toSet())
+            groups += (home.flatten() + s).sortedBy { it.base }
+        }
+        // Then list marks and what stands behind a tab with the text beside it.
+        while (true) {
+            val pair = groups.firstNotNullOfOrNull { l -> groups.firstOrNull { it !== l && beside(l, it) }?.let { l to it } } ?: break
+            groups -= setOf(pair.first, pair.second)
+            groups += (pair.first + pair.second).sortedBy { it.base }
+        }
+        return (groups.map { g -> Group(g.map(::TextItem)) } + items.filter { it !is TextItem }.map { Group(listOf(it)) }).sortedBy { it.box.y0 }
+    }
+
+    private fun beside(l: List<Segment>, r: List<Segment>): Boolean {
+        val size = r.maxOf { it.size }
+        val gap = r.minOf { it.x0 } - l.maxOf { it.x1 }
+        if (gap < -size * 0.3f || gap > size * 3f) return false
+        fun List<Segment>.follow(o: List<Segment>) = all { s -> o.any { abs(it.base - s.base) < size * 0.3f } }
+        return l.follow(r) && (l.all { it.visible.size <= 5 && it.x1 - it.x0 < size * 2.5f } || r.follow(l) && l.all { it.visible.size <= 20 })
+    }
+
+    /** The blocks of a slide, so that every text stands where it did. [top] is where the page or the cell begins. */
+    fun slide(items: List<Item>, left: Float, right: Float, top: Float): List<Block> = place(groups(items), left, right, top)
+
+    private fun place(groups: List<Group>, left: Float, right: Float, top: Float): List<Block> {
+        val result = ArrayList<Block>()
+        var y = top
+        for (strip in strips(groups, { it.box.y0 }, { it.box.y1 }) { g, end -> g.box.y0 > end - g.size * 0.15f }) {
+            val columns = strips(strip, { it.box.x0 }, { it.box.x1 }) { g, end -> g.box.x0 > end + 2 }
+            if (columns.size < 2) {
+                for (g in strip) y = put(result, g, left, right, y)
+                continue
+            }
+            // Boxes beside each other stand in the cells of a table without lines.
+            val bare = Borders(null, null, null, null)
+            val from = strip.minOf { it.box.y0 }
+            val start = max(top, from - strip.maxOf { it.size } * 0.5f).coerceAtLeast(y)
+            val xs = columns.map { c -> c.minOf { it.box.x0 } } + right
+            val cells = columns.mapIndexed { i, c -> Cell(0, i, 1, 1, place(c, xs[i], max(xs[i + 1] - 6f, c.maxOf { it.box.x1 }), start), null, bare, false) }
+            result += TableBlock(xs[0] - left, xs.zipWithNext { a, b -> max(b - a, 12f) }, listOf(1f), cells, start - y, margin = 0f)
+            y = max(y, strip.maxOf { it.box.y1 })
+        }
+        return result
+    }
+
+    /** Puts together what stands on the same strip of the slide; [apart] tells whether a group begins behind the end of the last strip. */
+    private fun strips(groups: List<Group>, from: (Group) -> Float, to: (Group) -> Float, apart: (Group, end: Float) -> Boolean): List<List<Group>> {
+        val result = ArrayList<ArrayList<Group>>()
+        var end = 0f
+        for (g in groups.sortedBy(from)) {
+            val new = result.isEmpty() || apart(g, end)
+            if (new) result += arrayListOf(g) else result.last() += g
+            end = if (new) to(g) else max(end, to(g))
+        }
+        return result.map { r -> r.sortedBy { it.box.y0 } }
+    }
+
+    /** Adds one text to [result] and returns its lower edge. */
+    private fun put(result: MutableList<Block>, g: Group, left: Float, right: Float, y: Float): Float {
+        val lines = rows(g.items.filterIsInstance<TextItem>().map { it.segment })
+        // A line in the middle stays there when it gets longer.
+        val middle = lines.isNotEmpty() && lines.all { abs((it.x0 + it.x1) / 2 - (left + right) / 2) < 3f } && lines.any { it.x0 - left > it.size }
+        val centers = lines.map { (it.x0 + it.x1) / 2 }
+        // Lines around one axis need room beside them to be seen as centered.
+        val pad = if (!middle && lines.size > 1 && centers.max() - centers.min() < g.size * 0.2f && lines.maxOf { it.x0 } - lines.minOf { it.x0 } > g.size * 0.4f) g.size * 1.3f else 0f
+        val x0 = if (middle) left else g.box.x0 - pad
+        val x1 = if (middle) right else g.box.x1 + pad
+        val own = blocks(g.items, x0, x1, y)
+        // Text of several lines is as wide as its box was; a single line may grow.
+        val free = if (lines.size < 2 || middle) 0f else max(0f, right - x1 - g.size * 0.35f)
+        for (b in own) when (b) {
+            is ParagraphBlock -> {
+                b.left += x0 - left
+                b.left = max(b.left, 0f)
+                if (b.lineCount > 1) b.right += free
+                b.exact = true
+                b.tabs = b.tabs.map { TabStop(it.at + x0 - left, it.align, it.dots) }
+            }
+            is TableBlock -> b.left += x0 - left
+            is ColumnBreak -> Unit
+        }
+        // Text at the very bottom must not fall onto the next page.
+        val over = g.box.y1 + g.size * 0.4f - page.height
+        if (over > 0) (own.firstOrNull() as? ParagraphBlock)?.let { it.before = max(0f, it.before - over) }
+        result += own
+        val last = own.lastOrNull() as? ParagraphBlock ?: return g.box.y1
+        val font = last.runs.filterIsInstance<TextRun>().firstOrNull()?.look?.look?.font ?: return g.box.y1
+        return g.box.y1 + max(0f, (last.leading ?: 0f) - last.size * FontNames.lineHeight(font))
+    }
+
     // ---- One column ---------------------------------------------------------------------------
 
     fun blocks(items: List<Item>, left: Float, right: Float, top: Float = Float.NaN): List<Block> {
@@ -365,7 +473,9 @@ internal class BlockBuilder(private val page: PageItems) {
         val number = marker(next)
         if (number != null) {
             // "... we first (1) measured": a sentence that is not over at the end of a full line goes on, whatever it goes on with.
-            val inside = number.number != null && if (listed) next.x0 > markerEnd(first) - 1
+            // Nor does a dash at the start of a line make a list by itself.
+            val dash = next.visible.first().c.let { it == 0x2013 || it == 0x2014 || it == '-'.code }
+            val inside = (number.number != null || dash) && if (listed) next.x0 > markerEnd(first) - 1
             else abs(next.x0 - last.x0) < 1.5f && last.x1 + next.firstWord + last.size * 0.3f > edge && last.visible.last().c.let { Character.isLetterOrDigit(it) || it == ','.code || number.prefix == "(" && it == ':'.code }
             if (!inside) return false
         }
@@ -445,7 +555,7 @@ internal class BlockBuilder(private val page: PageItems) {
                 column.right - first.x1 < 2f && first.x0 - column.left > width * 0.35f -> Align.RIGHT
                 else -> Align.LEFT
             }
-            lefts.drop(1).agree() && rights.dropLast(1).let { r -> r.count { rights.max() - it < size * 0.25f } >= r.size * 0.75f } && (rows.size > 2 || column.justified && column.right - first.x1 < 1.6f) -> Align.JUSTIFY
+            lefts.drop(1).agree() && rights.dropLast(1).let { r -> r.count { rights.max() - it < size * 0.25f } >= r.size * 0.75f } && (rows.size > (if (page.slide) 4 else 2) || column.justified && column.right - first.x1 < 1.6f) -> Align.JUSTIFY
             lefts.agree() || rows.size > 2 && lefts.drop(1).agree() -> Align.LEFT
             centers.agree(size * 0.5f) -> Align.CENTER
             rights.agree() && lefts.min() - column.left > size -> Align.RIGHT
@@ -460,13 +570,16 @@ internal class BlockBuilder(private val page: PageItems) {
         val flush = align == Align.CENTER || align == Align.RIGHT
         fun clean(v: Float) = if (abs(v) < 1.5f) 0f else v
         // Centered lines keep their length, so that they break where they did.
-        val inset = if (align == Align.CENTER && rows.size > 1) max(0f, (width - rows.maxOf { it.x1 - it.x0 }) / 2 - size) else 0f
+        val several = align == Align.CENTER && rows.size > 1
+        val half = rows.maxOf { it.x1 - it.x0 } / 2 + size
+        val middle = centers.average().toFloat()
+        val inset = if (several) max(0f, middle - half - left) else 0f
         val indent = if (flush) inset else clean(body - left)
         val hang = if (flush) 0f else clean(first.x0 - body)
         // A picture further to the right, which the text ends before, stays free.
         val free = pictures.filter { p -> rows.all { it.x1 < p.box.x0 - size * 3 } }
         val rightIndent = when {
-            align == Align.CENTER -> inset
+            align == Align.CENTER -> if (several) max(0f, right - middle - half) else 0f
             align == Align.RIGHT -> 0f
             rows.size > 2 && right - rights.max() > size * 1.5f -> right - rights.max()
             rows.size > 1 && free.isNotEmpty() -> max(0f, right - free.minOf { it.box.x0 } + size)

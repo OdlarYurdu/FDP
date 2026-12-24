@@ -29,6 +29,8 @@ import com.artifex.mupdf.fitz.StructuredTextWalker
 import java.io.Closeable
 import java.io.File
 import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.Base64
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -37,10 +39,14 @@ import kotlin.math.sqrt
 /**
  * Turns a document into a Word document with paragraphs, lists, tables and pictures. Pages are added
  * one by one on the engine thread; [write] needs the engine no more. Pictures wait in [folder].
+ *
+ * @param slides the pages are slides of a presentation. Of other documents they are when they have such a shape.
  */
-class WordExport(private val folder: File) : Closeable {
+class WordExport(private val folder: File, private val slides: Boolean = false) : Closeable {
     private val pages = ArrayList<PageItems>()
     private var files = 0
+    /** The pictures so far. Letterheads and the backgrounds of slides come again on every page. */
+    private val known = HashMap<String, Picture>()
 
     /** Letters found so far. A scan without recognized text has none. */
     var letters = 0
@@ -60,12 +66,17 @@ class WordExport(private val folder: File) : Closeable {
             val lines = (if (walker.lines.none { l -> l.any(::fromFormula) }) walker.lines else known(page, walker))
                 .let { all -> if (written.isEmpty()) all else all.map { l -> l.map { c -> written[c.c]?.let { equation(page, c, it) } ?: c } } }
             val bounds = page.bounds
-            val shapes = shapes(page)
+            val drawn = drawn(page)
+            val shapes = framed(shapes(page, drawn), lines)
             val source = SourcePage(
                 bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, lines, shapes,
-                walker.images.map { (box, matrix, image) -> SourceImage(box) { load(image, matrix) } },
+                walker.images.mapNotNull { (box, matrix, image) ->
+                    val seen = drawn.cropped.firstOrNull { (all, _) -> abs(all.x0 - box.x0) < 1 && abs(all.y0 - box.y0) < 1 && abs(all.x1 - box.x1) < 1 && abs(all.y1 - box.y1) < 1 }?.second
+                    if (seen == null) SourceImage(box) { load(image, matrix) } else if (seen.width < 1 || seen.height < 1) null else SourceImage(seen) { null }
+                },
                 page.links.orEmpty().mapNotNull { l -> l.uri?.takeIf { l.isExternal }?.let { SourceLink(l.bounds.toPRect(), it) } },
-                walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) }, ground = { box -> draw(page, box, 1f, box.width * box.height * 0.3f, ::encode) },
+                walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) }, picture = { render(page, it) { to -> SlideDevice(to, 1f, emptyList(), emptyList()) } }, ground = { box -> draw(page, box, 1f, { GroundDevice(it, box.width * box.height * 0.3f) }, ::encode) },
+                backdrop = if (slides || isSlide(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0) && walker.hidden <= walker.shown) { keep, tables -> backdrop(page, keep, tables) } else null,
             )
             letters += walker.lines.sumOf { l -> l.count { it.c > 32 } }
             pages += PageReader.read(source)
@@ -122,7 +133,23 @@ class WordExport(private val folder: File) : Closeable {
         }
     }
 
-    private fun shapes(page: Page): List<SourceVector> {
+    /** A frame with round corners around running text is one of straight lines in Word; around a few words it belongs to a drawing. */
+    private fun framed(all: List<SourceVector>, lines: List<List<SourceChar>>): List<SourceVector> {
+        val texts = all.mapNotNull { it.frame }.distinct().associateWith { f -> lines.any { l -> l.count { it.c > 32 && it.centerX in f.x0..f.x1 && it.centerY in f.y0..f.y1 } > 24 } }
+        return all.flatMap { v ->
+            val f = v.frame
+            if (f == null || !texts.getValue(f)) listOf(v)
+            else if (!v.stroked) listOf(SourceVector(f, v.color, stroked = false, rectangle = true))
+            else if (v.rectangle) listOf(v)
+            else {
+                val y = if (v.box.centerY < f.centerY) f.y0 else f.y1
+                val x = if (v.box.centerX < f.centerX) f.x0 else f.x1
+                listOf(PRect(v.box.x0, y - 0.3f, v.box.x1, y + 0.3f), PRect(x - 0.3f, v.box.y0, x + 0.3f, v.box.y1)).map { SourceVector(it, v.color, stroked = true, rectangle = true) }
+            }
+        }
+    }
+
+    private fun drawn(page: Page): DrawnShapes {
         val device = DrawnShapes()
         try {
             page.run(device, Matrix(), null)
@@ -130,6 +157,10 @@ class WordExport(private val folder: File) : Closeable {
         } finally {
             device.destroy()
         }
+        return device
+    }
+
+    private fun shapes(page: Page, device: DrawnShapes): List<SourceVector> {
         // A gradient becomes an area of its middle colour, so that white text on it stays readable.
         val shades = device.shades.distinct().filter { it.width > 3 && it.height > 3 }.take(MAX_SHADES).mapNotNull { box ->
             val scale = 6f / max(box.width, box.height)
@@ -160,11 +191,20 @@ class WordExport(private val folder: File) : Closeable {
         }
     }
 
-    private fun render(page: Page, box: PRect): Picture? = draw(page, box, min(SCALE, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), ::encode)
+    private fun render(page: Page, box: PRect, through: ((DrawDevice) -> QuietDevice)? = null): Picture? = draw(page, box, min(SCALE, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), through, ::encode)
 
-    private fun <T> draw(page: Page, box: PRect, scale: Float, use: (Pixmap) -> T): T? = draw(page, box, scale, 0f, use)
+    /** The shapes that presentations have: 4:3, 16:10 and 16:9. No paper is like that. */
+    private fun isSlide(width: Float, height: Float) = (width / height).let { r -> abs(r - 4 / 3f) < 0.012f || abs(r - 1.6f) < 0.012f || abs(r - 16 / 9f) < 0.02f }
 
-    private fun <T> draw(page: Page, box: PRect, scale: Float, least: Float, use: (Pixmap) -> T): T? {
+    /** Everything on a slide but its text. */
+    private fun backdrop(page: Page, keep: List<PRect>, tables: List<PRect>): Picture? {
+        val box = page.bounds.toPRect()
+        val scale = min(SCALE, SLIDE / max(box.width, box.height))
+        return draw(page, box, scale, { SlideDevice(it, scale, keep, tables) }) { pix -> if (pix.samples.all { it == (-1).toByte() }) null else encode(pix) }
+    }
+
+    /** @param through what decides which parts of the page are drawn */
+    private fun <T> draw(page: Page, box: PRect, scale: Float, through: ((DrawDevice) -> QuietDevice)? = null, use: (Pixmap) -> T): T? {
         val x0 = (box.x0 * scale).toInt()
         val y0 = (box.y0 * scale).toInt()
         val w = (box.width * scale).toInt()
@@ -174,7 +214,7 @@ class WordExport(private val folder: File) : Closeable {
         return try {
             pix.clear(255)
             val device = DrawDevice(pix)
-            if (least == 0f) page.run(device, Matrix(scale, scale), null) else GroundDevice(device, least * scale * scale).let { g -> page.run(g, Matrix(scale, scale), null); g.destroy() }
+            if (through == null) page.run(device, Matrix(scale, scale), null) else through(device).let { g -> page.run(g, Matrix(scale, scale), null); g.destroy() }
             device.close()
             device.destroy()
             use(pix)
@@ -191,7 +231,10 @@ class WordExport(private val folder: File) : Closeable {
         return if (jpeg.size < png.size * 0.6) keep(jpeg, "jpeg") else keep(png, "png")
     }
 
-    private fun keep(bytes: ByteArray, type: String) = Picture(bytes, type, File(folder, "${files++}"))
+    private fun keep(bytes: ByteArray, type: String): Picture {
+        val id = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
+        return known.getOrPut(id) { Picture(bytes, type, File(folder, "${files++}"), id) }
+    }
 
     // ---- Page content -------------------------------------------------------------------------
 
@@ -261,5 +304,7 @@ class WordExport(private val folder: File) : Closeable {
         const val SCALE = 200f / 72f
         const val MAX_PIXELS = 6_000_000f
         const val MAX_SHADES = 12
+        /** The longer side of the picture of a slide. */
+        const val SLIDE = 1920f
     }
 }

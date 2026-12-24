@@ -20,26 +20,37 @@ def word(r):
     return w
 def noise(rng,n,cells,sig=None):
     c=max(2,int(cells)); return cv2.resize(rng.normal(0,1,(c+2,c+2)).astype(np.float32),(n,n),interpolation=cv2.INTER_CUBIC)
+class Twin:
+    """draws the page as it is printed and, next to it, as the scan should look: ink becomes black, light grounds white"""
+    def __init__(s,n,ground,want): s.a=Image.new('RGB',(n,n),ground); s.b=Image.new('L',(n,n),want); s.d=ImageDraw.Draw(s.a); s.e=ImageDraw.Draw(s.b)
+    def text(s,p,t,font,ink,want): s.d.text(p,t,fill=ink,font=font); s.e.text(p,t,fill=want,font=font)
+    def line(s,q,ink,want,**k): s.d.line(q,fill=ink,**k); s.e.line(q,fill=want,**k)
+    def box(s,q,fill,edge,want,wantedge,w): s.d.rectangle(q,fill=fill,outline=edge,width=w); s.e.rectangle(q,fill=want,outline=wantedge,width=w)
 def clean(n,r,rng):
-    """the page as printed: RGB, white paper"""
-    im=Image.new('RGB',(n,n),'white'); d=ImageDraw.Draw(im)
+    """the page as printed (RGB) and what the scan should make of it (from 0 to 255)"""
+    dark=r.random()<.07     # a dark page or slide with light letters
+    t=Twin(n,tuple(r.choice([(20,20,24),(35,35,40),(20,35,80),(60,60,66),(15,60,60),(90,20,30)])) if dark else 'white',0 if dark else 255); ink=255 if dark else 0
     def col():
+        if dark: return r.choice([(255,)*3,(255,)*3,(235,)*3,(255,240,170),(190,215,255)])
         k=r.random()
         if k<.72: g=r.choice([0,0,0,15,30,60,90]); return (g,g,g)
         if k<.9: c=[r.randint(0,60),r.randint(0,90),r.randint(90,190)]; r.shuffle(c) if r.random()<.5 else None; return tuple(c)
         g=r.randint(100,150); return (g,g,g)
-    if r.random()<.10:      # a picture
-        x,y=r.randint(-60,n//2),r.randint(-60,n//2); w,h=r.randint(60,n),r.randint(60,n); p=np.stack([noise(rng,max(w,h),r.choice([3,6,14,30]))*r.uniform(20,60)+r.randint(60,190) for _ in range(3)],-1)[:h,:w]
+    if r.random()<.10:      # a picture: it has edges and details, unlike a shadow
+        x,y=r.randint(-30,n//2),r.randint(-30,n//2); w,h=r.randint(60,n*3//4),r.randint(60,n*3//4); p=np.stack([noise(rng,max(w,h),r.choice([12,25,50]))*r.uniform(25,70)+r.randint(60,190) for _ in range(3)],-1)[:h,:w]
         if r.random()<.5: p=p.mean(-1,keepdims=True).repeat(3,-1)
-        im.paste(Image.fromarray(np.clip(p,0,235).astype(np.uint8)),(x,y))
-    for _ in range(r.choice([0,0,0,1,2])):   # boxes and rows of tables
-        x,y=r.randint(-40,n),r.randint(-40,n); w,h=r.randint(30,n*2),r.randint(18,120); f=r.choice([None,(225,)*3,(205,)*3,(235,240,250),(250,235,215),(40,40,40),(30,60,120)]); d.rectangle([x,y,x+w,y+h],fill=f,outline=r.choice([None,(0,0,0),(90,90,90)]),width=r.choice([1,1,2,3]))
-        if f and sum(f)<400:
-            ft=ImageFont.truetype(r.choice(FONTS),r.randint(14,max(15,h-4) if h<60 else 50)); d.text((x+10,y+2),' '.join(word(r) for _ in range(12)),fill='white',font=ft)
+        p=Image.fromarray(np.clip(p,0,235).astype(np.uint8)); e=ImageDraw.Draw(p)
+        for _ in range(r.randint(3,14)): u,v,k=r.randint(-10,w),r.randint(-10,h),r.randint(5,80); (e.ellipse if r.random()<.6 else e.rectangle)([u,v,u+k,v+r.randint(5,80)],fill=tuple(r.randint(0,230) for _ in range(3)))
+        t.a.paste(p,(x,y)); t.b.paste(p.convert('L'),(x,y))
+    for _ in range(r.choice([0,0,0,1,2,5]) if not dark else 0):   # boxes and rows of tables
+        x,y=r.randint(-40,n),r.randint(-40,n); w,h=r.randint(30,n*2),r.randint(18,120); f=r.choice([None,(225,)*3,(205,)*3,(190,)*3,(235,240,250),(250,235,215),(200,220,245),(205,235,200),(40,40,40),(30,60,120),(120,30,30)]); e=r.choice([None,(0,0,0),(90,90,90)]); solid=bool(f) and sum(f)<400
+        t.box([x,y,x+w,y+h],f,e,None if not f else 0 if solid else 255,None if not e else 0,r.choice([1,1,2,3]))
+        if solid:
+            ft=ImageFont.truetype(r.choice(FONTS),r.randint(14,max(15,h-4) if h<60 else 50)); t.text((x+10,y+2),' '.join(word(r) for _ in range(12)),ft,'white',255)
     if r.random()<.2:
         for _ in range(r.randint(1,8)):
-            y=r.randint(0,n); d.line([(0,y),(n,y)],fill=col(),width=r.choice([1,1,2,3]))
-        for _ in range(r.randint(0,4)): x=r.randint(0,n); d.line([(x,0),(x,n)],fill=col(),width=r.choice([1,1,2]))
+            y=r.randint(0,n); t.line([(0,y),(n,y)],col(),ink,width=r.choice([1,1,2,3]))
+        for _ in range(r.randint(0,4)): x=r.randint(0,n); t.line([(x,0),(x,n)],col(),ink,width=r.choice([1,1,2]))
     y=r.randint(-30,20)
     if r.random()<.93:
         base=int(np.exp(r.uniform(math.log(13),math.log(44)))); f=r.choice(FONTS); c=col(); x0=r.choice([-60,-60,r.randint(0,n//2)])
@@ -50,17 +61,25 @@ def clean(n,r,rng):
             if r.random()<.1: y+=r.randint(10,90)
             try: ft=ImageFont.truetype(f,s)
             except Exception: f=r.choice(FONTS); continue
-            t=''; 
-            while len(t)<2.6*n/s+6: t+=word(r)+' '
-            d.text((x0+(r.randint(-10,10)),y),t,fill=c,font=ft); y+=int(s*r.uniform(1.15,1.7))
-    if r.random()<.22:      # a hand
+            q=''
+            while len(q)<2.6*n/s+6: q+=word(r)+' '
+            t.text((x0+(r.randint(-10,10)),y),q,ft,c,ink); y+=int(s*r.uniform(1.15,1.7))
+    if r.random()<.10 and not dark:      # a dark box with several lines of light text
+        w,h=r.randint(n//3,n+200),r.randint(n//6,n); x,y=r.randint(-100,n-60),r.randint(-60,n-40); t.box([x,y,x+w,y+h],r.choice([(25,)*3,(40,)*3,(60,)*3,(30,60,120),(110,25,30),(20,90,60),(80,80,86)]),None,0,None,1); c=r.choice([(255,)*3,(255,)*3,(225,)*3,(250,220,90),(170,200,250)]); u=y+r.randint(4,16)
+        while u<min(n,y+h-14):
+            k=r.randint(13,40)
+            if u+k*1.3>y+h: break
+            f=ImageFont.truetype(r.choice(FONTS),k); q=word(r)
+            while f.getlength(q+' m')<w-60 and len(q)<60: q+=' '+word(r)
+            if f.getlength(q)<w-12: t.text((x+8,u),q,f,c,255)
+            u+=int(k*r.uniform(1.25,1.8))
+    if r.random()<.22 and not dark:      # a hand
         c=r.choice([(20,30,140),(10,10,10),(30,60,190),(170,30,40)]); w=r.uniform(1.4,4)
         for _ in range(r.randint(1,7)):
             x,yy=r.uniform(0,n),r.uniform(0,n); q=[(x,yy)]; a=r.uniform(-1,1); st=r.uniform(3,9); b=r.uniform(-.4,.4)
             for k in range(r.randint(20,160)): b=.85*b+r.gauss(0,.22); a+=b; x+=st*(math.cos(a)*.7+.35); yy+=st*math.sin(a); q.append((x,yy))
-            d.line(q,fill=c,width=max(1,round(w)),joint='curve')
-    a=np.asarray(im).astype(np.float32)
-    return a
+            t.line(q,c,0,width=max(1,round(w)),joint='curve')
+    return np.asarray(t.a).astype(np.float32),np.asarray(t.b).astype(np.float32)
 def shade(n,r,rng):
     """how much light every place gets, about 1"""
     s=np.ones((n,n),np.float32); yy,xx=np.mgrid[0:n,0:n].astype(np.float32)/n
@@ -86,8 +105,8 @@ def shade(n,r,rng):
 def photo(c,r,rng):
     n=c.shape[0]; ref=c/255
     if r.random()<.25:      # the other side shines through
-        o=clean(n,r,rng)[:, ::-1]; ref=ref*(1-(1-cv2.GaussianBlur(o,(0,0),r.uniform(1,3))/255)*r.uniform(.04,.2))
-    fade=r.choice([0,0,r.uniform(0,.45)]); ref=fade+ref*(1-fade)
+        o=clean(n,r,rng)[0][:, ::-1]; ref=ref*(1-(1-cv2.GaussianBlur(o,(0,0),r.uniform(1,3))/255)*r.uniform(.04,.2))
+    fade=r.choice([0,0,r.uniform(0,.35)]); ref=fade+ref*(1-fade)
     if r.random()<.15:
         m=np.clip(noise(rng,n,r.choice([2,4]))-r.uniform(.6,1.4),0,.6); ref=ref*(1-m[...,None]*np.array([.15,.3,.55])*r.uniform(.3,1.1))
     paper=np.array([r.uniform(.86,1),r.uniform(.86,1),r.uniform(.78,1)])
@@ -105,10 +124,8 @@ def photo(c,r,rng):
     if r.random()<.35: g=cv2.GaussianBlur(im,(0,0),1.5); im=im+(im-g)*r.uniform(.3,1.2)   # cameras sharpen
     im=np.clip(im,0,255).astype(np.uint8)
     return cv2.imdecode(cv2.imencode('.jpg',im,[1,r.randint(55,97)])[1],1)
-def target(c):
-    g=c@np.array([.299,.587,.114],np.float32); return np.clip((g-8)/(246-8),0,1)
 def pair(seed,n=256):
-    r=random.Random(seed); rng=np.random.default_rng(seed); c=clean(n+32,r,rng)
+    r=random.Random(seed); rng=np.random.default_rng(seed); c,y=clean(n+32,r,rng)
     if r.random()<.5:
-        M=cv2.getRotationMatrix2D((n/2+16,n/2+16),r.gauss(0,1.5) if r.random()<.9 else r.choice([90,180,270]),1); c=cv2.warpAffine(c,M,(n+32,n+32),flags=cv2.INTER_CUBIC,borderValue=(255,)*3); c=np.clip(c,0,255)
-    p=photo(c,r,rng); return p[16:-16,16:-16],target(c)[16:-16,16:-16].astype(np.float32)
+        M=cv2.getRotationMatrix2D((n/2+16,n/2+16),r.gauss(0,1.5) if r.random()<.9 else r.choice([90,180,270]),1); c,y=(np.clip(cv2.warpAffine(v,M,(n+32,n+32),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REPLICATE),0,255) for v in (c,y))
+    p=photo(c,r,rng); return p[16:-16,16:-16],(y/255)[16:-16,16:-16].astype(np.float32)

@@ -25,6 +25,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
         val margins = margins(bodies, repeated)
         val laidOut = pages.mapIndexed { i, p ->
             val m = margins.getValue(sizeOf(p))
+            if (p.slide) return@mapIndexed BlockBuilder(p).slide(bodies[i], m.left, p.width - m.right, m.top).let { listOf(Band(listOf(ColumnBlocks(m.left, p.width - m.right, it)))) }
             val first = bodies[i].firstOrNull()?.box?.y0 ?: 0f
             BlockBuilder(p).bands(bodies[i], m.left, p.width - m.right, if (first - m.top > 9f) m.top else Float.NaN)
         }
@@ -61,29 +62,32 @@ internal class WordDocument(private val pages: List<PageItems>) {
         return divided.size > 2
     }
 
-    private fun sizeOf(p: PageItems) = (p.width + 0.5f).toInt() to (p.height + 0.5f).toInt()
+    /** Slides are told apart by a negative height: they have margins of their own. */
+    private fun sizeOf(p: PageItems) = (p.width + 0.5f).toInt() to (p.height + 0.5f).toInt() * (if (p.slide) -1 else 1)
 
     // ---- Headers and footers ------------------------------------------------------------------
 
-    private class Line(val items: List<Item>, val key: String, val numbers: List<Int>, val y: Float)
+    private class Line(val items: List<Item>, val key: String, val numbers: List<Long>, val y: Float, val page: Int)
 
-    private fun edgeLines(p: PageItems): List<Line> {
+    private fun edgeLines(page: Int): List<Line> {
+        val p = pages[page]
         val edge = p.items.filter { it.box.y1 < p.height * 0.13f || it.box.y0 > p.height * 0.87f }
         val rows = BlockBuilder(p).rows(edge.filterIsInstance<TextItem>().map { it.segment })
         val lines = rows.map { r ->
             val text = r.parts.joinToString(" ") { it.text }.replace(Regex("\\s+"), " ").trim()
-            Line(edge.filter { it is TextItem && it.segment in r.parts }, text.replace(NUMBER, "#"), NUMBER.findAll(text).mapNotNull { it.value.toIntOrNull() }.toList(), r.base)
+            Line(edge.filter { it is TextItem && it.segment in r.parts }, text.replace(NUMBER, "#"), NUMBER.findAll(text).map { it.value.toLongOrNull() ?: 0 }.toList(), r.base, page)
         }
-        val others = edge.filter { it is RuleItem || it is PictureItem }.map { Line(listOf(it), if (it is RuleItem) "~rule" else "~picture ${it.box.width.toInt()}", emptyList(), it.box.y0) }
+        val others = edge.filter { it is RuleItem || it is PictureItem }.map { Line(listOf(it), if (it is RuleItem) "~rule" else "~picture ${it.box.width.toInt()} ${(it as PictureItem).picture.id}", emptyList(), it.box.y0, page) }
         return lines + others
     }
 
-    private fun near(a: Line, b: Line) = a.key == b.key && abs(a.y - b.y) < 6f
+    /** The numbers in a header stay the same or grow with the pages. Others belong to the text, such as those of a table that goes on. */
+    private fun near(a: Line, b: Line) = a.key == b.key && abs(a.y - b.y) < 6f && a.numbers.zip(b.numbers).all { (m, n) -> m == n || m - n == (a.page - b.page).toLong() }
 
     /** For every page the items that stand in the same place on many pages. */
     private fun repeated(): List<Set<Item>> {
-        if (pages.size < 2) return pages.map { emptySet() }
-        val lines = pages.map(::edgeLines)
+        if (pages.size < 2 || pages.any { it.slide }) return pages.map { emptySet() }
+        val lines = pages.indices.map(::edgeLines)
         val need = if (pages.size <= 3) 2 else max(3, (pages.size * 0.3f).toInt())
         // Long documents are compared by a table instead of every page with every other.
         val count = HashMap<String, MutableList<Line>>()
@@ -99,8 +103,8 @@ internal class WordDocument(private val pages: List<PageItems>) {
         val withItems = pages.indices.filter { repeated[it].isNotEmpty() }
         if (withItems.isEmpty()) return Running(back, emptyList(), true, null)
         // The page number is the number that grows with the pages.
-        val lines = pages.indices.map { i -> edgeLines(pages[i]).filter { l -> l.items.any { it in repeated[i] } } }
-        val offsets = lines.flatMapIndexed { i, page -> page.flatMap { l -> l.numbers.distinct().map { it - i } } }.groupingBy { it }.eachCount()
+        val lines = pages.indices.map { i -> edgeLines(i).filter { l -> l.items.any { it in repeated[i] } } }
+        val offsets = lines.flatMapIndexed { i, page -> page.flatMap { l -> l.numbers.distinct().filter { it < 100_000 }.map { it.toInt() - i } } }.groupingBy { it }.eachCount()
         val offset = offsets.maxByOrNull { it.value }?.takeIf { it.value >= max(2, (withItems.size * 0.5f).toInt()) }?.key
         // The fullest of the later pages stands for all.
         val sample = withItems.filter { it > 0 || withItems.size == 1 }.maxBy { repeated[it].size * 1000 - it }
@@ -129,7 +133,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
                 listOf(TextRun(r.text.substring(at.range.last + 1), r.look), PageNumber, TextRun(r.text.substring(0, at.range.first), r.look)).filter { it !is TextRun || it.text.isNotEmpty() }
             }
         }.asReversed()
-        return ParagraphBlock(runs, block.align, block.left, block.right, block.first, block.before, block.leading, block.size, block.tabs, block.background, null, false, block.lineCount).also {
+        return ParagraphBlock(runs, block.align, block.left, block.right, block.first, block.before, block.leading, block.size, block.tabs, block.background, block.mark, false, block.lineCount).also {
             it.ruleBelow = block.ruleBelow
         }
     }
@@ -138,6 +142,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
 
     private fun margins(bodies: List<List<Item>>, repeated: List<Set<Item>>): Map<Pair<Int, Int>, Margins> = pages.indices.groupBy { sizeOf(pages[it]) }.mapValues { (_, which) ->
         val p = pages[which[0]]
+        if (p.slide) return@mapValues Margins(14f, 6f, 14f, 0f)
         val solid = which.map { i -> bodies[i].filter { it !is RuleItem } }.map { s -> s.filter { it is TextItem || it is GridItem }.ifEmpty { s } }.filter { it.isNotEmpty() }
         if (solid.isEmpty()) return@mapValues Margins(56f, 56f, 56f, 56f)
         fun low(v: List<Float>) = v.sorted()[v.size / 10]
@@ -195,25 +200,27 @@ internal class WordDocument(private val pages: List<PageItems>) {
             // The editor begins a new page after a column break, so columns with something below them stand in cells.
             val bands = all.mapIndexed { b, band -> if (b == all.lastIndex) band else beside(band, m.left, p.width - m.right) }
             val height = p.height - m.top - m.bottom
-            if (bands.all { b -> b.columns.all { it.blocks.isEmpty() } }) {
+            if (bands.all { b -> b.columns.all { it.blocks.isEmpty() } } && p.fixed.isEmpty()) {
                 // An empty page stays one.
                 result.lastOrNull()?.blocks?.add(ParagraphBlock(emptyList()).also { it.pageBreak = true }) ?: result.add(Section(p.width, p.height, m, listOf(ColumnShape(p.width - m.left - m.right, 0f)), true, arrayListOf(ParagraphBlock(emptyList()))))
                 empty = 1f
                 continue
             }
-            bands.forEachIndexed { b, band ->
+            // A page can have nothing but pictures at a fixed place, like text that is turned to the side.
+            val shown = if (bands.any { b -> b.columns.any { it.blocks.isNotEmpty() } }) bands else listOf(Band(listOf(ColumnBlocks(m.left, p.width - m.right, listOf(ParagraphBlock(emptyList(), size = 1f))))))
+            shown.forEachIndexed { b, band ->
                 val shape = band.columns.mapIndexed { c, col -> ColumnShape(col.right - col.left, band.columns.getOrNull(c + 1)?.let { it.left - col.right } ?: 0f) }
                 val last = result.lastOrNull()
-                var blocks = join(band, if (b == bands.lastIndex) p.height - m.bottom else Float.MAX_VALUE)
+                var blocks = join(band, if (b == shown.lastIndex) p.height - m.bottom else Float.MAX_VALUE)
                 if (blocks.isEmpty()) return@forEachIndexed
-                if (b == 0) blocks = withFixed(p, blocks, paper)
+                if (b == 0) blocks = withFixed(p, blocks, paper).let { if (p.slide && p.fixed.isEmpty()) listOf(ParagraphBlock(emptyList(), size = 1f)) + it else it }
                 val first = blocks.first()
                 val firstOnPage = b == 0
                 if (firstOnPage && first is ParagraphBlock) first.startsPage = true
                 val sameSize = last != null && last.width == p.width && last.height == p.height && last.margins == m
                 val same = sameSize && last!!.columns.size == shape.size && (shape.size == 1 || last.columns.zip(shape).all { (x, y) -> abs(x.width - y.width) < 12f && abs(x.space - y.space) < 12f })
-                val flows = firstOnPage && last != null && goesOn(last.blocks.lastOrNull(), first)
-                val breaks = firstOnPage && last != null && !flows && (empty > 0.1f || empty > 0.05f && (first is ParagraphBlock && first.heading == 1 || first !is ParagraphBlock || first.runs.any { it is PictureRun }) || first is ParagraphBlock && first.runs.any { it is PictureRun && it.float?.page == true })
+                val flows = firstOnPage && last != null && !p.slide && goesOn(last.blocks.lastOrNull(), first)
+                val breaks = firstOnPage && last != null && !flows && (p.slide || empty > 0.1f || empty > 0.05f && (first is ParagraphBlock && first.heading == 1 || first !is ParagraphBlock || first.runs.any { it is PictureRun }) || first is ParagraphBlock && first.runs.any { it is PictureRun && it.float?.page == true })
                 if (firstOnPage && same && !breaks && first is ParagraphBlock) first.before = first.before.coerceIn(first.size * 0.5f, first.size)
                 if (same) {
                     if (flows) last!!.blocks[last.blocks.lastIndex] = glue(last.blocks.last() as ParagraphBlock, first as ParagraphBlock) else {
@@ -237,7 +244,8 @@ internal class WordDocument(private val pages: List<PageItems>) {
         val fixed = (if (p.paper != null && p.paper != paper) listOf(paperOf(p, p.paper)) else emptyList()) + p.fixed.map { PictureRun(it.picture, it.box.width, it.box.height, Float2(it.box.x0, it.box.y0, behind = true, page = true)) }
         if (fixed.isEmpty()) return blocks
         val first = blocks.first()
-        if (first is ParagraphBlock) {
+        // At the top of a page some programs leave out the space above a paragraph, so on slides a low line comes first.
+        if (first is ParagraphBlock && !p.slide) {
             first.runs = fixed + first.runs
             return blocks
         }

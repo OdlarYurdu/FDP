@@ -1092,7 +1092,7 @@ class ReaderModel(
     /** Makes a Word document out of this one and hands it to [then], which owns it from there on. */
     fun toWord(then: (File) -> Unit) = longTask(R.string.busy_word, cancellable = true) {
         val folder = files.newWorkFile("pictures")
-        WordExport(folder).use { export ->
+        WordExport(folder, slides = doc.isSlides).use { export ->
             for (page in 0 until pageCount) {
                 engine { export.add(this, page) }
                 busy = busy?.let { Busy(it.label, (page + 1f) / pageCount, it.cancel) }

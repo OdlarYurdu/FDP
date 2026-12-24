@@ -52,7 +52,7 @@ internal class DocxWriter(private val content: WordContent, private val title: S
             put("docProps/core.xml", """<cp:coreProperties xmlns:cp="$PACKAGE/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${escape(title)}</dc:title><dc:creator></dc:creator></cp:coreProperties>""")
             put("word/document.xml", document.xml.toString())
             put("word/styles.xml", styles())
-            put("word/settings.xml", """<w:settings $NAMESPACES><w:zoom w:percent="100"/>${if (content.hyphenate) "<w:autoHyphenation/>" else ""}<w:defaultTabStop w:val="720"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""")
+            put("word/settings.xml", """<w:settings $NAMESPACES><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/>${if (content.hyphenate) "<w:autoHyphenation/>" else ""}<w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""")
             put("word/numbering.xml", """<w:numbering $NAMESPACES>$lists$instances</w:numbering>""")
             val fixed = StringBuilder()
             listOf("styles", "settings", "numbering").forEach { fixed.append("""<Relationship Id="r_$it" Type="$OFFICE/relationships/$it" Target="$it.xml"/>""") }
@@ -120,11 +120,11 @@ internal class DocxWriter(private val content: WordContent, private val title: S
                     columnBreak = false
                 }
                 is TableBlock -> {
-                    if (columnBreak) spacer(columnBreak = true)
+                    if (columnBreak) spacer(columnBreak = true) else if (i == 0 && b.before > 1f) spacer(b.before)
                     columnBreak = false
                     table(b)
                     // Tables that touch would become one, and a cell or a section has to end with a paragraph.
-                    if (next is TableBlock || last && end) spacer(properties = if (last) properties else null)
+                    if (next is TableBlock || last && end) spacer((next as? TableBlock)?.before ?: 0f, properties = if (last) properties else null)
                 }
             }
         }
@@ -133,13 +133,14 @@ internal class DocxWriter(private val content: WordContent, private val title: S
 
     /** The name above a picture or a table, and a picture with the text below it, must not end up on two pages. */
     private fun belongs(b: ParagraphBlock, next: Block?): Boolean {
+        if (b.exact) return false
         fun pictures(p: ParagraphBlock) = p.runs.any { it is PictureRun && it.float == null && it.drop == 0f } && p.text.isBlank()
         if (next is TableBlock) return b.lineCount < 4 && !pictures(b)
         return next is ParagraphBlock && !next.startsPage && (pictures(b) && next.lineCount < 6 || b.lineCount == 1 && !pictures(b) && pictures(next))
     }
 
-    private fun spacer(columnBreak: Boolean = false, properties: String? = null) {
-        part.xml.append("""<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr>${properties.orEmpty()}</w:pPr>${if (columnBreak) "<w:r><w:br w:type=\"column\"/></w:r>" else ""}</w:p>""")
+    private fun spacer(height: Float = 0f, columnBreak: Boolean = false, properties: String? = null) {
+        part.xml.append("""<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${twips(height.coerceIn(1f, 500f))}" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr>${properties.orEmpty()}</w:pPr>${if (columnBreak) "<w:r><w:br w:type=\"column\"/></w:r>" else ""}</w:p>""")
     }
 
     // ---- Paragraphs ---------------------------------------------------------------------------
@@ -160,11 +161,11 @@ internal class DocxWriter(private val content: WordContent, private val title: S
             tabs.forEach { x.append("""<w:tab w:val="${if (it.align == Align.RIGHT) "right" else "left"}"${if (it.dots) " w:leader=\"dot\"" else ""} w:pos="${twips(it.at)}"/>""") }
             x.append("</w:tabs>")
         }
-        x.append("<w:spacing w:before=\"${twips(p.before.coerceAtMost(500f) * 0.94f)}\" w:after=\"${twips(after.coerceAtMost(500f))}\"")
+        x.append("<w:spacing w:before=\"${twips(p.before.coerceAtMost(500f) * (if (p.exact) 1f else 0.94f))}\" w:after=\"${twips(after.coerceAtMost(500f))}\"")
         val text = p.runs.filterIsInstance<TextRun>().maxByOrNull { it.text.length }?.look
         if (p.leading != null && text != null && p.runs.none { it is PictureRun && it.float == null && it.drop == 0f }) {
             // Slightly closer than printed, as other fonts and missing hyphens can make a page a line longer.
-            val multiple = 0.985f * p.leading / (p.size * FontNames.lineHeight(text.look.font))
+            val multiple = (if (p.exact) 1f else 0.985f) * p.leading / (p.size * FontNames.lineHeight(text.look.font))
             x.append(""" w:line="${((if (abs(multiple - 1) < 0.04f) 1f else multiple.coerceIn(0.75f, 3f)) * 240).roundToInt()}" w:lineRule="auto"""")
         } else x.append(""" w:line="240" w:lineRule="auto"""")
         x.append("/>")
@@ -173,7 +174,7 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         if (left != 0 || first != 0 || p.right > 0 || p.mark != null) x.append("""<w:ind w:left="$left" w:right="${twips(p.right)}" ${if (first < 0) "w:hanging=\"${-first}\"" else "w:firstLine=\"$first\""}/>""")
         val align = when (p.align) { Align.LEFT -> null; Align.CENTER -> "center"; Align.RIGHT -> "right"; Align.JUSTIFY -> "both" }
         align?.let { x.append("""<w:jc w:val="$it"/>""") }
-        if (p.runs.isEmpty()) x.append("""<w:rPr><w:sz w:val="${(p.size * 2).roundToInt().coerceAtLeast(2)}"/></w:rPr>""")
+        if (p.runs.all { it is PictureRun && it.float != null }) x.append("""<w:rPr><w:sz w:val="${(p.size * 2).roundToInt().coerceAtLeast(2)}"/></w:rPr>""")
         properties?.let(x::append)
         x.append("</w:pPr>")
         if (columnBreak) x.append("<w:r><w:br w:type=\"column\"/></w:r>")

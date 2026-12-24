@@ -42,7 +42,10 @@ class SourceChar(
 }
 
 /** A line or area drawn on the page. [rectangle] is false for everything slanted or curved. */
-class SourceVector(val box: PRect, val color: Int, val stroked: Boolean, val rectangle: Boolean, val gradient: Boolean = false)
+class SourceVector(val box: PRect, val color: Int, val stroked: Boolean, val rectangle: Boolean, val gradient: Boolean = false,
+    /** The whole frame when this is a part of one with round corners. */
+    val frame: PRect? = null,
+)
 
 /** A picture on the page. [load] is called at most once, while the page is being read. */
 class SourceImage(val box: PRect, val load: () -> Picture?)
@@ -50,7 +53,7 @@ class SourceImage(val box: PRect, val load: () -> Picture?)
 class SourceLink(val box: PRect, val uri: String)
 
 /** An encoded picture; [type] is png or jpeg. It waits in [file] when there is one, to save memory. */
-class Picture(bytes: ByteArray, val type: String, private val file: File? = null) {
+class Picture(bytes: ByteArray, val type: String, private val file: File? = null, /** The same for equal pictures. */ val id: String = "") {
     private val kept = if (file == null) bytes else null
     val bytes: ByteArray get() = kept ?: file!!.readBytes()
 
@@ -74,6 +77,10 @@ class SourcePage(
     val scanned: Boolean = false,
     /** Draws a part of the page as a picture. */
     val render: (PRect) -> Picture? = { null },
+    /** The same without the text. */
+    val picture: (PRect) -> Picture? = render,
     /** Draws only the colours a part of the page has as its background. */
     val ground: (PRect) -> Picture? = { null },
+    /** Only for a slide: draws it without its text, but with the text in the first areas and without the tables in the second. */
+    val backdrop: ((List<PRect>, List<PRect>) -> Picture?)? = null,
 )

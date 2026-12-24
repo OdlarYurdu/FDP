@@ -30,12 +30,15 @@ internal class PageItems(
     val fixed: List<PictureItem> = emptyList(),
     /** Color of the paper, when it is not white. */
     val paper: Int? = null,
+    /** A slide: everything keeps its place, and nothing goes on on the next one. */
+    val slide: Boolean = false,
 )
 
 /** Tells tables, drawings, pictures and running text of a page apart. */
 internal object PageReader {
 
     fun read(page: SourcePage): PageItems {
+        page.backdrop?.let { return slide(page, it) }
         val found = Rules.sort(page)
         val area = page.width * page.height
         val printed = FormulaFinder.tidy(FormulaFinder.joinAccents(page.lines))
@@ -72,7 +75,7 @@ internal object PageReader {
             // The picture of a scanned page would only repeat the recognized text.
             if (background && page.scanned) continue
             val drawnOver = !background && letters in 1..250
-            val picture = (if (group.size == 1 && !drawnOver && box == group[0].box) group[0].load() else null) ?: (if (background) null else page.render(box)) ?: continue
+            val picture = (if (group.size == 1 && !drawnOver && box == group[0].box) group[0].load() else null) ?: (if (background || letters > 0 && !drawnOver) page.picture(box) else page.render(box)) ?: continue
             if (drawnOver) remaining = remaining - over.toSet()
             if (background || letters > 0 && !drawnOver) fixed += PictureItem(box, picture) else pictures += PictureItem(box, picture)
         }
@@ -131,6 +134,55 @@ internal object PageReader {
         items += lines(found, page, grids, drawings + formulas.items.map { it.box.inset(-1f) }, remaining)
         val paper = found.fills.lastOrNull { it.box.width > page.width * 0.93f && it.box.height > page.height * 0.93f }?.color?.takeIf { !Rules.isWhite(it) }
         return PageItems(page.width, page.height, items.sortedBy { it.box.y0 }, found.fills.filter { it !in grounds }, page.links, fixed, paper)
+    }
+
+    /** The text and the tables of a slide over a picture of everything else. */
+    private fun slide(page: SourcePage, backdrop: (List<PRect>, List<PRect>) -> Picture?): PageItems {
+        val found = Rules.sort(page)
+        val printed = FormulaFinder.tidy(FormulaFinder.joinAccents(page.lines))
+        fun segments(of: List<List<SourceChar>>) = rows(of).flatMap(::split)
+        val all = segments(printed)
+        val grids = Rules.grids(found, page) { false }
+        fun Grid.filled() = cells.count { c -> val b = PRect(xs[c.column], ys[c.row], xs[c.column + c.columns], ys[c.row + c.rows]); all.any { b.contains(it.box.centerX, it.box.centerY) } }
+        // Most cells of a table have text. Between the lines of a chart there is hardly any.
+        val real = grids.filter { it.cells.size > 3 && it.filled() * 3 > it.cells.size && !Rules.isChart(it, found, page) }
+        val charts = grids.filter { it.cells.size > 3 && it !in real }.map { it.box } + axes(found, all) + drawings(page, all).filter { d -> isDiagram(d, all) && real.none { it.box.intersects(d) } }
+        // Words of charts, formulas and text that is turned to the side stay in the picture.
+        val formulas = FormulaFinder.displays(printed, found, emptyList(), emptyList(), ::segments)
+        val keep = merge(charts.map { withLabels(it, all) }) + (formulas.items.map { it.box } + formulas.pictures).map { it.inset(-3f) } + page.turned.map { it.inset(-1f) }
+        val tables = real.filter { g -> keep.none { it.intersects(g.box) } }
+        // Lines under words are written with them.
+        val lines = found.horizontal.filter { r -> all.any { belongs(r, it) && r.from > it.x0 - 2 && r.to < it.x1 + 2 } }
+        val items = ArrayList<Item>()
+        val texts = tables.associateWith { LinkedHashMap<GridCell, MutableList<Segment>>() }
+        for (s in all.map { mark(it, lines) }) {
+            if (keep.any { it.contains(s.box.centerX, s.box.centerY) }) continue
+            val table = tables.firstOrNull { it.box.contains(s.box.centerX, s.box.centerY) }
+            if (table == null) items += TextItem(s)
+            // A printed line can run through several cells.
+            else s.chars.groupBy { table.cellAt(it.centerX, it.centerY) ?: table.cellAt(s.box.centerX, s.box.centerY) }.forEach { (cell, part) ->
+                if (cell != null && part.any { it.c > 32 }) texts.getValue(table).getOrPut(cell) { ArrayList() } += Segment(part.dropWhile { it.c <= 32 }.dropLastWhile { it.c <= 32 })
+            }
+        }
+        tables.forEach { items += GridItem(it, texts.getValue(it), emptyMap()) }
+        val ground = backdrop(keep, tables.map { it.box } + lines.map { PRect(it.from, it.at, it.to, it.at) })?.let { listOf(PictureItem(PRect(0f, 0f, page.width, page.height), it)) }.orEmpty()
+        val inTables = found.fills.filter { f -> tables.any { it.box.contains(f.box.centerX, f.box.centerY) } }
+        return PageItems(page.width, page.height, items.sortedBy { it.box.y0 }, inTables, page.links, ground, slide = true)
+    }
+
+    /** Charts show in the lines behind them: several of equal length above each other, with a number or a name at most of them. */
+    private fun axes(found: Rules.Found, text: List<Segment>): List<PRect> = (
+        found.horizontal.filter { it.length > 60f }.groupBy { (it.to / 4).toInt() to (it.from / 4).toInt() }.values.filter { h -> h.size >= 4 && h.count { r -> text.any { it.visible.size < 24 && abs(it.box.centerY - r.at) < it.size && (it.x1 < r.from + 2 && it.x1 > r.from - it.size * 3 || it.x0 > r.to - 2 && it.x0 < r.to + it.size * 3) } } * 3 > h.size * 2 }
+            .map { h -> PRect(h.minOf { it.from }, h.minOf { it.at }, h.maxOf { it.to }, h.maxOf { it.at }) } +
+            found.vertical.filter { it.length > 60f }.groupBy { (it.to / 4).toInt() to (it.from / 4).toInt() }.values.filter { v -> v.size >= 4 && v.count { r -> text.any { it.visible.size < 24 && abs(it.box.centerX - r.at) < it.size && it.base > r.to && it.base < r.to + it.size * 3 } } * 3 > v.size * 2 }
+                .map { v -> PRect(v.minOf { it.at }, v.minOf { it.from }, v.maxOf { it.at }, v.maxOf { it.to }) }
+        )
+
+    /** Whether the words in a drawing are only its labels: short, and spread over it. */
+    private fun isDiagram(d: PRect, text: List<Segment>): Boolean {
+        val inside = text.filter { d.contains(it.box.centerX, it.box.centerY) }
+        if (inside.size < 5 || inside.any { it.visible.size > 24 }) return false
+        return inside.map { (it.x0 / 12).toInt() }.distinct().size >= 4 && inside.map { (it.base / 12).toInt() }.distinct().size >= 3
     }
 
     private fun PRect.contains(x: Float, y: Float) = x in x0..x1 && y in y0..y1

@@ -50,7 +50,7 @@ class ParagraphBlock(
     /** Distance of the baselines in points, or null for a single line. */
     val leading: Float? = null,
     val size: Float = 11f,
-    val tabs: List<TabStop> = emptyList(),
+    var tabs: List<TabStop> = emptyList(),
     val background: Int? = null,
     val mark: ListMark? = null,
     /** The last line fills the column, so that the text may go on in the next column or on the next page. */
@@ -62,6 +62,8 @@ class ParagraphBlock(
     var pageBreak = false
     /** Stood at the top of a page of the original. */
     var startsPage = false
+    /** The spaces are kept as printed instead of a little narrower, because nothing can move to the next page. */
+    var exact = false
     val text get() = runs.joinToString("") { if (it is TextRun) it.text else if (it is TabRun) "\t" else "" }
 }
 
@@ -71,7 +73,7 @@ class Line(val color: Int, val gap: Float, val thick: Float)
 class Cell(val row: Int, val column: Int, val rows: Int, val columns: Int, val blocks: List<Block>, val background: Int?, val borders: Borders, val middle: Boolean)
 class Borders(val top: Int?, val bottom: Int?, val left: Int?, val right: Int?)
 
-class TableBlock(val left: Float, val columns: List<Float>, val rows: List<Float>, val cells: List<Cell>, var before: Float = 0f, val margin: Float = 4f) : Block
+class TableBlock(var left: Float, val columns: List<Float>, val rows: List<Float>, val cells: List<Cell>, var before: Float = 0f, val margin: Float = 4f) : Block
 
 /** A strip of the page: one column over the whole width, or several next to each other. */
 class Band(val columns: List<ColumnBlocks>)

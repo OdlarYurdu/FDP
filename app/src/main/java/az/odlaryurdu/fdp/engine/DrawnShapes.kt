@@ -43,9 +43,20 @@ internal class DrawnShapes : QuietDevice() {
         return r.takeIf { it.x1 >= it.x0 && it.y1 >= it.y0 && (it.width > 0.01f || it.height > 0.01f) }
     }
 
-    private fun add(box: PRect, color: Int, stroked: Boolean, rectangle: Boolean) {
-        visible(box)?.let { vectors += SourceVector(it, color, stroked, rectangle) }
+    private fun add(box: PRect, color: Int, stroked: Boolean, rectangle: Boolean, frame: PRect? = null) {
+        visible(box)?.let { vectors += SourceVector(it, color, stroked, rectangle, frame = frame) }
     }
+
+    /** Pictures that are cut off, with the part of them that is seen. */
+    val cropped = ArrayList<Pair<PRect, PRect>>()
+
+    override fun fillImage(image: Image?, ctm: Matrix?, alpha: Float, cp: Int) {
+        val box = areaOf(ctm ?: return)
+        val seen = visible(box) ?: PRect(box.x0, box.y0, box.x0, box.y0)
+        if (seen.width < box.width - 2 || seen.height < box.height - 2) cropped += box to seen
+    }
+
+    private fun areaOf(m: Matrix) = PRect.bounding(listOf(0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f).map { (u, v) -> PPoint(u * m.a + v * m.c + m.e, u * m.b + v * m.d + m.f) })
 
     // ---- Paths --------------------------------------------------------------------------------
 
@@ -96,6 +107,15 @@ internal class DrawnShapes : QuietDevice() {
         return all.filter { it.isNotEmpty() }
     }
 
+    /** Whether a figure is a rectangle but for its round corners. */
+    private fun isFrame(figure: List<Piece>, box: PRect): Boolean {
+        val most = min(box.width, box.height) * 0.4f
+        return figure.size in 5..13 && figure.count { it.curved } in 1..8 && figure.all { p ->
+            if (p.curved) p.box.width < most && p.box.height < most && (p.box.x0 - box.x0 < most * 0.1f || box.x1 - p.box.x1 < most * 0.1f) && (p.box.y0 - box.y0 < most * 0.1f || box.y1 - p.box.y1 < most * 0.1f)
+            else abs(p.x0 - p.x1) < 0.05f && min(abs(p.x0 - box.x0), abs(p.x0 - box.x1)) < 0.1f || abs(p.y0 - p.y1) < 0.05f && min(abs(p.y0 - box.y0), abs(p.y0 - box.y1)) < 0.1f
+        }
+    }
+
     override fun fillPath(path: Path, evenOdd: Boolean, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
         if (masks > 0 || alpha < 0.02f) return
         val pure = colorOf(cs, color)
@@ -104,7 +124,7 @@ internal class DrawnShapes : QuietDevice() {
             val rgb = (alpha * (groups.lastOrNull() ?: 1f)).let { a -> if (a > 0.98f) pure else over(pure, a, box) }
             // All corners of a rectangle are corners of the box around it.
             val rectangle = figure.all { p -> p.level && (abs(p.x1 - box.x0) < 0.05f || abs(p.x1 - box.x1) < 0.05f) && (abs(p.y1 - box.y0) < 0.05f || abs(p.y1 - box.y1) < 0.05f) }
-            add(box, rgb, stroked = false, rectangle = rectangle)
+            add(box, rgb, stroked = false, rectangle = rectangle, frame = if (!rectangle && isFrame(figure, box)) box else null)
         }
     }
 
@@ -118,9 +138,13 @@ internal class DrawnShapes : QuietDevice() {
         if (masks > 0 || alpha < 0.02f) return
         val rgb = colorOf(cs, color)
         val half = max(0.2f, stroke.lineWidth * sqrt(abs(ctm.a * ctm.d - ctm.b * ctm.c))) / 2
-        for (figure in figures(path, ctm, close = false)) for (p in figure) {
-            val upright = abs(p.x0 - p.x1) < abs(p.y0 - p.y1)
-            add(if (!p.level) p.box.inset(-half) else if (upright) PRect(p.box.x0 - half, p.box.y0, p.box.x1 + half, p.box.y1) else PRect(p.box.x0, p.box.y0 - half, p.box.x1, p.box.y1 + half), rgb, stroked = true, rectangle = p.level)
+        for (figure in figures(path, ctm, close = false)) {
+            val box = figure.map { it.box }.reduce(PRect::union)
+            val frame = if (figure.any { it.curved } && isFrame(figure, box)) box else null
+            for (p in figure) {
+                val upright = abs(p.x0 - p.x1) < abs(p.y0 - p.y1)
+                add(if (!p.level) p.box.inset(-half) else if (upright) PRect(p.box.x0 - half, p.box.y0, p.box.x1 + half, p.box.y1) else PRect(p.box.x0, p.box.y0 - half, p.box.x1, p.box.y1 + half), rgb, stroked = true, rectangle = p.level, frame = frame)
+            }
         }
     }
 
@@ -131,7 +155,7 @@ internal class DrawnShapes : QuietDevice() {
     /** Some programs print a line as a picture of nothing but ink that is stretched to its length. */
     override fun fillImageMask(image: Image?, ctm: Matrix?, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
         if (masks > 0 || alpha < 0.02f || ctm == null || image == null || image.width.toLong() * image.height > SMALL) return
-        val box = PRect.bounding(listOf(0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f).map { (u, v) -> PPoint(u * ctm.a + v * ctm.c + ctm.e, u * ctm.b + v * ctm.d + ctm.f) })
+        val box = areaOf(ctm)
         if (min(box.width, box.height) < LINE && max(box.width, box.height) > min(box.width, box.height) * 3) add(box, colorOf(cs, color), stroked = false, rectangle = true)
     }
 
