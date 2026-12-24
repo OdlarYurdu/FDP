@@ -26,7 +26,7 @@ class ContentStreamTest {
     /** What is written into a part with a text of its own would never be read again. */
     @Test fun textStaysOutOfPartsThatAreReadAsSomethingElse() {
         val stream = "BT /F1 12 Tf 1 0 0 1 50 700 Tm (before) Tj /Span <</ActualText <FEFF0009>>> BDC ( ) Tj EMC ET"
-        assertEquals("/Span <</ActualText <FEFF0009>>> BDC ( ) Tj EMC ET", rest(stream, null))
+        assertEquals("ET", rest(stream, null))
         val within = "/Span <</ActualText (x)>> BDC BT /F1 12 Tf 1 0 0 1 50 700 Tm (before) Tj ET EMC\n$after"
         assertEquals(after.trim(), rest(within, null))
         // Other marks do no harm.

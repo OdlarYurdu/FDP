@@ -592,7 +592,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
             // One line tells nothing about its column, so it may grow to where the page's text ends.
             val left = lines.minOfOrNull { it.left } ?: first.left
             val right = lines.maxOfOrNull { it.right } ?: own
-            val centered = abs((first.left + own) - (left + right)) < first.size && first.left - left > first.size * 2
+            // The cells of a table can be in the middle by chance, but they are not alone at their height.
+            val alone = lines.none { it !== first && it.rect.y0 < first.baseline && it.rect.y1 > first.baseline - first.size * 0.5f }
+            val centered = alone && abs((first.left + own) - (left + right)) < first.size && first.left - left > first.size * 2
             return if (centered) Column(left, right, Align.CENTER) else Column(first.left, maxOf(own, right, session.pageSize(page).run { x1 - (left - x0) }), Align.LEFT)
         }
         val align = alignment(block)
