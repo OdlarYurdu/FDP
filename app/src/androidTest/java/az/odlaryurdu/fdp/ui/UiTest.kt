@@ -168,6 +168,8 @@ class UiTest {
         while (true) {
             val key = device.findObject(By.text(label)) ?: device.findObject(By.desc(label))
             if (key != null) try {
+                // Right after a panel has changed, older web views tell places where its keys do not stand.
+                if (press) device.waitForIdle(1500)
                 return if (press) settled(key).click() else Unit
             } catch (_: StaleObjectException) {
                 // The page was drawn anew in the meantime: the key is looked for again.
