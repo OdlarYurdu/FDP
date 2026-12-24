@@ -180,7 +180,7 @@
     <string name="math_symbols">Math symbols</string>
     <string name="mode_comfort">Eye comfort</string>
     <string name="mode_contrast">Contrast</string>
-    <string name="mode_invert">Inverted</string>
+    <string name="mode_oled">OLED</string>
     <string name="mode_normal">Normal</string>
     <string name="more">More</string>
     <string name="move_book">Like a book</string>

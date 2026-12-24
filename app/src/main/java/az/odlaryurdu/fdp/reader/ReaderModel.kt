@@ -234,7 +234,7 @@ class ReaderModel(
     // ---- View ---------------------------------------------------------------------------------
 
     val viewport = Viewport()
-    val renderer = PageRenderer(scope, ::revision) { session }
+    val renderer = PageRenderer(scope, ::revision, { settings.colorMode.isDark }) { session }
     val pageInfo = mutableStateMapOf<Int, PageInfo>()
     private var crops: List<PRect> = emptyList()
 
@@ -407,7 +407,7 @@ class ReaderModel(
             withContext(Dispatchers.IO) { files.thumbnail(uri.toString()).delete() }
             return@launch
         }
-        val image = renderer.thumbnail(0, THUMB_WIDTH) ?: return@launch
+        val image = renderer.thumbnail(0, THUMB_WIDTH, oled = false) ?: return@launch
         withContext(Dispatchers.IO) { runCatching { files.saveThumbnail(uri.toString(), image.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)) } }
     }
 
@@ -789,7 +789,8 @@ class ReaderModel(
         val area = a.rect.inset(-4f - 3 * (a.borderWidth ?: 0f))
         val fine = minOf(scale, sqrt(MAX_PICTURE / (area.width * area.height)))
         scope.launch {
-            engine { runCatching { PageRenderer.drawMark(this, a.id, area, fine) }.getOrNull() }?.let { onPicture(MarkPicture(it.asImageBitmap(), area, a.rect)) }
+            val oled = settings.colorMode.isDark
+            engine { runCatching { PageRenderer.drawMark(this, a.id, area, fine, oled) }.getOrNull() }?.let { onPicture(MarkPicture(it.asImageBitmap(), area, a.rect)) }
         }
     }
 

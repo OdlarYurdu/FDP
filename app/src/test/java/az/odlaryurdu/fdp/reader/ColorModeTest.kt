@@ -29,12 +29,12 @@ class ColorModeTest {
         assertEquals(listOf(255, 255, 255), mode.shows(240, 240, 240))
     }
 
-    @Test fun invertedIsTheOpposite() {
-        assertEquals(listOf(255, 155, 0), ColorMode.INVERT.shows(0, 100, 255))
+    @Test fun oledPagesAreDrawnInTheirColors() {
+        assertNull("a filter would change pictures too", ColorMode.OLED.matrix(1f))
         assertNull(ColorMode.NORMAL.matrix(1f))
     }
 
     @Test fun formerModesHaveASuccessor() {
-        for (name in listOf("PAPER", "SEPIA", "NIGHT", "BLACK")) assertTrue(name, name in ColorMode.FORMER && ColorMode.entries.none { it.name == name })
+        for (name in listOf("PAPER", "SEPIA", "NIGHT", "BLACK", "INVERT")) assertTrue(name, name in ColorMode.FORMER && ColorMode.entries.none { it.name == name })
     }
 }

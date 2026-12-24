@@ -104,7 +104,7 @@ fun readingScheme(settings: Settings): ColorScheme {
     val mode = settings.colorMode
     val comfort = if (mode == ColorMode.COMFORT) settings.comfort else 0f
     return remember(scheme, mode, comfort) {
-        if (mode == ColorMode.COMFORT) scheme.warmed(comfort) else if (mode.isDark && !scheme.isDark) schemeOf(context, settings, dark = true) else scheme
+        if (mode == ColorMode.COMFORT) scheme.warmed(comfort) else if (mode.isDark) (if (scheme.isDark) scheme else schemeOf(context, settings, dark = true)).onBlack() else scheme
     }
 }
 

@@ -147,18 +147,21 @@ class PdfSession private constructor(
     /** Call after changing a page: rebuilds appearances and forgets the extracted text. */
     internal fun pageChanged(index: Int) {
         (page(index) as? PDFPage)?.update()
+        oledCache.remove(index)
         textCache.remove(index)?.destroy()
     }
 
     /** Call after changing page contents or resources directly: MuPDF has to read the page again. */
     internal fun reloadPage(index: Int) {
         pageCache.remove(index)?.destroy()
+        oledCache.remove(index)
         textCache.remove(index)?.destroy()
     }
 
     internal fun dropCaches() {
         pageCache.values.forEach { it.destroy() }
         pageCache.clear()
+        oledCache.clear()
         textCache.values.forEach { it.destroy() }
         textCache.clear()
     }
@@ -189,10 +192,24 @@ class PdfSession private constructor(
         return if (Math.floorMod(rotate, 180) == 90) PRect(0f, 0f, h, w) else PRect(0f, 0f, w, h)
     }
 
-    /** Draws a page, its annotations and form fields. Abort through [cookie] from another thread. */
-    fun draw(index: Int, device: Device, scale: Float, cookie: Cookie?) {
-        page(index).run(device, Matrix(scale, scale), cookie)
+    /**
+     * Draws a page, its annotations and form fields. Abort through [cookie] from another thread.
+     * @param oled for black paper: draws in colours that suit it, and pictures as they are
+     */
+    fun draw(index: Int, device: Device, scale: Float, cookie: Cookie?, oled: Boolean = false) {
+        if (oled) onBlack(index, device, scale) { page(index).run(it, Matrix(scale, scale), cookie) } else page(index).run(device, Matrix(scale, scale), cookie)
     }
+
+    /** Lets [draw] use colours for black paper on [device]. */
+    internal fun onBlack(index: Int, device: Device, scale: Float, draw: (Device) -> Unit) {
+        val known = oledCache.getOrPut(index) { OledDevice.Known(quietly(OledDevice.Lights()) { page(index).run(it, Matrix(), null); it.found }) }
+        val size = pageSize(index)
+        quietly(OledDevice(device, known, PRect(size.x0 * scale, size.y0 * scale, size.x1 * scale, size.y1 * scale), scale), draw)
+    }
+
+    private val oledCache = HashMap<Int, OledDevice.Known>()
+
+    private inline fun <D : Device, T> quietly(device: D, block: (D) -> T): T = try { block(device) } finally { device.destroy() }
 
     /**
      * Bounding box of what is printed on the page, used to trim the margins; null for an empty page.

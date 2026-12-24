@@ -322,8 +322,9 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     }
 
     /** Draws only this annotation, as large as the page is with [scale]. */
-    internal fun draw(id: AnnotId, device: Device, scale: Float) {
-        find(session.pdfPage(id.page), id)?.run(device, Matrix(scale, scale), null)
+    internal fun draw(id: AnnotId, device: Device, scale: Float, oled: Boolean) {
+        val a = find(session.pdfPage(id.page), id) ?: return
+        if (oled) session.onBlack(id.page, device, scale) { a.run(it, Matrix(scale, scale), null) } else a.run(device, Matrix(scale, scale), null)
     }
 
     /** Where an annotation and its points are, as one sees it. */

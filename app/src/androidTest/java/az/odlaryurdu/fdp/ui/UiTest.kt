@@ -308,10 +308,10 @@ class UiTest {
 
         tap(R.string.bar_view)
         shot("05-view")
-        tap(R.string.mode_invert)
+        tap(R.string.mode_oled)
         device.pressBack()
-        assertEquals(ColorMode.INVERT, onMain { app.settings.colorMode })
-        shot("06-inverted")
+        assertEquals(ColorMode.OLED, onMain { app.settings.colorMode })
+        shot("06-oled")
         onMain { app.settings.colorMode = ColorMode.NORMAL }
 
         press(R.string.search)
@@ -564,7 +564,7 @@ class UiTest {
             for (flow in listOf(PageFlow.SINGLE, PageFlow.FACING)) {
                 goTo(0)
                 set(flow)
-                onMain { app.settings.colorMode = if (flow == PageFlow.SINGLE) ColorMode.NORMAL else ColorMode.INVERT }
+                onMain { app.settings.colorMode = if (flow == PageFlow.SINGLE) ColorMode.NORMAL else ColorMode.OLED }
                 val rows = onMain { vp.layout.rows.size }
                 for (i in 1 until rows) {
                     sweep(0.9f, 0.3f, 0.1f + 0.8f * i / rows, rest = 0)

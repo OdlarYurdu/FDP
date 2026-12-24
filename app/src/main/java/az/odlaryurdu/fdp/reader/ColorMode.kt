@@ -5,22 +5,24 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import kotlin.math.pow
 
-/** Colours for reading, applied while drawing: the document itself never changes. */
+/** Colours for reading. The document itself never changes. */
 enum class ColorMode {
     NORMAL,
 
     /** Holds blue light back, by as much as the user likes. */
     COMFORT,
-    INVERT,
+
+    /** Black paper and white letters. Pictures stay as they are, so pages are drawn for this mode and need no filter. */
+    OLED,
 
     /** Everything that is printed turns black. */
     HIGH_CONTRAST;
 
-    val isDark get() = this == INVERT
+    val isDark get() = this == OLED
 
     /** @param comfort the share of the blue light that is held back, from 0 to 1 */
     fun paper(comfort: Float): Color = when (this) {
-        INVERT -> Color.Black
+        OLED -> Color.Black
         COMFORT -> warmth(comfort)
         else -> Color.White
     }
@@ -28,9 +30,8 @@ enum class ColorMode {
     fun filter(comfort: Float): ColorFilter? = matrix(comfort)?.let(ColorFilter::colorMatrix)
 
     internal fun matrix(comfort: Float): ColorMatrix? = when (this) {
-        NORMAL -> null
+        NORMAL, OLED -> null
         COMFORT -> warmth(comfort).let { row(it.red, 0f, 0f, 0f, 0f, it.green, 0f, 0f, 0f, 0f, it.blue, 0f) }
-        INVERT -> row(-1f, 0f, 0f, 255f, 0f, -1f, 0f, 255f, 0f, 0f, -1f, 255f)
         HIGH_CONTRAST -> {
             // Up to BLACK all is black, from WHITE on all is paper: the soft edges of letters get dark too, which makes thin lines bolder.
             val k = 1 / (WHITE - BLACK)
@@ -62,7 +63,7 @@ enum class ColorMode {
         }
 
         /** What modes of earlier versions have become. */
-        val FORMER = mapOf("PAPER" to COMFORT, "SEPIA" to COMFORT, "NIGHT" to INVERT, "BLACK" to INVERT)
+        val FORMER = mapOf("PAPER" to COMFORT, "SEPIA" to COMFORT, "NIGHT" to OLED, "BLACK" to OLED, "INVERT" to OLED)
 
         private fun row(vararg v: Float) = ColorMatrix(
             floatArrayOf(v[0], v[1], v[2], 0f, v[3], v[4], v[5], v[6], 0f, v[7], v[8], v[9], v[10], 0f, v[11], 0f, 0f, 0f, 1f, 0f),

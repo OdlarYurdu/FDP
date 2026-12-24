@@ -210,11 +210,12 @@ private fun Contents(model: ReaderModel, onPicked: () -> Unit) {
 @Composable
 fun PageThumbnail(model: ReaderModel, page: Int, modifier: Modifier = Modifier, selected: Boolean = false) {
     val revision = model.revision(page)
-    val image by produceState<ImageBitmap?>(model.renderer.cachedThumbnail(page), page, revision) { model.renderer.thumbnail(page, 240)?.let { value = it } }
+    val mode = model.settings.colorMode
+    val image by produceState<ImageBitmap?>(model.renderer.cachedThumbnail(page), page, revision, mode.isDark) { model.renderer.thumbnail(page, 240)?.let { value = it } }
     val size = model.pageSizes.getOrNull(page) ?: return
     val shape = RoundedCornerShape(4.dp)
     Box(
-        modifier.aspectRatio((size.width / size.height).coerceIn(0.3f, 3f)).clip(shape).background(Color.White)
+        modifier.aspectRatio((size.width / size.height).coerceIn(0.3f, 3f)).clip(shape).background(if (mode.isDark) Color.Black else Color.White)
             .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape),
     ) {
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }

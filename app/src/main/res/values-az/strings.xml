@@ -179,7 +179,7 @@
     <string name="math_symbols">Riyazi işarələr</string>
     <string name="mode_comfort">Göz qoruma</string>
     <string name="mode_contrast">Kontrast</string>
-    <string name="mode_invert">Tərsinə</string>
+    <string name="mode_oled">OLED</string>
     <string name="mode_normal">Adi</string>
     <string name="more">Daha çox</string>
     <string name="move_book">Kitab kimi</string>

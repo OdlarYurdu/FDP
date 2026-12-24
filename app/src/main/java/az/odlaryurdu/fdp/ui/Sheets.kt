@@ -128,7 +128,7 @@ private fun <T> Choice(options: List<Pair<T, Int>>, selected: T, onSelect: (T) -
 fun ColorMode.label(): Int = when (this) {
     ColorMode.NORMAL -> R.string.mode_normal
     ColorMode.COMFORT -> R.string.mode_comfort
-    ColorMode.INVERT -> R.string.mode_invert
+    ColorMode.OLED -> R.string.mode_oled
     ColorMode.HIGH_CONTRAST -> R.string.mode_contrast
 }
 
@@ -137,9 +137,12 @@ fun ViewSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stri
     val s = model.settings
     // The page that is open shows what each mode makes of it.
     val page = remember { model.currentPage }
-    val sample by produceState(model.renderer.cachedThumbnail(page), page) { if (value == null) value = model.renderer.thumbnail(page, 320) }
+    @Composable
+    fun sample(oled: Boolean) = produceState(model.renderer.cachedThumbnail(page, oled), page) { if (value == null) value = model.renderer.thumbnail(page, 320, oled) }
+    val light by sample(oled = false)
+    val black by sample(oled = true)
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).selectableGroup(), Arrangement.spacedBy(8.dp)) {
-        ColorMode.entries.forEach { m -> ModeCard(m, s.comfort, sample, m == s.colorMode, Modifier.weight(1f)) { s.colorMode = m } }
+        ColorMode.entries.forEach { m -> ModeCard(m, s.comfort, if (m.isDark) black else light, m == s.colorMode, Modifier.weight(1f)) { s.colorMode = m } }
     }
     AnimatedVisibility(s.colorMode == ColorMode.COMFORT) {
         val name = stringResource(R.string.blue_light)

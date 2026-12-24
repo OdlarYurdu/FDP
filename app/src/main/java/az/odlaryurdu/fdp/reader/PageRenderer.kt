@@ -30,8 +30,9 @@ import kotlin.math.sqrt
  * A rendered page or part of one.
  * @property area what it shows, in points
  * @property scale pixels per point
+ * @property oled whether it is drawn for black paper
  */
-class PageBitmap(val page: Int, val revision: Int, val area: PRect, val scale: Float, val image: ImageBitmap)
+class PageBitmap(val page: Int, val revision: Int, val oled: Boolean, val area: PRect, val scale: Float, val image: ImageBitmap)
 
 /**
  * Keeps bitmaps for what is on screen. Each page near the view has one [base] image that fits the
@@ -42,6 +43,7 @@ class PageBitmap(val page: Int, val revision: Int, val area: PRect, val scale: F
 class PageRenderer(
     private val scope: CoroutineScope,
     private val revision: (Int) -> Int,
+    private val isOled: () -> Boolean,
     private val session: () -> PdfSession?,
 ) {
     /** What the screen needs, most important first. Equal plans are not worth another look. */
@@ -70,7 +72,7 @@ class PageRenderer(
         @Volatile var aborted = false
     }
     private class Sharp(val page: Int, val area: PRect, val scale: Float, val store: (PageBitmap) -> Unit)
-    private class ThumbRequest(val page: Int, val width: Int, val result: CompletableDeferred<ImageBitmap?>)
+    private class ThumbRequest(val page: Int, val width: Int, val oled: Boolean, val result: CompletableDeferred<ImageBitmap?>)
 
     private var plan = Plan()
     private val thumbRequests = ArrayDeque<ThumbRequest>()
@@ -126,8 +128,11 @@ class PageRenderer(
 
     private val PageBitmap.bytes get() = image.width * image.height * 4L
 
+    /** Whether it still shows the page as it is, in the colours of now. */
+    private fun PageBitmap.isGood() = revision == revision(page) && oled == isOled()
+
     private fun lacksPreview(page: Int) = thumbKey(page).let { thumbs[it] == null && it !in failed }
-    private fun isEmpty(page: Int) = base[page] == null && lacksPreview(page)
+    private fun isEmpty(page: Int) = base[page]?.takeIf { it.oled == isOled() } == null && lacksPreview(page)
 
     fun refresh() {
         signal.trySend(Unit)
@@ -146,9 +151,9 @@ class PageRenderer(
         failed.clear()
     }
 
-    suspend fun thumbnail(page: Int, width: Int): ImageBitmap? {
-        thumbs[thumbKey(page)]?.let { return it }
-        val request = ThumbRequest(page, width, CompletableDeferred())
+    suspend fun thumbnail(page: Int, width: Int, oled: Boolean = isOled()): ImageBitmap? {
+        thumbs[thumbKey(page, oled)]?.let { return it }
+        val request = ThumbRequest(page, width, oled, CompletableDeferred())
         thumbRequests.addLast(request)
         refresh()
         try {
@@ -158,9 +163,9 @@ class PageRenderer(
         }
     }
 
-    fun cachedThumbnail(page: Int): ImageBitmap? = thumbs[thumbKey(page)]
+    fun cachedThumbnail(page: Int, oled: Boolean = isOled()): ImageBitmap? = thumbs[thumbKey(page, oled)]
 
-    private fun thumbKey(page: Int) = revision(page).toLong() shl 32 or page.toLong()
+    private fun thumbKey(page: Int, oled: Boolean = isOled()) = revision(page).toLong() shl 33 or (if (oled) 1L shl 32 else 0) or page.toLong()
 
     /** Does the most useful piece of work. Returns false when there is none. */
     private suspend fun step(): Boolean {
@@ -180,9 +185,9 @@ class PageRenderer(
         // The latest request is the one the user is looking at.
         thumbRequests.removeLastOrNull()?.let { r ->
             try {
-                if (thumbs[thumbKey(r.page)] == null) previews(listOf(r.page), r.width)
+                if (thumbs[thumbKey(r.page, r.oled)] == null) previews(listOf(r.page), r.width, r.oled)
             } finally {
-                r.result.complete(thumbs[thumbKey(r.page)])
+                r.result.complete(thumbs[thumbKey(r.page, r.oled)])
             }
             return true
         }
@@ -197,14 +202,14 @@ class PageRenderer(
     private val failed = HashSet<Long>()
 
     /** Several in one go: every return to the main thread may have to wait for a frame that is being drawn. */
-    private suspend fun previews(pages: List<Int>, width: Int = PREVIEW_WIDTH): Boolean {
-        val keys = pages.map(::thumbKey)
+    private suspend fun previews(pages: List<Int>, width: Int = PREVIEW_WIDTH, oled: Boolean = isOled()): Boolean {
+        val keys = pages.map { thumbKey(it, oled) }
         val made = working(isPreview = true) { s, job, cookie ->
             pages.map { page ->
                 val size = runCatching { s.pageSize(page) }.getOrNull() ?: return@map null
                 // Very long pages get a coarser preview.
                 val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
-                if (job.aborted) null else picture(s, job, page, size, scale, cookie)
+                if (job.aborted) null else picture(s, job, page, size, scale, cookie, oled)
             }
         } ?: return true
         keys.forEachIndexed { i, key ->
@@ -218,7 +223,7 @@ class PageRenderer(
     private fun baseJob(w: Want): Sharp? {
         val scale = min(w.fitScale, sqrt(MAX_BASE_PIXELS / (w.crop.width * w.crop.height)))
         val have = base[w.page]
-        if (have != null && have.revision == revision(w.page) && have.area == w.crop && abs(have.scale / scale - 1) < 0.02f) return null
+        if (have != null && have.isGood() && have.area == w.crop && abs(have.scale / scale - 1) < 0.02f) return null
         return Sharp(w.page, w.crop, scale) { base[w.page] = it }
     }
 
@@ -229,7 +234,7 @@ class PageRenderer(
             if (have != null) detail.remove(w.page)
             return null
         }
-        if (have != null && have.revision == revision(w.page) && abs(have.scale / w.scale - 1) < 0.02f && have.area.covers(part)) return null
+        if (have != null && have.isGood() && abs(have.scale / w.scale - 1) < 0.02f && have.area.covers(part)) return null
         // A little more than is visible, so that small movements stay sharp.
         val margin = min(part.width, part.height) * 0.2f
         val c = w.crop
@@ -241,8 +246,9 @@ class PageRenderer(
 
     private suspend fun render(want: Sharp): Boolean {
         val rev = revision(want.page)
-        val bitmap = working(want.page) { s, job, cookie -> picture(s, job, want.page, want.area, want.scale, cookie) }
-        if (bitmap != null) want.store(PageBitmap(want.page, rev, want.area, want.scale, bitmap.asImageBitmap()))
+        val oled = isOled()
+        val bitmap = working(want.page) { s, job, cookie -> picture(s, job, want.page, want.area, want.scale, cookie, oled) }
+        if (bitmap != null) want.store(PageBitmap(want.page, rev, oled, want.area, want.scale, bitmap.asImageBitmap()))
         return true
     }
 
@@ -263,8 +269,8 @@ class PageRenderer(
     }
 
     /** Hands the picture to the GPU here and not while the next frame is being drawn. */
-    private fun picture(s: PdfSession, job: Job, page: Int, area: PRect, scale: Float, cookie: Cookie): Bitmap? {
-        val drawn = draw(s, page, area, scale, cookie, scratch).also { scratch = it }
+    private fun picture(s: PdfSession, job: Job, page: Int, area: PRect, scale: Float, cookie: Cookie, oled: Boolean): Bitmap? {
+        val drawn = draw(s, page, area, scale, cookie, scratch, oled).also { scratch = it }
         if (job.aborted) return null
         return runCatching { drawn.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: drawn.copy(Bitmap.Config.ARGB_8888, false)
     }
@@ -285,21 +291,21 @@ class PageRenderer(
         private const val AT_ONCE = 3
         private const val MAX_PREVIEW_PIXELS = 1_000_000f
 
-        /** Draws [area] of a page on white paper. Call on the engine thread. */
-        fun draw(session: PdfSession, page: Int, area: PRect, scale: Float, cookie: Cookie? = null, reuse: Bitmap? = null): Bitmap {
+        /** Draws [area] of a page on white paper, or on black for [oled]. Call on the engine thread. */
+        fun draw(session: PdfSession, page: Int, area: PRect, scale: Float, cookie: Cookie? = null, reuse: Bitmap? = null, oled: Boolean = false): Bitmap {
             val w = ceil(area.width * scale - 0.01f).toInt().coerceAtLeast(1)
             val h = ceil(area.height * scale - 0.01f).toInt().coerceAtLeast(1)
             val bitmap = reuse?.takeIf { it.allocationByteCount >= w * h * 4 }?.apply { reconfigure(w, h, Bitmap.Config.ARGB_8888) }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            bitmap.eraseColor(android.graphics.Color.WHITE)
-            paint(bitmap, area, scale) { session.draw(page, it, scale, cookie) }
+            bitmap.eraseColor(if (oled) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            paint(bitmap, area, scale) { session.draw(page, it, scale, cookie, oled) }
             return bitmap
         }
 
         /** Draws only an annotation, with nothing around it. Call on the engine thread. */
-        fun drawMark(session: PdfSession, id: AnnotId, area: PRect, scale: Float): Bitmap {
+        fun drawMark(session: PdfSession, id: AnnotId, area: PRect, scale: Float, oled: Boolean): Bitmap {
             val bitmap = Bitmap.createBitmap(ceil(area.width * scale).toInt().coerceAtLeast(1), ceil(area.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            paint(bitmap, area, scale, onPaper = false) { session.annotations.draw(id, it, scale) }
+            paint(bitmap, area, scale, onPaper = false) { session.annotations.draw(id, it, scale, oled) }
             return bitmap
         }
 

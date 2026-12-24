@@ -74,6 +74,7 @@ import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.AnnotInfo
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AnnotStyle
+import az.odlaryurdu.fdp.engine.OledColors
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
@@ -143,6 +144,8 @@ fun PageView(
     LaunchedEffect(model) {
         snapshotFlow { planFor(model, motion) }.collect(model.renderer::update)
     }
+    // The same pages, drawn in other colours.
+    LaunchedEffect(model) { snapshotFlow { model.settings.colorMode.isDark }.collect { model.renderer.refresh() } }
     LaunchedEffect(model) {
         // A finger that only rests on the page must not keep it blurred.
         snapshotFlow { Triple(vp.ox, vp.oy, vp.scale) }.collectLatest {
@@ -888,8 +891,9 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
     }
     within(cut, x0, y0, x1, y1) {
         val base = model.renderer.base[box.page]
+        val isGood = base?.oled == colors.mode.isDark
         if (base != null) image(base)
-        else {
+        if (!isGood) {
             model.renderer.previewCount
             val full = model.pageSizes.getOrNull(box.page)
             val preview = model.renderer.cachedThumbnail(box.page)
@@ -901,7 +905,7 @@ private fun DrawScope.drawPaper(model: ReaderModel, colors: PageColors, box: Pag
                 )
             }
         }
-        model.renderer.detail[box.page]?.let(::image)
+        model.renderer.detail[box.page]?.takeIf { it.oled == colors.mode.isDark }?.let(::image)
     }
 }
 
@@ -932,10 +936,10 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
         model.search.let { s ->
             if (s.hits.isNotEmpty()) for ((i, hit) in s.on(page)) hit.quads.forEach { fill(it, if (i == s.current) colors.currentHit else colors.hit, BlendMode.SrcOver) }
         }
-        for (m in model.pending) if (m.page == page) drawMark(m.tool, m.style, m.points, m.quads, px, ::at, ::fill)
-        if (live != null && live.page == page) drawMark(live.tool, live.style, live.points, emptyList(), px, ::at, ::fill)
+        for (m in model.pending) if (m.page == page) drawMark(m.tool, m.style, m.points, m.quads, px, colors, ::at, ::fill)
+        if (live != null && live.page == page) drawMark(live.tool, live.style, live.points, emptyList(), px, colors, ::at, ::fill)
         model.polygon?.takeIf { it.first == page }?.second?.let { points ->
-            drawMark(Tool.POLYGON, model.settings.style(Tool.POLYGON), points, emptyList(), px, ::at, ::fill, closed = false)
+            drawMark(Tool.POLYGON, model.settings.style(Tool.POLYGON), points, emptyList(), px, colors, ::at, ::fill, closed = false)
             points.forEach { drawCircle(colors.accent, 5.dp.toPx(), at(it)) }
         }
         model.selection?.takeIf { it.page == page }?.quads?.forEach { fill(it, colors.selection) }
@@ -985,14 +989,16 @@ private fun DrawScope.drawSelected(a: AnnotInfo, r: PRect, colors: PageColors) {
 
 /** Shows a mark the way the document will show it. */
 private fun DrawScope.drawMark(
-    tool: Tool, style: AnnotStyle, points: List<PPoint>, quads: List<PQuad>, px: Float,
+    tool: Tool, style: AnnotStyle, points: List<PPoint>, quads: List<PQuad>, px: Float, colors: PageColors,
     at: (PPoint) -> Offset, fill: (PQuad, Color, BlendMode) -> Unit, closed: Boolean = true,
 ) {
-    val color = Color(style.color).copy(alpha = style.opacity)
+    val oled = colors.mode.isDark
+    fun shown(rgb: Int, onBlack: (Int) -> Int) = Color((if (oled) onBlack(rgb) else rgb) or OPAQUE).copy(alpha = style.opacity)
+    val color = shown(style.color) { if (tool == Tool.HIGHLIGHT) OledColors.area(it, isPaper = false) else OledColors.line(it) }
     val stroke = Stroke((style.width * px).coerceAtLeast(1f), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val inside = style.fillColor?.let { Color(it).copy(alpha = style.opacity) }
+    val inside = style.fillColor?.let { rgb -> shown(rgb) { OledColors.area(it, isPaper = false) } }
     when (tool) {
-        Tool.HIGHLIGHT -> quads.forEach { fill(it, color, BlendMode.Multiply) }
+        Tool.HIGHLIGHT -> quads.forEach { fill(it, color, if (oled) BlendMode.Screen else BlendMode.Multiply) }
         Tool.UNDERLINE, Tool.SQUIGGLY, Tool.STRIKEOUT -> quads.forEach { q ->
             val v = if (tool == Tool.STRIKEOUT) 0.55f else 0.95f
             fun on(top: PPoint, bottom: PPoint) = at(PPoint(top.x + (bottom.x - top.x) * v, top.y + (bottom.y - top.y) * v))
@@ -1039,5 +1045,7 @@ private fun DrawScope.drawMark(
         else -> Unit
     }
 }
+
+private const val OPAQUE = 0xFF shl 24
 
 private fun box(a: Offset, b: Offset) = Rect(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))

@@ -1561,6 +1561,62 @@ class EngineTest {
         assertEquals(0, out.forms.fields(0).size)
     }
 
+    // ---- Black paper --------------------------------------------------------------------------
+
+    private fun PdfSession.oled(page: Int, scale: Float = 1f): (Int, Int) -> Int {
+        val size = pageSize(page)
+        val w = (size.width * scale).toInt()
+        val pix = Pixmap(ColorSpace.DeviceRGB, 0, 0, w, (size.height * scale).toInt(), false)
+        pix.clear(0)
+        val device = com.artifex.mupdf.fitz.DrawDevice(pix)
+        draw(page, device, scale, null, oled = true)
+        device.close()
+        val bytes = pix.samples
+        return { x, y -> (0..2).fold(0) { all, i -> all shl 8 or (bytes[(y * w + x) * 3 + i].toInt() and 0xFF) } }
+    }
+
+    @Test fun onBlackPaperLettersAreWhiteAndPicturesStay() {
+        val pdf = PDFDocument()
+        val picture = Pixmap(ColorSpace.DeviceRGB, 0, 0, 40, 40, false).apply { clear(200) }
+        val res = pdf.newDictionary().apply {
+            put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica-Bold"), Font.SIMPLE_ENCODING_LATIN)) })
+            put("XObject", pdf.newDictionary().apply { put("Im0", pdf.addImage(com.artifex.mupdf.fitz.Image(picture))) })
+        }
+        // A white page drawn as an area, a black title, the picture, a light blue box with writing, and a black bar with white writing.
+        val body = """1 1 1 rg 0 0 595 842 re f 0 g BT /F1 60 Tf 72 700 Td (IIII) Tj ET
+            q 100 0 0 100 72 500 cm /Im0 Do Q 0.8 0.9 1 rg 300 500 200 100 re f 0 g BT /F1 60 Tf 320 520 Td (II) Tj ET
+            0 g 72 300 200 100 re f 1 g BT /F1 60 Tf 90 320 Td (II) Tj ET"""
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, body))
+        val s = session(File(dir, "oled.pdf").also { pdf.save(it.path, ""); pdf.destroy() })
+        val at = s.oled(0)
+        fun lights(x: IntRange, y: Int) = x.count { OledColors.luminance(at(it, y)) > 0.8f }
+        assertEquals("paper", 0, at(20, 20))
+        assertTrue("title", lights(72..140, 842 - 720) > 15)
+        assertEquals("picture", 0xC8C8C8, at(120, 842 - 550))
+        assertTrue("box " + at(480, 842 - 550).toString(16), OledColors.luminance(at(480, 842 - 550)) < 0.1f && at(480, 842 - 550) and 0xFF > 20)
+        assertTrue("writing in the box", lights(320..360, 842 - 540) > 5)
+        assertTrue("dark bar", OledColors.luminance(at(260, 842 - 350)) < 0.05f)
+        assertTrue("writing on the bar", lights(90..130, 842 - 340) > 5)
+    }
+
+    @Test fun aScannedPageTurnsBlackAsAWhole() {
+        val scan = Pixmap(ColorSpace.DeviceRGB, 0, 0, 595, 842, false).apply { clear(250) }
+        val writing = com.artifex.mupdf.fitz.DrawDevice(scan)
+        val lines = com.artifex.mupdf.fitz.Path().apply { for (y in 100..700 step 20) rect(60, y, 500, y + 6) }
+        writing.fillPath(lines, false, com.artifex.mupdf.fitz.Matrix(), ColorSpace.DeviceGray, floatArrayOf(0f), 1f, 0)
+        writing.close()
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply { put("XObject", pdf.newDictionary().apply { put("Im0", pdf.addImage(com.artifex.mupdf.fitz.Image(scan))) }) }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, "q 595 0 0 842 0 0 cm /Im0 Do Q"))
+        val at = session(File(dir, "scan.pdf").also { pdf.save(it.path, ""); pdf.destroy() }).oled(0)
+        assertTrue(OledColors.luminance(at(20, 20)) < 0.01f)
+        assertTrue(OledColors.luminance(at(200, 103)) > 0.9f)
+    }
+
+    private fun com.artifex.mupdf.fitz.Path.rect(x0: Int, y0: Int, x1: Int, y1: Int) {
+        moveTo(x0.toFloat(), y0.toFloat()); lineTo(x1.toFloat(), y0.toFloat()); lineTo(x1.toFloat(), y1.toFloat()); lineTo(x0.toFloat(), y1.toFloat()); closePath()
+    }
+
     @Test fun listsAttachments() {
         val pdf = PDFDocument.openDocument(textPdf(listOf("x")).path) as PDFDocument
         val buffer = com.artifex.mupdf.fitz.Buffer().apply { writeBytes("hello".toByteArray()) }
