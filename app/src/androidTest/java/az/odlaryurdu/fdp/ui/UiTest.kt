@@ -1112,17 +1112,19 @@ class UiTest {
         /** @param pause the letter after which the writer thinks for a while */
         fun write(word: String, pause: Int = 0, finish: Boolean = true) {
             for (i in 1..word.length) {
-                keyboard.setComposingText(word.take(i), 1)
+                asKeyboard { keyboard.setComposingText(word.take(i), 1) }
                 untilPage("the letters ${word.take(i)} on the page", "[...document.querySelectorAll('.superdoc-page')].some(e => e.textContent.includes('${word.take(i)}'))")
                 if (i == pause) Thread.sleep(6_000)
             }
             if (!finish) return
-            keyboard.commitText(word, 1)
-            keyboard.commitText(" ", 1)
+            asKeyboard {
+                keyboard.commitText(word, 1)
+                keyboard.commitText(" ", 1)
+            }
         }
 
         fun erase(asKey: Boolean) {
-            if (!asKey) keyboard.deleteSurroundingText(1, 0)
+            if (!asKey) asKeyboard { keyboard.deleteSurroundingText(1, 0) }
             else for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DEL))
         }
 
@@ -1141,7 +1143,7 @@ class UiTest {
         }
 
         fun enter() {
-            keyboard.finishComposingText()
+            asKeyboard { keyboard.finishComposingText() }
             for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_ENTER))
         }
     }
@@ -1380,7 +1382,7 @@ class UiTest {
                 try {
                     untilPage("$what, $way", gone, TIMEOUT)
                 } catch (e: AssertionError) {
-                    problems += "${e.message}"
+                    problems += "$what, $way: $e"
                 }
                 note("$what, $way")
                 repeat(5) { if (ask(back) != "true") undo().also { Thread.sleep(800) } }
@@ -1406,7 +1408,7 @@ class UiTest {
                 TestInputMethodManagerWrapper().write("QWZHAMI")
                 untilPage("only that word", "t.lines().join('') === 'QWZHAMI '", TIMEOUT)
             } catch (e: AssertionError) {
-                problems += "${e.message}"
+                problems += "a word over everything: $e"
             }
             note("a word over everything")
             repeat(5) { if (ask("t.cells() === $cells") != "true") undo().also { Thread.sleep(800) } }
