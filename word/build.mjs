@@ -41,7 +41,7 @@ const patches = [
 	view(view) {
 		waiting.view = view;
 		editor.fdpLooks = waiting.looks;
-		editor.fdpShown = (state) => waiting.looks.shown(state, !!waiting.view?.composing);
+		editor.fdpShown = (state) => waiting.looks.shown(state);
 		const now = () => { if (waiting.view && !view.composing && (waiting.ranges.length || waiting.looks.waits())) view.dispatch(view.state.tr.setMeta('runsWaited', true)); };
 		const end = () => queueMicrotask(now);
 		view.dom.addEventListener('compositionend', end);

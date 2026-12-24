@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -191,7 +192,7 @@ fun ActionRow(icon: ImageVector, label: String, supporting: String? = null, enab
 fun IconAction(icon: ImageVector, @StringRes label: Int, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit) {
     val name = stringResource(label)
     IconButton(onClick, enabled = enabled) {
-        if (tint != null) Icon(icon, name, tint = tint) else Icon(icon, name)
+        Icon(icon, name, tint = tint ?: LocalContentColor.current)
     }
 }
 

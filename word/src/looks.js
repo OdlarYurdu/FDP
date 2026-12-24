@@ -34,9 +34,12 @@ function createLooks() {
   /** Whether the look for the next letters has to be told to the editor again. */
   check.waits = () => !!chosen;
 
+  /** Whether letters are on their way whose look the text does not show yet. */
+  check.busy = () => !!chosen || !!before && !before.opening;
+
   /** The document as it is meant to look, also while a word is being written. */
-  check.shown = (state, composing) => {
-    if (!composing || !before) return state.doc;
+  check.shown = (state) => {
+    if (!before || before.opening) return state.doc;
     if (shown?.of !== state.doc) shown = { of: state.doc, doc: restore(before, state)?.doc ?? state.doc };
     return shown.doc;
   };
@@ -50,7 +53,7 @@ function createLooks() {
     const { selection } = state;
     const type = state.schema.marks[name];
     if (!selection.empty || !type) return false;
-    const now = paragraph(check.shown(state, true), selection.from);
+    const now = paragraph(check.shown(state), selection.from);
     if (!now) return false;
     const marks = (before ? before.chosen : chosen?.marks) ?? [...now.letters].reverse().find((l) => l.pos < selection.from)?.looks;
     if (!marks) return false;
@@ -64,7 +67,7 @@ function createLooks() {
     if (on && styled) next.push(type.create(off));
     else if (!on && !never) next.push(type.create());
     if (before) before = { ...now, chosen: next, told: true };
-    else chosen = { marks: next, pos: selection.from, since: 0 };
+    else chosen = { marks: next, pos: selection.from, since: 0, untold: true };
     return true;
   };
 
@@ -87,6 +90,11 @@ function createLooks() {
     }
     // The word that was to begin has not come.
     if (!composing && before?.opening && Date.now() - before.opening > 1000) before = null;
+    // A key can end the word without any sign, and its letter comes before the editor has been told the look again.
+    if (!composing && !before && changed && chosen?.untold) {
+      const p = paragraph(oldState.doc, oldState.selection.from);
+      before = p && { ...p, chosen: chosen.marks, told: true };
+    }
     if (!composing && before && !before.opening) {
       const old = before;
       before = null;
@@ -94,11 +102,12 @@ function createLooks() {
       if (tr) return tr;
     }
     if (storedMarks) chosen = selection.empty ? { marks: storedMarks, pos: selection.from } : null;
-    else if (changed || selection.to !== chosen?.pos) chosen = null;
+    else if (changed || !chosen || chosen.pos < selection.from || chosen.pos > selection.to) chosen = null;
     // A keyboard may select the word at the caret just before it writes it anew. A person takes longer.
     else if (!selection.empty) chosen.since ??= Date.now();
+    else if (chosen.since && Date.now() - chosen.since > 300) chosen = null;
     // Setting the look now would end the word that the keyboard has just taken.
-    else if (composing) chosen.since = 0;
+    else if (composing) Object.assign(chosen, { since: 0, untold: true });
     else return newState.tr.setStoredMarks(chosen.marks);
     return null;
   }

@@ -60,7 +60,9 @@ function postState() {
   const state = { on: LOOKS.filter((id) => all[id]?.active), undo: all.undo?.disabled === false, redo: all.redo?.disabled === false };
   for (const id of VALUES) state[id] = all[id]?.value ?? null;
   // The look of a word is known only when the word is finished. Until then it is the one it was begun with.
-  if (look && touch?.editor?.view?.composing) Object.assign(state, look);
+  // A word that the keyboard has only taken up looks as it does.
+  const { editor } = touch ?? {};
+  if (look && editor?.view?.composing && editor.fdpLooks?.busy()) Object.assign(state, look);
   else look = Object.fromEntries(['on', ...VALUES].map((id) => [id, state[id]]));
   state.table = all['table-delete']?.disabled === false;
   state.selected = toolbar.getSnapshot().context?.selectionEmpty === false;
