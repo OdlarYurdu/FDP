@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import az.odlaryurdu.fdp.web.OfflinePage
 import java.io.File
 import java.io.InputStream
@@ -27,6 +29,8 @@ class WordPage(
     }
 
     override fun start() = call("open", password)
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? = super.onCreateInputConnection(outAttrs)?.let(::DeletingConnection)
 
     override fun file(path: String): Pair<String, InputStream>? = when {
         path == "document.docx" -> typeOf(path) to document.inputStream()

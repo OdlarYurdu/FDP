@@ -21,6 +21,7 @@ import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -1088,8 +1089,8 @@ class UiTest {
     }
 
     /** Like [until], for what only the page knows: its answer comes later, so the main thread must stay free. */
-    private fun untilPage(what: String, script: String) {
-        val end = SystemClock.uptimeMillis() + SLOW
+    private fun untilPage(what: String, script: String, limit: Long = SLOW) {
+        val end = SystemClock.uptimeMillis() + limit
         while (ask(script) != "true") {
             if (SystemClock.uptimeMillis() > end) {
                 shot("timeout")
@@ -1123,8 +1124,17 @@ class UiTest {
             else for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DEL))
         }
 
+        fun letters() = keyboard.getSelectedText(0)?.length ?: 0
+
         /** What keyboards do with selected text when their delete key is pressed. */
-        fun eraseSelected() = keyboard.commitText("", 1)
+        fun eraseSelected(letters: Int) {
+            if (letters == 0) keyboard.commitText("", 1)
+            else {
+                val end = keyboard.getExtractedText(ExtractedTextRequest(), 0).run { startOffset + selectionEnd }
+                keyboard.setSelection(end, end)
+                keyboard.deleteSurroundingText(letters, 0)
+            }
+        }
 
         fun enter() {
             keyboard.finishComposingText()
@@ -1343,15 +1353,28 @@ class UiTest {
             lines: () => { const all = []; t.state().doc.descendants((n) => { if (n.type.name === 'paragraph') { all.push(n.textContent); return false; } }); return all; },
         }; 1""")
         fun undo() = ask("fdp.run('undo'), 1")
-        // Some keyboards send a key to delete, others only the wish to change the text.
+        // Some keyboards send a key to delete, others only the wish to change the text, in different ways.
+        val problems = mutableListOf<String>()
+        ask("""window.sent = []; for (const t of ['keydown', 'beforeinput', 'input']) document.addEventListener(t, (e) => sent.push([t, e.inputType ?? e.key ?? '', JSON.stringify(e.data ?? null)].join(' ')), true); 1""")
         fun erase(selection: String, what: String, gone: String, back: String, caret: Boolean = false) {
-            for (key in listOf(true, false)) {
-                ask("$selection, 1")
-                Thread.sleep(500)
-                TestInputMethodManagerWrapper().run { if (key || caret) erase(key) else eraseSelected() }
-                untilPage("$what, key $key", gone)
-                undo()
-                untilPage("not $what, key $key", back)
+            for (way in if (caret) listOf("key", "one letter") else listOf("key", "nothing instead", "as many letters")) {
+                ask("$selection, sent.length = 0, 1")
+                Thread.sleep(800)
+                TestInputMethodManagerWrapper().run {
+                    when (way) {
+                        "key" -> erase(asKey = true)
+                        "one letter" -> erase(asKey = false)
+                        "nothing instead" -> eraseSelected(0)
+                        else -> eraseSelected(letters())
+                    }
+                }
+                try {
+                    untilPage("$what, $way", gone, TIMEOUT)
+                } catch (e: AssertionError) {
+                    problems += "${e.message}: ${ask("JSON.stringify([sent, t.lines().slice(0, 40)])")}"
+                }
+                repeat(5) { if (ask(back) != "true") undo().also { Thread.sleep(800) } }
+                untilPage("not $what, $way", back)
             }
         }
 
@@ -1373,6 +1396,7 @@ class UiTest {
             undo()
             untilPage("all the rest", "t.lines().length === $lines && t.cells() === $cells")
         }
+        assertEquals("", problems.joinToString("\n"))
 
         // A new column is in the file, and so are those that were there.
         ask("t.select(t.at('Sensor 1', 2)), fdp.run('table-add-column-after'), 1")
