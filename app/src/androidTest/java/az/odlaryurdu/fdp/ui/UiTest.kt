@@ -1173,10 +1173,19 @@ class UiTest {
         shot("66-word-keys")
         assertTrue("Bold went out in the word", "bold" in onMain { app.word!!.state.on })
         untilPage("a paragraph of two words", "$WORDS.includes('¶hello worldwide¶')")
-        // Some keyboards begin it with a capital letter.
-        val written = ask("fdp.touch.editor.state.doc.textContent.match(/hello worldwide/i)[0]")
-        assertTrue("No other capital letters: $written", Regex("\"[Hh]ello [Ww]orld[Ww]ide\"").matches(written))
-        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>[Ww]ide<").containsMatchIn(wordText()))
+        // The keyboard of Android 12 begins it with a capital letter now and then, or with two.
+        fun written(what: String) = ask("fdp.touch.editor.state.doc.textContent.match(/$what/i)[0]").trim('"')
+        written("hello worldwide").let { assertTrue("No other capital letters: $it", Regex("[Hh]ello worldW?w?I?i?de").matches(it)) }
+        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>[Ww][Ii]de<").containsMatchIn(wordText()))
+        // The usual way: a word, a space, another look, and the next word.
+        press(R.string.word_bold)
+        until("not bold") { "bold" !in app.word!!.state.on }
+        device.click(space.x, space.y)
+        press(R.string.word_bold)
+        until("bold again") { "bold" in app.word!!.state.on }
+        write("more", after = "worldwide ")
+        assertEquals("more", written("more"))
+        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>more<").containsMatchIn(wordText()))
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
         untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('wide')")
         until("the look at the new place") { "bold" !in app.word!!.state.on }
