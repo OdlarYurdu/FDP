@@ -1,6 +1,9 @@
 // A keyboard may write a whole word anew with each letter, also a word that is partly bold. The browser then gives
 // all of it the look of its beginning, and a look just chosen for the next letters is forgotten. So the document from
 // before the word is kept, and when the word is finished every letter gets back the look it had or was meant to have.
+// Until then the text that the keyboard writes in stays as the browser made it: whatever changes there in the middle of a
+// word makes a keyboard give the word up, and begin again with a capital letter or write it twice. Only what is drawn on
+// the page and written to a file has the right looks at once.
 
 const LOOKS = new Set(['bold', 'italic', 'underline', 'strike', 'textStyle', 'highlight']);
 const looksOf = (marks) => marks.filter((m) => LOOKS.has(m.type.name));
@@ -26,8 +29,22 @@ function createLooks() {
   let chosen = null; // the look for the next letters: { marks, pos }
   let before = null; // the paragraph before the word that is being written
 
+  let shown = null; // the document with the right looks, for one state
+
+  /** Whether the look for the next letters has to be told to the editor again. */
+  check.waits = () => !!chosen;
+
+  /** The document as it is meant to look, also while a word is being written. */
+  check.shown = (state, composing) => {
+    if (!composing || !before) return state.doc;
+    if (shown?.of !== state.doc) shown = { of: state.doc, doc: restore(before, state)?.doc ?? state.doc };
+    return shown.doc;
+  };
+
+  return check;
+
   /** For every change; returns a transaction when something has to be put right. */
-  return function check(transactions, oldState, newState, composing) {
+  function check(transactions, oldState, newState, composing) {
     const changed = transactions.some((t) => t.docChanged);
     const { selection, storedMarks } = newState;
     // Selected text goes a moment before the word that is written over it begins.
@@ -57,7 +74,7 @@ function createLooks() {
     else if (composing) chosen.since = 0;
     else return newState.tr.setStoredMarks(chosen.marks);
     return null;
-  };
+  }
 
   function restore(old, state) {
     const now = paragraph(state.doc, state.selection.from);

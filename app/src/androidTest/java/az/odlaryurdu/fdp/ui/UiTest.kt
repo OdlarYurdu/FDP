@@ -133,7 +133,7 @@ class UiTest {
 
     /** A list or bar that is just being laid out can replace what was found: then it is looked for again. */
     private fun click(what: BySelector) {
-        repeat(3) {
+        repeat(6) {
             try {
                 return settled(find(what)).click()
             } catch (_: StaleObjectException) {

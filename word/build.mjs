@@ -40,7 +40,8 @@ const patches = [
     `const calculateInlineRunPropertiesPlugin = (editor, waiting = { ranges: [], view: null, looks: window.fdpLooks() }) => new Plugin({
 	view(view) {
 		waiting.view = view;
-		const now = () => { if (waiting.view && waiting.ranges.length) view.dispatch(view.state.tr.setMeta('runsWaited', true)); };
+		editor.fdpShown = (state) => waiting.looks.shown(state, !!waiting.view?.composing);
+		const now = () => { if (waiting.view && !view.composing && (waiting.ranges.length || waiting.looks.waits())) view.dispatch(view.state.tr.setMeta('runsWaited', true)); };
 		const end = () => queueMicrotask(now);
 		view.dom.addEventListener('compositionend', end);
 		view.dom.addEventListener('fdpfinish', now);
@@ -137,7 +138,8 @@ const patches = [
 	});`],
   // Written, but read by nobody.
   ['if (blocks.length > 0) resolved.blockVersions = Object.fromEntries(blocks.map((block) => [block.id, computeBlockVersion(block.id, blockMap, blockVersionCache, fontSignature)]));', ''],
-  ['getJSON() {\n\t\tconst json = this.state.doc.toJSON();', 'getJSON() {\n\t\tconst json = window.fdpMemo.json(this.state.doc);'],
+  ['getJSON() {\n\t\tconst json = this.state.doc.toJSON();', 'getJSON() {\n\t\tconst json = window.fdpMemo.json(this.fdpShown?.(this.state) ?? this.state.doc);'],
+  ['const doc$1 = this.state.doc;\n\t\tconst tr = new Transform(doc$1);\n\t\tprepareCommentsForExport(', 'const doc$1 = this.fdpShown?.(this.state) ?? this.state.doc;\n\t\tconst tr = new Transform(doc$1);\n\t\tprepareCommentsForExport('],
   ['const maybeJsonDoc = editor.state.doc.toJSON?.();', 'const maybeJsonDoc = window.fdpMemo.json(editor.state.doc);'],
   ['let counter = 0;\n\treturn (kind) => `${prefix}${counter++}-${kind}`;',
     'let counter = 0;\n\tconst next = (kind) => `${prefix}${counter++}-${kind}`;\n\tnext.count = () => counter;\n\tnext.skip = (n) => { counter += n; };\n\treturn next;'],
@@ -150,6 +152,10 @@ const patches = [
   // A word written over selected text of more than one look: the text goes first, or the first letter comes twice.
   ['editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();',
     'editHandlers.compositionstart = editHandlers.compositionupdate = (view) => {\n\tif (!view.composing) {\n\t\tview.domObserver.flush();\n\t\tif (view.state.selection instanceof TextSelection && !view.state.selection.$from.sameParent(view.state.selection.$to)) view.dispatch(view.state.tr.deleteSelection().setMeta("fdpCompose", true));'],
+  // A look chosen for the next letters put a hidden picture at the caret for the first of them. Keyboards count it as a
+  // letter, see looks.js, where the look is kept instead.
+  ['if (state.selection instanceof TextSelection && (state.storedMarks || !$pos.textOffset', 'if (state.selection instanceof TextSelection && (!android && state.storedMarks || !$pos.textOffset'],
+  ['\t\tview.input.composing = true;\n\t}\n\tscheduleComposeEnd(view, timeoutComposition);', '\t\tview.input.composing = true;\n\t\tif (android && view.state.storedMarks) view.dispatch(view.state.tr.setStoredMarks(null));\n\t}\n\tscheduleComposeEnd(view, timeoutComposition);'],
   // The Enter key of Android was left to the browser, which put a space or a line break instead of a new paragraph.
   // Keyboards send it as a key, as the letter "\n", or together with the word that it finishes.
   // The event fdpfinish ends a word at once. Otherwise that comes a moment later and puts the caret back.
