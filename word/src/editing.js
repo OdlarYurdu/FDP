@@ -43,7 +43,7 @@ export function deleting(state) {
 /** For the moment before a word is written over what is selected, see build.mjs. */
 window.fdpClear = (state) => {
   const { selection } = state;
-  return !selection.empty && !selection.node && !selection.$from.sameParent(selection.$to) ? deleting(state) : null;
+  return !selection.empty && !selection.node && (!selection.$from.depth || !selection.$from.sameParent(selection.$to)) ? deleting(state) : null;
 };
 
 /** Whether something other than a letter stands at the caret on this side (-1 or 1): the edge of the paragraph, a picture, a tab. */

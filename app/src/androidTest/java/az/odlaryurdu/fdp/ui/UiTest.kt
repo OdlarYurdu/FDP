@@ -1365,6 +1365,13 @@ class UiTest {
             erase("t.select(t.at('Burada'))", "one paragraph fewer", "t.lines().length === ${lines - 1}", "t.lines().length === $lines", caret = true)
             // Everything can be deleted, and comes back.
             erase("fdp.touch.editor.view.focus(), fdp.selectAll()", "nothing", "t.lines().join('') === ''", "t.lines().length === $lines && t.cells() === $cells")
+            // A word written over everything has each letter once.
+            ask("fdp.touch.editor.view.focus(), fdp.selectAll(), 1")
+            Thread.sleep(500)
+            TestInputMethodManagerWrapper().write("QWZHAMI")
+            untilPage("only that word", "t.lines().join('') === 'QWZHAMI '")
+            undo()
+            untilPage("all the rest", "t.lines().length === $lines && t.cells() === $cells")
         }
 
         // A new column is in the file, and so are those that were there.
