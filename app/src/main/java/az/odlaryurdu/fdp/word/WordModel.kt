@@ -165,7 +165,6 @@ class WordModel(
                 isDirty = true
             }
             "password" -> phase = Phase.Password(wrong = value == "password-invalid")
-            "finished" -> page.restartKeyboard()
             "keyboard" -> {
                 if (state.selected) clipboardMenu = true
                 showKeyboard()

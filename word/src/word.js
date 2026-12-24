@@ -68,16 +68,6 @@ function postState() {
   post('state', state);
 }
 
-let inWord = null;
-
-/** Tells the app at once whether the caret is inside or right after a word: a keyboard begins no capital letter there. */
-function postCaret() {
-  const at = touch?.editor?.state?.selection.$head;
-  if (!at) return;
-  const now = /[\p{L}\p{N}\p{M}]$/u.test(at.doc.textBetween(Math.max(0, at.pos - 12), at.pos, '\n', ' '));
-  if (now !== inWord) app.data('caret', (inWord = now) ? '1' : '');
-}
-
 /** Every page in the document at its own place, one per sheet, once letters and pictures are there. */
 async function preparePrint() {
   await document.fonts.ready;
@@ -143,7 +133,6 @@ async function open(password) {
           toolbar = createHeadlessToolbar({ superdoc: doc, commands: COMMANDS });
           touch ??= installTouch({ finishWord, doc: () => doc, post, onFormula: editFormula });
           toolbar.subscribe(postState);
-          touch.editor.on('transaction', postCaret);
           postState();
           fitText();
           post('styles', (touch.editor.helpers.linkedStyles?.getStyles() ?? []).map((s) => s.id).filter((id) => STYLES.includes(id)));
@@ -233,7 +222,10 @@ async function save(id) {
 window.fdp = {
   open,
   save,
-  /** Like save, for a copy that nobody asked for: the word that is being written stays with the keyboard. */
+  /**
+   * Like save, for a copy that nobody asked for. It must not finish the word that is being written: the keyboard hears
+   * of that too late, and writes the beginning twice or goes on with a capital letter.
+   */
   keep: save,
   /** Called when the formula editor opens, so that the finished equation appears at once. */
   prepareMath: () => void loadMath().catch(() => {}),
@@ -334,12 +326,6 @@ window.fdp = {
 };
 for (const name of ['prepareMath', 'run', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
   const act = window.fdp[name];
-  window.fdp[name] = function (...args) {
-    const writing = touch?.editor?.view?.composing;
-    finishWord();
-    // The keyboard would go on with the word it knows, and write it twice.
-    if (writing) post('finished');
-    return act.apply(this, args);
-  };
+  window.fdp[name] = function (...args) { finishWord(); return act.apply(this, args); };
 }
 post('loaded');

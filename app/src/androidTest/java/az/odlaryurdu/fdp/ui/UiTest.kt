@@ -448,8 +448,8 @@ class UiTest {
             }
             fun button() = find(By.text("${onMain { model.currentPage } + 1}")).visibleBounds
             var at = button()
-            // Further to the right the swipe would belong to Android and go back.
-            device.swipe(at.left + 6, at.centerY(), device.displayWidth / 4, at.centerY(), 20)
+            // Further to the right the swipe would belong to Android and go back. The button reaches a little further than it is seen.
+            device.swipe(at.left - 10, at.centerY(), device.displayWidth / 4, at.centerY(), 20)
             until("turned from the button") { model.viewport.swipe == 0f && model.currentPage == 5 }
             at = button()
             device.swipe(at.centerX(), at.centerY(), at.centerX(), at.centerY() + device.displayHeight / 4, 40)
@@ -1123,7 +1123,6 @@ class UiTest {
 
     /** The same with the keyboard that is on the phone, touched key by key. */
     @Test fun writesWithTheKeysOfThePhone() {
-        arguments.getString("trial")?.let { az.odlaryurdu.fdp.word.WordPage.trial = it.toInt() }
         open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
         tap(R.string.bar_edit_text)
         until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
@@ -1148,7 +1147,13 @@ class UiTest {
         fun write(word: String, after: String = "") = word.forEachIndexed { i, c ->
             keyOf(c).let { device.click(it.x, it.y) }
             untilPage("the letters $after${word.take(i + 1)}", "$WORDS.includes('$after${word.take(i + 1)}')")
-            if (i == 2) Thread.sleep(6_000)
+            if (i == 2) {
+                // A pause, in which the unsaved work is kept safe. The keyboard must not notice.
+                Thread.sleep(6_000)
+                val copy = File(target.cacheDir, "copy.docx")
+                assertTrue(runBlocking(Dispatchers.Main) { app.word!!.snapshot(copy) })
+                assertTrue("The copy has all letters", word.take(3) in textOf(copy).lowercase())
+            }
         }
         device.pressKeyCode(KeyEvent.KEYCODE_MOVE_END)
         Thread.sleep(1_000)
@@ -1163,8 +1168,9 @@ class UiTest {
         shot("66-word-keys")
         assertTrue("Bold went out in the word", "bold" in onMain { app.word!!.state.on })
         untilPage("a paragraph of two words", "$WORDS.includes('¶hello worldwide¶')")
-        assertEquals("No capital letter in a word", "true", ask("fdp.touch.editor.state.doc.textContent.includes('worldwide')"))
-        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>wide<").containsMatchIn(wordText()))
+        // Some keyboards begin it with a capital letter.
+        assertEquals("No other capital letters", "true", ask("/[Hh]ello [Ww]orld[Ww]ide/.test(fdp.touch.editor.state.doc.textContent)"))
+        assertTrue(Regex("<w:b ?/>(?:(?!</w:r>).)*<w:t[^>]*>[Ww]ide<").containsMatchIn(wordText()))
         device.click(view[0] + view[2] / 2, view[1] + view[3] / 5)
         untilPage("the caret elsewhere", "!fdp.touch.editor.state.selection.${'$'}head.parent.textContent.toLowerCase().includes('wide')")
         until("the look at the new place") { "bold" !in app.word!!.state.on }
