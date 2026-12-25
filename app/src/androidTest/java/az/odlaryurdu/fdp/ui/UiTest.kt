@@ -18,8 +18,8 @@ import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.KeyEvent
-import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import androidx.compose.ui.geometry.Offset
@@ -172,6 +172,19 @@ class UiTest {
             at = now
         }
         return it
+    }
+
+    /** The field for printed text. Its keyboard may come a good while later, and the panel moves up with it. */
+    private fun textField(): UiObject2 {
+        val field = find(By.clazz("android.widget.EditText"))
+        for (i in 1..50) {
+            val shown = onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).any { it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }
+            }
+            if (shown) break
+            Thread.sleep(100)
+        }
+        return settled(field)
     }
 
     private fun tap(id: Int) = click(By.text(s(id)))
@@ -965,7 +978,7 @@ class UiTest {
         tap(R.string.edit_in_place)
         val p = at("bir neçə müstəqil", 1)
         device.click(p.x, p.y)
-        val field = find(By.clazz("android.widget.EditText"))
+        val field = textField()
         shot("20-edit-sheet")
         press(R.string.math_symbols)
         find(By.res("symbols"))
@@ -996,7 +1009,7 @@ class UiTest {
         tap(R.string.edit_in_place)
         val p = at("bir neçə müstəqil", 1)
         device.click(p.x, p.y)
-        find(By.clazz("android.widget.EditText"))
+        textField()
         fun words() = runBlocking { model.plainText(1) }.replace(Regex("\\s+"), " ")
         val old = words()
         // The caret is where the finger was.
@@ -1054,7 +1067,7 @@ class UiTest {
         tap(R.string.edit_in_place)
         val p = at("bir neçə müstəqil", 1)
         device.click(p.x, p.y)
-        find(By.clazz("android.widget.EditText"))
+        textField()
         press(R.string.math_symbols)
         click(By.text(s(R.string.math_operators)))
         shot("20-edit-operators")
@@ -1069,7 +1082,7 @@ class UiTest {
         until("written") { model.textEdit?.formula?.latex?.contains("x") == true }
         tap(R.string.insert)
         until("back in the text") { model.textEdit?.formula == null && model.textEdit?.formulas?.size == 1 }
-        find(By.clazz("android.widget.EditText"))
+        textField()
         shot("20-edit-with-integral")
         press(R.string.done)
         until("new text") { model.textEdit == null && model.isDirty }
