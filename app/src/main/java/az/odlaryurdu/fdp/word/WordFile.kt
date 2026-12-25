@@ -11,6 +11,9 @@ import java.util.zip.ZipOutputStream
 
 const val DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
+/** What Word wrote before 2007 (.doc). FDP reads it and never writes it. */
+const val OLD_WORD_TYPE = "application/msword"
+
 /** Presentations by their extensions. They differ only in what PowerPoint does first; macros never run here. Android writes all types in small letters. */
 val SLIDES_TYPES = mapOf(
     "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -119,6 +122,19 @@ object WordFile {
 
     /** Either protected with a password or in the format from before 2007. */
     fun isCompound(file: File): Boolean = file.inputStream().use { it.head(4) }.contentEquals(COMPOUND)
+
+    /** The drawings of Windows in the document. No page can show these as they are. */
+    fun drawings(file: File): List<String> = try {
+        ZipFile(file).use { zip -> zip.entries().asSequence().map { it.name }.filter(DRAWING::matches).take(2000).toList() }
+    } catch (_: IOException) {
+        emptyList()
+    }
+
+    /** One of the [drawings]. */
+    @Throws(IOException::class)
+    fun drawing(file: File, name: String): ByteArray = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry(name) ?: throw IOException("No drawing")).use { it.readBytes() } }
+
+    private val DRAWING = Regex("""word/media/[^/]+\.(emf|wmf)""", RegexOption.IGNORE_CASE)
 
     /** Whether anything in the document is an equation. One that cannot be looked into may have some. */
     fun hasEquations(file: File): Boolean = try {

@@ -262,6 +262,7 @@
     <string name="ocr_pages">Pages</string>
     <string name="ocr_text">Makes scanned pages searchable. The pages look the same; an invisible text layer is added. Works offline.</string>
     <string name="office_old">this is an old Office format. Save it as .docx or .pptx first.</string>
+    <string name="old_word_locked">this document is protected with a password. Remove the password in Word first.</string>
     <string name="ok">OK</string>
     <string name="opacity">Opacity</string>
     <string name="open">Open</string>

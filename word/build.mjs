@@ -6,6 +6,8 @@ await mkdir(out, { recursive: true });
 
 /** Corrections to SuperDoc. Each must apply exactly once, so that none gets lost with a new version. */
 const patches = [
+  // Drawings of Windows, see redraw.js. What this cannot draw SuperDoc may.
+  ['const conversionResult = convertMetafileToSvg(mediaData, extension$1, size);', 'const conversionResult = window.fdpDrawing?.(path) ?? convertMetafileToSvg(mediaData, extension$1, size);'],
   // In lines with tabs every run is placed by itself. Raised and lowered letters need a line around them to be raised from.
   ['if (shouldWrapPositionedTextRun(elem)) appendToLineGeo(wrapPositionedTextRun(elem, xPos, runContext.doc), segmentRun, xPos, segment.width);',
     `if (hasVerticalPositioning(segmentRun)) {
@@ -294,6 +296,10 @@ const correct = {
   }),
 };
 
+await build({
+  entryPoints: ['src/redraw.js'], bundle: true, minify: true, format: 'iife', legalComments: 'none',
+  target: 'chrome87', platform: 'browser', outfile: `${out}/drawings.js`, logLevel: 'info',
+});
 const editor = await build({
   entryPoints: ['src/word.js'], write: false, bundle: true, minify: true, format: 'iife', legalComments: 'none',
   target: 'chrome87', platform: 'browser', outfile: `${out}/word.js`,

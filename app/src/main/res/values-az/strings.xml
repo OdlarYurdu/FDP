@@ -261,6 +261,7 @@
     <string name="ocr_pages">Səhifələr</string>
     <string name="ocr_text">Skan olunmuş səhifələrdə axtarış etməyə imkan verir. Səhifənin görünüşü dəyişmir, görünməz mətn qatı əlavə olunur. İnternetsiz işləyir.</string>
     <string name="office_old">bu, köhnə Office formatıdır. Əvvəlcə .docx və ya .pptx kimi saxlayın.</string>
+    <string name="old_word_locked">bu sənəd parolla qorunur. Əvvəlcə Word-də parolu götürün.</string>
     <string name="ok">OK</string>
     <string name="opacity">Qeyri-şəffaflıq</string>
     <string name="open">Aç</string>

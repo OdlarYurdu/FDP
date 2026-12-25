@@ -144,6 +144,7 @@ import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -697,6 +698,7 @@ fun SystemBars(visible: Boolean, dark: Boolean? = null) {
 fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "pdf" -> "application/pdf"
     "docx" -> DOCX_TYPE
+    "doc" -> OLD_WORD_TYPE
     else -> SLIDES_TYPES[name.substringAfterLast('.').lowercase()] ?: "*/*"
 }
 

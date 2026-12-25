@@ -16,7 +16,9 @@ import androidx.core.net.toFile
 import androidx.core.net.toUri
 import az.odlaryurdu.fdp.BuildConfig
 import az.odlaryurdu.fdp.reader.PickedPicture
+import az.odlaryurdu.fdp.engine.word.old.OldWord
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.head
@@ -80,12 +82,14 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         file.inputStream().use { it.head(1024) }.toString(Charsets.ISO_8859_1).contains("%PDF-") -> "pdf"
         WordFile.isWord(file) -> "docx"
         WordFile.isSlides(file) -> "pptx"
+        OldWord.isOldWord(file) -> "doc"
         else -> null
     }
 
     private fun extensionOf(type: String?): String? = when (type) {
         "application/pdf" -> "pdf"
         DOCX_TYPE -> "docx"
+        OLD_WORD_TYPE -> "doc"
         "application/epub+zip" -> "epub"
         "application/x-cbz", "application/vnd.comicbook+zip" -> "cbz"
         "application/oxps" -> "oxps"

@@ -1644,7 +1644,9 @@ class ReaderModel(
     suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
         showWritten()
         val source = word
-        if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) { source.copyTo(files.shareFile(title)) }
+        if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) {
+            files.shareFile(title).also { if (Names.extension(title) == "doc") files.copy(uri, it) else source.copyTo(it) }
+        }
         // What is printed goes to no other app, so a copy without its password is gone at the next start at the latest.
         if (withoutPassword) files.newWorkFile("x.pdf").also { if (isEncrypted) writeProtected(it, Encryption.Remove) else copyTo(it) }
         else files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { copyTo(it) }

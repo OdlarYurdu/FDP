@@ -35,6 +35,9 @@ import az.odlaryurdu.fdp.engine.PictureLayout
 import az.odlaryurdu.fdp.engine.PicturePdf
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
+import az.odlaryurdu.fdp.engine.word.old.OldWord
+import az.odlaryurdu.fdp.engine.word.old.OldWordLocked
+import az.odlaryurdu.fdp.engine.word.old.TooOldWord
 import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.reader.Ocr
 import az.odlaryurdu.fdp.reader.PickedPicture
@@ -186,17 +189,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (later()) return@launch
                 val isWord = withContext(Dispatchers.IO) { WordFile.isWord(work) }
                 val isSlides = !isWord && withContext(Dispatchers.IO) { WordFile.isSlides(work) }
+                val isOld = !isWord && !isSlides && withContext(Dispatchers.IO) { OldWord.isOldWord(work) }
                 when {
-                    isWord || isSlides -> {
+                    isWord || isSlides || isOld -> {
                         val pdf = files.newWorkFile("x.pdf")
-                        withContext(Dispatchers.IO) { WordFile.check(work); if (isWord) WordFile.useUsualNames(work) }
                         val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
+                        val office = if (isOld) fromOldWord(work) else work
+                        withContext(Dispatchers.IO) { WordFile.check(office); if (!isSlides) WordFile.useUsualNames(office) }
                         if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
-                            val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), work, pdf) else { WordToPdf.convert(getApplication(), work, pdf); true }
+                            val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), office, pdf) else { WordToPdf.convert(getApplication(), office, pdf); true }
                             // Next time a slide that is missing now may be drawn.
                             if (whole) withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
                         }
-                        if (later()) pdf.delete() else show(opened.uri, opened.title, pdf, unsaved = false, word = work, isSlides = isSlides)
+                        if (later()) pdf.delete() else show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
                     }
                     // Only the editor can ask for the password of a Word document.
                     withContext(Dispatchers.IO) { WordFile.isEncrypted(work, opened.title) } -> {
@@ -231,6 +236,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 next?.let { next = null; if (it != source) open(it) }
             }
         }
+    }
+
+    /** The document of Word 97 to 2003 in [work] as a DOCX, which takes its place. */
+    private suspend fun fromOldWord(work: File): File {
+        val docx = files.newWorkFile("x.docx")
+        try {
+            withContext(Dispatchers.IO) { OldWord.convert(work, docx) }
+        } catch (e: IOException) {
+            docx.delete()
+            val reason = when (e) { is OldWordLocked -> R.string.old_word_locked; is TooOldWord -> R.string.office_old; else -> throw e }
+            throw IOException(getApplication<Application>().getString(reason), e)
+        }
+        work.delete()
+        return docx
     }
 
     /**
@@ -311,8 +330,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun editWord(first: (then: () -> Unit) -> Unit = { it() }) {
         val doc = reader ?: return
         val source = doc.word?.takeUnless { doc.isSlides } ?: return
-        val uri = doc.uri
-        val title = doc.title
+        // A document of the old Word was only read: what is written goes to a new one.
+        val isOld = Names.extension(doc.title) == "doc"
+        val uri = doc.uri.takeUnless { isOld }
+        val title = if (isOld) doc.title.substringBeforeLast('.') + ".docx" else doc.title
         scope.launch {
             val copy = files.newWorkFile(title)
             withContext(Dispatchers.IO) { source.copyTo(copy, overwrite = true) }
@@ -542,8 +563,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** The document as a PDF in a file that goes to [used]. */
     private suspend fun pagesOf(entry: LibraryEntry, used: MutableList<File>): File {
-        val file = files.newWorkFile(entry.title).also(used::add)
+        var file = files.newWorkFile(entry.title).also(used::add)
         withContext(Dispatchers.IO) { files.copy(entry.uri.toUri(), file) }
+        if (withContext(Dispatchers.IO) { OldWord.isOldWord(file) }) file = fromOldWord(file).also(used::add)
         val isWord = withContext(Dispatchers.IO) { WordFile.isWord(file) }
         if (!isWord && !withContext(Dispatchers.IO) { WordFile.isSlides(file) }) {
             if (withContext(Dispatchers.IO) { WordFile.isCompound(file) }) throw WordPasswordException()

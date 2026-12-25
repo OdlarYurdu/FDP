@@ -160,13 +160,31 @@ window.addEventListener('resize', () => {
 
 /** Drawing equations takes a large script, so only documents that have some load it. */
 let math = null;
-const loadMath = () => (math ??= new Promise((done, fail) => {
+const load = (src) => new Promise((done, fail) => {
   const script = document.createElement('script');
-  script.src = 'math.js';
+  script.src = src;
   script.onload = done;
-  script.onerror = () => fail(new Error('No equations'));
+  script.onerror = () => fail(new Error(`No ${src}`));
   document.head.append(script);
-}));
+});
+const loadMath = () => (math ??= load('math.js'));
+
+/** Drawings of Windows, by their names, as pictures that a page can show. SuperDoc knows only some of what they can have. */
+const drawings = new Map();
+window.fdpDrawing = (path) => drawings.get(path);
+async function redraw() {
+  const names = (await (await fetch('drawings')).text()).split('\n').filter(Boolean);
+  if (!names.length || drawings.size) return;
+  await load('drawings.js');
+  for (const [i, name] of names.entries()) {
+    try {
+      const picture = await window.fdpRedraw(new Uint8Array(await (await fetch(`drawing/${i}`)).arrayBuffer()));
+      if (picture) drawings.set(name, { dataUri: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(picture)}`, format: 'svg' });
+    } catch (e) {
+      post('problem', `${name}: ${e?.message ?? e}`);
+    }
+  }
+}
 
 function changed() {
   if (!ready || printing) return;
@@ -186,6 +204,7 @@ function watchAside() {
 async function open(password) {
   try {
     if (await (await fetch('has-math')).text() === '1') await loadMath();
+    await redraw();
     const answer = await fetch('document.docx');
     if (!answer.ok) throw new Error('No document');
     const data = new File([await answer.blob()], 'document.docx', { type: DOCX });

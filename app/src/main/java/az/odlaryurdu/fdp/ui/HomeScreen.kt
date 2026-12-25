@@ -118,6 +118,7 @@ import az.odlaryurdu.fdp.data.LibraryEntry
 import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -125,7 +126,7 @@ import kotlinx.coroutines.withContext
 
 /** File types the app opens. All but PDF and Word are for reading only. */
 val OPEN_TYPES = arrayOf(
-    "application/pdf", DOCX_TYPE, *SLIDES_TYPES.values.toTypedArray(), "application/epub+zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/oxps",
+    "application/pdf", DOCX_TYPE, OLD_WORD_TYPE, *SLIDES_TYPES.values.toTypedArray(), "application/epub+zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/oxps",
     "application/vnd.ms-xpsdocument", "application/x-fictionbook+xml", "application/x-mobipocket-ebook", "application/octet-stream",
 )
 

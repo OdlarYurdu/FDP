@@ -35,6 +35,8 @@ class WordPage(
     override fun file(path: String): Pair<String, InputStream>? = when {
         path == "document.docx" -> typeOf(path) to document.inputStream()
         path == "has-math" -> "text/plain" to (if (WordFile.hasEquations(document)) "1" else "0").byteInputStream()
+        path == "drawings" -> "text/plain" to WordFile.drawings(document).joinToString("\n").byteInputStream()
+        path.startsWith("drawing/") -> WordFile.drawings(document).getOrNull(path.substring(8).toIntOrNull() ?: -1)?.let { "application/octet-stream" to WordFile.drawing(document, it).inputStream() }
         path.startsWith("fonts/") -> typeOf(path) to context.assets.open(path)
         // Shared with the formula editor.
         path == "math.js" -> typeOf(path) to context.assets.open("formula/$path")

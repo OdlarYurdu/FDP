@@ -20,7 +20,8 @@ export function meaning(char, family) {
 
 const SERIF = /times|roman|serif|cambria|georgia|garamond|symbol|extra|math/i;
 
-export async function drawing(bytes) {
+/** The drawing as SVG, or null. */
+export async function redraw(bytes) {
   const text = await convertMetafileToSvg(bytes.slice().buffer, { timeoutMs: 5000 });
   if (!text) return null;
   const page = new DOMParser().parseFromString(text, 'image/svg+xml');
@@ -32,5 +33,10 @@ export async function drawing(bytes) {
     // Fonts of the page do not reach into a picture. The phone's own ones do.
     part.setAttribute('font-family', `"${family}", ${SERIF.test(family) ? 'serif' : 'sans-serif'}`);
   }
-  return new TextEncoder().encode(new XMLSerializer().serializeToString(page));
+  return new XMLSerializer().serializeToString(page);
+}
+
+export async function drawing(bytes) {
+  const text = await redraw(bytes);
+  return text && new TextEncoder().encode(text);
 }
