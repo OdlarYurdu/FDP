@@ -22,7 +22,6 @@ import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.data.ThemeMode
 import az.odlaryurdu.fdp.reader.ColorMode
 
-// The violet and blue of the logo.
 private val Light = lightColorScheme(
     primary = Color(0xFF5A3DE0), onPrimary = Color.White, primaryContainer = Color(0xFFE5DEFF), onPrimaryContainer = Color(0xFF1A0063),
     secondary = Color(0xFF5D5A78), onSecondary = Color.White, secondaryContainer = Color(0xFFE3DFFF), onSecondaryContainer = Color(0xFF1A1832),
