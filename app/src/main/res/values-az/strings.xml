@@ -346,7 +346,7 @@
     <string name="no_files_found">Fayl tapılmadı</string>
     <string name="notes_all">Hamısı</string>
     <string name="notes_export">Qeydləri ixrac et</string>
-    <string name="notes_marked">İşarələnən</string>
+    <string name="notes_marked">Vurğular</string>
     <string name="notes_text">Mətn kimi saxla</string>
     <string name="notes_word">Word kimi saxla</string>
     <string name="notes_written">Qeydlər</string>

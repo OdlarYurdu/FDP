@@ -1063,7 +1063,7 @@ class UiTest {
         assertEquals("one paragraph", (old.length - gone).toFloat(), words().length.toFloat(), 5f)
         onMain { model.undo() }
         until("back") { words() == old }
-        assertFalse(onMain { model.isDirty })
+        until("nothing to save") { !model.isDirty }
     }
 
     /** An integral with its limits, written into the middle of a line, and opened again. */
