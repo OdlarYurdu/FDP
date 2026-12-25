@@ -48,10 +48,10 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
         }
     }
 
-    /** Writes only [pages], in the given order, as a new document. */
+    /** Writes only [pages], in the given order, as a new document with the same protection. */
     fun extract(pages: List<Int>, destination: File) = guarded {
         require(pages.isNotEmpty())
-        rewrite(destination, Encryption.Remove) { it.rearrangePages(pages.toIntArray()) }
+        rewrite(destination, Encryption.Keep) { it.rearrangePages(pages.toIntArray()) }
     }
 
     /** What the document is like now, for [markSaved] after the file has reached its place. */
@@ -174,14 +174,14 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
     companion object {
         private const val DEDUPLICATE_LIMIT = 20_000
 
-        /** Writes some [pages] of the file [source] as a document of their own, for when many are made of one. */
+        /** Writes some [pages] of the file [source] as a document of their own with the same protection, for when many are made of one. */
         fun take(source: File, password: String?, pages: List<Int>, destination: File) {
             val pdf = PDFDocument.openDocument(source.path) as PDFDocument
             try {
                 if (pdf.needsPassword()) pdf.authenticatePassword(password.orEmpty())
                 pdf.rearrangePages(pages.toIntArray())
                 pdf.subsetFonts()
-                pdf.save(destination.path, "garbage=compact,compress,decrypt")
+                pdf.save(destination.path, "garbage=compact,compress")
             } finally {
                 pdf.destroy()
             }

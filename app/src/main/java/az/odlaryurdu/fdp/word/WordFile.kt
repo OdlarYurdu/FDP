@@ -17,6 +17,8 @@ val SLIDES_TYPES = mapOf(
     "ppsx" to "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
     "pptm" to "application/vnd.ms-powerpoint.presentation.macroenabled.12",
     "ppsm" to "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
+    "potx" to "application/vnd.openxmlformats-officedocument.presentationml.template",
+    "potm" to "application/vnd.ms-powerpoint.template.macroenabled.12",
 )
 
 /** The first [size] bytes, or all if there are fewer. */
@@ -54,6 +56,12 @@ object WordFile {
         ZipFile(file).use { it.getEntry("ppt/presentation.xml") != null }
     } catch (_: IOException) {
         false
+    }
+
+    /** The extension a presentation must have: PowerPoint refuses one whose name says something else than its contents. */
+    fun slidesExtension(file: File): String = ZipFile(file).use { zip ->
+        val text = zip.getEntry("[Content_Types].xml")?.let { e -> zip.getInputStream(e).use { it.head(1 shl 20) }.decodeToString().lowercase() }.orEmpty()
+        SLIDES_TYPES.entries.firstOrNull { (_, type) -> "\"" + type.removeSuffix(".12") + ".main+xml\"" in text }?.key ?: "pptx"
     }
 
     /** Where the text of the document is. Word on the web calls it "document2.xml" and the like. */

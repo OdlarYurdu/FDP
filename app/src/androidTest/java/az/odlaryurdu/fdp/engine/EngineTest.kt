@@ -1282,6 +1282,22 @@ class EngineTest {
         assertEquals(4, s.pageCount)
     }
 
+    @Test fun whatWasGivenUpIsNotDoneAgain() {
+        val s = session(textPdf(listOf("A"), listOf("B")))
+        s.pages.delete(listOf(1))
+        val first = s.currentStepId()
+        s.pages.insertBlank(1)
+        s.takeBack(s.currentStepId())
+        assertEquals(first, s.currentStepId())
+        assertFalse(s.canRedo)
+        // An ordinary step before it still comes back, and goes no further.
+        s.undo()
+        assertTrue(s.canRedo)
+        s.redo()
+        assertEquals(1, s.pageCount)
+        assertFalse(s.canRedo)
+    }
+
     @Test fun ocrLayerIsSearchableAndInvisible() {
         val s = session(picturePdf(jpeg(600, 800)))
         assertFalse(s.hasText(0))

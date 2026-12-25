@@ -129,7 +129,7 @@ class ShrinkTest {
         pdf.destroy()
     }
 
-    @Test fun protectedDocumentsStayProtectedAndPartsAreFree() {
+    @Test fun protectedDocumentsAndTheirPartsStayProtected() {
         val pages = Array(5) { n -> { pdf: PDFDocument -> emptyMap<String, PDFObject>() to "BT /F1 12 Tf 72 700 Td (Page number ${n + 1}) Tj ET" } }
         val file = document("locked.pdf", "compress,encrypt=aes-256,user-password=abc,owner-password=abc", *pages)
         val small = shrunk(file, Shrink.LIGHT, "abc")
@@ -137,6 +137,7 @@ class ShrinkTest {
         PdfSession.open(small, "abc", TestEnv.fonts).use { assertEquals(5, it.pageCount) }
         val part = File(dir, "part.pdf")
         DocumentSaver.take(file, "abc", listOf(1, 2), part)
-        PdfSession.open(part, null, TestEnv.fonts).use { assertEquals(listOf("Page number 2", "Page number 3"), (0 until it.pageCount).map { p -> it.plainText(p).trim() }) }
+        assertTrue(runCatching { PdfSession.open(part, null, TestEnv.fonts).close() }.exceptionOrNull() is PasswordRequiredException)
+        PdfSession.open(part, "abc", TestEnv.fonts).use { assertEquals(listOf("Page number 2", "Page number 3"), (0 until it.pageCount).map { p -> it.plainText(p).trim() }) }
     }
 }

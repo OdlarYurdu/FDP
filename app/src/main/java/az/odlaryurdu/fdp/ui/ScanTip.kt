@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -74,7 +76,7 @@ private val Flaw.how
 @Composable
 fun ScanTip(flaw: Flaw, onRetake: () -> Unit, onOff: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.widthIn(max = 264.dp).testTag("scan-tip").semantics { liveRegion = LiveRegionMode.Polite }, RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
-        Column(Modifier.padding(start = 12.dp, bottom = 4.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 12.dp, bottom = 4.dp)) {
             Row(Modifier.fillMaxWidth()) {
                 Lesson(flaw, Modifier.padding(top = 12.dp).size(84.dp))
                 Column(Modifier.weight(1f).padding(start = 12.dp, top = 12.dp)) { Text(stringResource(flaw.title), style = MaterialTheme.typography.titleSmall) }

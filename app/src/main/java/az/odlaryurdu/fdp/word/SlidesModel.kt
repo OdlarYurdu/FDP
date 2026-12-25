@@ -53,6 +53,8 @@ class SlidesModel(
 
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val saving = Mutex()
+    /** What the page is to answer when the document is written. One that is gone never does. */
+    private var parts: CompletableDeferred<JSONObject?>? = null
 
     override var uri by mutableStateOf(uri)
         private set
@@ -88,6 +90,14 @@ class SlidesModel(
     }
     var chosen by mutableStateOf<Chosen?>(null)
         private set
+
+    /** What kind of presentation this is, whatever its name says. */
+    var extension by mutableStateOf("pptx")
+        private set
+
+    init {
+        scope.launch { extension = withContext(Dispatchers.IO) { runCatching { WordFile.slidesExtension(source) }.getOrDefault("pptx") } }
+    }
 
     private var changes = 0
     /** The changes from before the page was loaded again; the page counts from zero. */
@@ -142,6 +152,8 @@ class SlidesModel(
         resumedAt = SystemClock.elapsedRealtime()
         phase = Phase.Loading
         chosen = null
+        writing = null
+        parts?.complete(null)
         canUndo = false
         canRedo = false
         earlier = changes
@@ -149,16 +161,30 @@ class SlidesModel(
         page = newPage()
     }
 
-    fun show(index: Int) = page.call("show", index)
-    fun next(by: Int) = page.call("step", by)
-    fun leave() = page.call("leave")
-    fun undo() = page.call("undo")
-    fun redo() = page.call("redo")
+    fun show(index: Int) = then("show", index)
+    fun next(by: Int) = then("step", by)
+    fun leave() = then("leave")
+    fun undo() = then("undo")
+    fun redo() = then("redo")
+
+    /** What was written comes before whatever is done next. */
+    private fun then(function: String, vararg args: Any) {
+        flush()
+        page.call(function, *args)
+    }
 
     fun write(value: TextFieldValue) {
         val c = chosen ?: return
         c.value = value
+        writing = c
         if (!c.waiting) send(c)
+    }
+
+    private var writing: Chosen? = null
+
+    /** Sends the last letters now, without waiting for the page to be ready with those before them. */
+    private fun flush() {
+        writing?.let(::send)
     }
 
     /** One after the other: a slow phone draws only what is latest. */
@@ -180,7 +206,7 @@ class SlidesModel(
     override fun wantsKeeping(): Boolean {
         if (changes == kept || busy != null || phase != Phase.Ready) return false
         val now = SystemClock.elapsedRealtime()
-        return now - keptAt > KEEP_EVERY && now - changedAt > PAUSE
+        return now - keptAt > KEEP_EVERY && (now - changedAt > PAUSE || now - keptAt > KEEP_AT_LAST)
     }
 
     /** Writes the presentation as it is now. Returns which of the [changes] it has. */
@@ -191,14 +217,14 @@ class SlidesModel(
         }
         if (phase != Phase.Ready) throw IOException("Not open")
         try {
-            chosen?.let { it.waiting = false; send(it) }
-            val answer = CompletableDeferred<JSONObject?>()
+            flush()
+            val answer = CompletableDeferred<JSONObject?>().also { parts = it }
             page.call("parts") { answer.complete(it as? JSONObject) }
             val before = earlier
             val o = withTimeout(60_000) { answer.await() } ?: throw IOException("The slides could not be written")
-            val parts = o.getJSONObject("files").let { f -> f.keys().asSequence().associateWith(f::getString) }
+            val changed = o.getJSONObject("files").let { f -> f.keys().asSequence().associateWith(f::getString) }
             withContext(Dispatchers.IO) {
-                WordFile.replaceParts(source, file, parts)
+                WordFile.replaceParts(source, file, changed)
                 val part = File(source.path + ".part")
                 file.copyTo(part, overwrite = true)
                 if (!part.renameTo(source)) throw IOException("The copy could not be kept")
@@ -260,6 +286,7 @@ class SlidesModel(
     }
 
     override fun close() {
+        parts?.complete(null)
         scope.cancel()
         page.close()
         source.delete()
@@ -268,5 +295,7 @@ class SlidesModel(
     private companion object {
         const val KEEP_EVERY = 30_000L
         const val PAUSE = 3_000L
+        /** Somebody who never stops writing is not left without a copy either. */
+        const val KEEP_AT_LAST = 120_000L
     }
 }

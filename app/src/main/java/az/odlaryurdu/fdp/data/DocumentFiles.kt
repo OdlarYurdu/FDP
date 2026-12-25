@@ -224,11 +224,14 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         }
         // Writing empties the document first, so what was in it is put back when writing fails.
         val before = newWorkFile("x.old")
-        try {
+        val wasEmpty = try {
             copy(to, before)
+            before.length() == 0L
         } catch (e: IOException) {
             // Without that a full storage would cost the document. A new one is empty, and some cannot be read then.
-            if (sizeOf(to) > 0) throw e
+            val size = sizeOf(to)
+            if (size != null && size > 0) throw e
+            size == 0L
         }
         // Until the new contents are there the old ones are found again even if the app ends now.
         val name = displayName(to)
@@ -239,7 +242,7 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         } catch (e: Throwable) {
             if (old.length() > 0) {
                 if (runCatching { pour(old, to) }.isSuccess) kept?.let(recovery::drop)
-            } else runCatching { DocumentsContract.deleteDocument(resolver, to) } // Made for this only, and nobody wants an empty one.
+            } else if (wasEmpty) runCatching { DocumentsContract.deleteDocument(resolver, to) } // Made for this only, and nobody wants an empty one.
             throw e
         } finally {
             before.delete()
@@ -257,10 +260,10 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         }
     }
 
-    /** 0 when it is empty or nobody knows. */
-    private fun sizeOf(uri: Uri): Long = runCatching {
-        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L }
-    }.getOrNull() ?: 0L
+    /** Null when nobody knows. */
+    private fun sizeOf(uri: Uri): Long? = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+    }.getOrNull()
 
     fun readBytes(uri: Uri): ByteArray = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Cannot read $uri")
 

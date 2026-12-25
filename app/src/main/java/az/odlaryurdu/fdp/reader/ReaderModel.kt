@@ -21,6 +21,7 @@ import az.odlaryurdu.fdp.data.Bookmark
 import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
+import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.engine.AnnotId
 import az.odlaryurdu.fdp.engine.AnnotInfo
@@ -403,7 +404,7 @@ class ReaderModel(
     private suspend fun loadExtras() {
         outline = engine { runCatching { outline() }.getOrDefault(emptyList()) }.orEmpty()
         layers = engine { runCatching { layers() }.getOrDefault(emptyList()) }.orEmpty()
-        attachments = engine { runCatching { attachments() }.getOrDefault(emptyList()) }.orEmpty()
+        attachments = engine { runCatching { attachments() }.getOrDefault(emptyList()) }.orEmpty().map { it.copy(name = Names.honest(it.name)) }
         signatures = readSignatures()
     }
 
@@ -638,7 +639,10 @@ class ReaderModel(
     /** Lists that come after the first page. */
     private var loadingExtras: Job? = null
 
-    fun undo() = step { undo() }
+    fun undo() {
+        // What is being written is the last change, even while the page does not show it yet.
+        if (textEdit?.let { it.wanted != it.original } == true) cancelText() else step { undo() }
+    }
     fun redo() = step { redo() }
 
     /** Takes back or repeats a change. Where it is known which pages that touches, only those are drawn again. */
@@ -1052,6 +1056,11 @@ class ReaderModel(
         return true
     }
 
+    /** Puts the last letters on the page before the document is written, and leaves the text open. */
+    private suspend fun showWritten() {
+        textEdit?.let { withContext(NonCancellable) { show(it) } }
+    }
+
     fun finishText() {
         val edit = textEdit ?: return
         scope.launch { settle(edit) }
@@ -1171,6 +1180,7 @@ class ReaderModel(
             var from: Pair<PdfSession, Int>? = null
             var done = 0
             var all = 0
+            var finished = false
             try {
                 which.forEachIndexed { i, page ->
                     engine {
@@ -1182,6 +1192,7 @@ class ReaderModel(
                     busy = busy?.let { Busy(it.label, (i + 1f) / which.size, it.cancel) }
                     yield()
                 }
+                finished = true
             } finally {
                 withContext(NonCancellable) {
                     engine { from?.takeIf { it.first === this }?.let { joinSince(it.second) } }
@@ -1190,6 +1201,8 @@ class ReaderModel(
                         refreshState()
                     }
                 }
+                // Told here too: it was stopped, but something has changed.
+                if (!finished && done > 0) say(R.string.msg_replaced, done)
             }
             if (done == all) say(R.string.msg_replaced, done) else say(R.string.msg_replaced_some, done, all - done)
         }
@@ -1299,6 +1312,8 @@ class ReaderModel(
         readKeys()
         var added = 0
         val locked = ArrayList<String>()
+        val bad = ArrayList<String>()
+        val from = engine { position } ?: 0
         for (source in sources) {
             val file = files.newWorkFile("insert.pdf")
             try {
@@ -1306,16 +1321,21 @@ class ReaderModel(
                 added += engine { pages.insertDocument(this.pageCount, file) } ?: 0
             } catch (_: PasswordRequiredException) {
                 locked += withContext(Dispatchers.IO) { files.displayName(source) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                bad += withContext(Dispatchers.IO) { files.displayName(source) }
             } finally {
                 file.delete()
-                if (added > 0) {
-                    structureChanged()
-                    refreshState()
-                }
             }
+        }
+        if (added > 0) {
+            engine { joinSince(from) }
+            structureChanged()
+            refreshState()
         }
         if (added > 0) say(R.string.msg_pages_added, added)
         if (locked.isNotEmpty()) say(R.string.msg_merge_locked, locked.joinToString())
+        if (bad.isNotEmpty()) say(R.string.msg_merge_failed, bad.joinToString())
     }
 
     /** Documents that were made of this one and are in the list now. [before] and [after] are bytes, when it is about them. */
@@ -1325,7 +1345,9 @@ class ReaderModel(
 
     /** The document as it is now in a file of its own, which others can work on. */
     private suspend fun copyTo(file: File) {
-        if (engine { isDirty } == true) writeTo(file) else withContext(Engine.dispatcher) { workFile.copyTo(file, overwrite = true) }
+        showWritten()
+        // Saving leaves the file that was opened as it is, so that alone does not tell what the document is like now.
+        if (engine { isDirty || position > 0 } == true) writeTo(file) else withContext(Engine.dispatcher) { workFile.copyTo(file, overwrite = true) }
     }
 
     /** Runs [work], which makes new documents and tells each. They go into the list only when all are there. */
@@ -1531,6 +1553,7 @@ class ReaderModel(
 
     fun save(to: Uri = uri, encryption: Encryption = Encryption.Keep, then: () -> Unit = {}) = longTask(R.string.busy_saving) {
         finishPolygon()
+        showWritten()
         val file = files.newWorkFile(title)
         try {
             val state = if (encryption == Encryption.Keep) writeTo(file) else 0L.also { writeProtected(file, encryption) }
@@ -1580,6 +1603,7 @@ class ReaderModel(
 
     /** Not in the screen, which goes when the phone is turned: a protected document goes on with the file written here. */
     private suspend fun copyToShare(withoutPassword: Boolean): File? = attempt {
+        showWritten()
         val source = word
         if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) { source.copyTo(files.shareFile(title)) }
         // What is printed goes to no other app, so a copy without its password is gone at the next start at the latest.
@@ -1607,6 +1631,7 @@ class ReaderModel(
 
     /** Keeps unsaved work safe when the system ends the app in the background. */
     suspend fun snapshot(file: File): Boolean {
+        showWritten()
         if (!isDirty || !isPdf) return false
         // Writing the same again would end the history of a protected or signed document for nothing.
         if (kept != null && file.exists() && engine { this to saver.state } == kept) return true

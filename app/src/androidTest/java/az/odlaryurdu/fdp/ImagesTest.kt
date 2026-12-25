@@ -104,7 +104,7 @@ class ImagesTest {
         onMain { scan.add(listOf({ Images.encode(photo("Birinci")) }, { Images.encode(photo("İkinci")) })) }
         until("pages") { scan.pages.size == 2 }
         val second = scan.pages[1]
-        onMain { scan.retaking = scan.pages[0]; scan.newPhoto().let { it.writeBytes(Images.encode(photo("Yenisi"))); scan.taken(it) } }
+        onMain { scan.retaking = scan.pages[0]; scan.newPhoto().let { it.writeBytes(Images.encode(photo("Yenisi"))); scan.taken(it, scan.takeRetaking()) } }
         until("new page") { scan.pending == 0 && scan.pages.all(scan::isReady) }
         assertEquals(listOf(second), scan.pages.drop(1))
         assertTrue(runBlocking { scan.finished(scan.pages[0]) }!!.words.any { it.text == "Yenisi" })
@@ -145,7 +145,7 @@ class ImagesTest {
         onMain {
             val shot = before.newPhoto()
             shot.writeBytes(Images.encode(photo("İkinci")))
-            before.taken(shot)
+            before.taken(shot, null)
             // One that the camera had not finished.
             before.newPhoto().writeBytes(ByteArray(10))
         }

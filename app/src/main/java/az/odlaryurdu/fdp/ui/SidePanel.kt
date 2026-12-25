@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -344,10 +345,11 @@ private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
 @Composable
 private fun ExportNotes(model: ReaderModel, notes: List<Note>, ready: Boolean) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     var open by remember { mutableStateOf(false) }
     val name = model.title.substringBeforeLast('.')
     val file = "$name (${stringResource(R.string.panel_annotations).lowercase()})"
-    val document = NotesDocument(name, notes, { context.getString(R.string.page_n, it + 1) }, { context.getString(it.label()) })
+    val document = NotesDocument(name, notes, { resources.getString(R.string.page_n, it + 1) }, { resources.getString(it.label()) })
     val word = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { it?.let { to -> model.exportNotes(document, true, to) } }
     val text = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let { to -> model.exportNotes(document, false, to) } }
     Box {

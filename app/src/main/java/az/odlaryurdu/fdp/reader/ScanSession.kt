@@ -66,6 +66,8 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         private set
 
     /** The photo of the camera that has been looked at last. */
+    /** Which hints the user has closed: once is enough until the app starts again. */
+    val closedTips = HashSet<Flaw>()
     var checked by mutableStateOf<ScannedPage?>(null)
         private set
 
@@ -117,24 +119,25 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     fun newPhoto(): File = File(folder, "photo-${System.currentTimeMillis()}-${UUID.randomUUID()}.part")
 
     /** The photo is there, now it becomes a page. */
-    fun taken(photo: File) {
+    fun taken(photo: File, instead: ScannedPage?) {
         val done = File(folder, photo.name.removeSuffix(".part") + ".photo")
-        if (photo.renameTo(done)) take(done) else onBad()
+        if (photo.renameTo(done)) take(done, instead) else onBad()
     }
 
     private fun photos() = folder.listFiles()?.filter { it.name.endsWith(".photo") }?.sortedBy { it.name }.orEmpty()
 
-    private fun take(photo: File) {
+    private fun take(photo: File, instead: ScannedPage? = null) {
         // Until its page is kept the photo stays, so that the next run can go on with it.
-        add(listOf { photo.readBytes() }, { checked = it }) { photo.delete() }
+        add(listOf { photo.readBytes() }, { checked = it }, instead) { photo.delete() }
     }
 
-    /** Makes pages of pictures. They come in this order after what is there already. */
-    fun add(pictures: List<() -> ByteArray>, onAdded: (ScannedPage) -> Unit = {}, onKept: () -> Unit = {}): Job {
+    /** Which page the next photo or picture replaces. Asked once, at the start: later it may be another one. */
+    fun takeRetaking() = retaking.also { retaking = null }
+
+    /** Makes pages of pictures. They come in this order after what is there already, the first of them in the place of [instead]. */
+    fun add(pictures: List<() -> ByteArray>, onAdded: (ScannedPage) -> Unit = {}, instead: ScannedPage? = takeRetaking(), onKept: () -> Unit = {}): Job {
         pending += pictures.size
-        // Taken at once: closing the camera forgets it before the new page is ready.
-        var old = retaking
-        retaking = null
+        var old = instead
         return scope.launch(adding) {
             var kept = true
             for (picture in pictures) {

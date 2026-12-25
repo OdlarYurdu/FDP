@@ -81,15 +81,14 @@ import az.odlaryurdu.fdp.word.SlidesModel
 fun SlidesScreen(app: AppModel, model: SlidesModel) {
     val context = LocalContext.current
     var leaving by rememberSaveable { mutableStateOf(false) }
-    val extension = model.title.substringAfterLast('.').lowercase().takeIf { it in SLIDES_TYPES } ?: "pptx"
-    val type = SLIDES_TYPES.getValue(extension)
+    val type = SLIDES_TYPES.getValue(model.extension)
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { to ->
         if (to != null) model.save(to, model.afterSave)
         model.afterSave = {}
     }
     fun saveCopy(then: () -> Unit = {}) {
         model.afterSave = then
-        saveAs.launch(model.title.substringBeforeLast('.') + ".$extension")
+        saveAs.launch(model.title.substringBeforeLast('.') + ".${model.extension}")
     }
     fun save(then: () -> Unit = {}) = if (model.canSaveInPlace()) model.save(then = then) else saveCopy(then)
     fun back() { if (model.isDirty) leaving = true else app.closeEditor() }

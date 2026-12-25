@@ -894,6 +894,12 @@ class UiTest {
 
     @Test fun splitsAndShrinksADocument() {
         open(demoFile(), "Bölünən.pdf")
+        // After saving nothing is unsaved, and the parts must still be those of the changed document.
+        val whole = onMain { model.pageCount }
+        onMain { model.deletePages(listOf(0)) }
+        until("page gone") { model.pageCount == whole - 1 }
+        onMain { model.save() }
+        until("saved", SLOW) { !model.isDirty && model.busy == null }
         val count = onMain { model.pageCount }
         val before = onMain { app.library.entries.size }
         tap(R.string.bar_tools)
@@ -1030,9 +1036,10 @@ class UiTest {
         until("two steps back") { words() == old }
         onMain { model.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
         until("open") { model.textEdit != null }
-        val gone = onMain { model.textEdit!!.target.text.trim().take(12) }
+        val gone = onMain { model.textEdit!!.target.text.trim().length }
         onMain { repeat(3) { model.deleteText() } }
-        until("deleted") { model.textEdit == null && gone !in words() }
+        until("deleted") { model.textEdit == null && words().length < old.length }
+        assertEquals("one paragraph", (old.length - gone).toFloat(), words().length.toFloat(), 5f)
         onMain { model.undo() }
         until("back") { words() == old }
         assertFalse(onMain { model.isDirty })

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -101,7 +102,7 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
         Modifier.fillMaxWidth().onGloballyPositioned { model.viewport.coverBy(it.findRootCoordinates().size.height - it.boundsInRoot().top) }.padding(8.dp),
         Arrangement.spacedBy(4.dp),
     ) {
-        when (open) {
+        if (open != null) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { when (open) {
             Drawer.LOOK -> Look(edit)
             Drawer.COLOR -> ColorRow(style.color ?: now.color, { edit.style = style.copy(color = it!!.and(0xFFFFFF).takeIf { c -> c != now.color }) })
             Drawer.SIZE -> ValueSlider(R.string.text_size, style.size ?: now.size, 4f..maxOf(72f, now.size), ::points, Modifier.padding(horizontal = 8.dp)) { v ->
@@ -113,7 +114,7 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
                 MathSymbols { sign -> BEGINNINGS[sign]?.let { edit.formula = FormulaDraft(beginning = it) } ?: edit.insert(sign) }
             }
             null -> Unit
-        }
+        } }
         if (formulas.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
             formulas.forEachIndexed { i, (code, latex) ->
                 val name = stringResource(R.string.formula) + " " + (i + 1)
@@ -136,7 +137,7 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
                 fontFamily = fontOf(style.family ?: now.family),
             ),
             visualTransformation = remember(formulas, scheme.primary) { FormulaSigns(formulas.toMap(), scheme.primary) },
-            isError = edit.problem != null, maxLines = if (isLow) 2 else 5, shape = RoundedCornerShape(16.dp),
+            isError = edit.problem != null, maxLines = if (isLow || open == Drawer.SIGNS) 2 else 5, shape = RoundedCornerShape(16.dp),
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             fun toggle(d: Drawer) { open = d.takeIf { it != open } }

@@ -73,6 +73,14 @@ class WordFileTest {
         assertFalse(WordFile.isSlides(folder.newFile()))
     }
 
+    @Test fun knowsTheKindOfAPresentation() {
+        fun kind(type: String) = WordFile.slidesExtension(zip("[Content_Types].xml" to { it.write("<Override PartName=\"/ppt/presentation.xml\" ContentType=\"$type.main+xml\"/>".toByteArray()) }))
+        assertEquals("pptx", kind("application/vnd.openxmlformats-officedocument.presentationml.presentation"))
+        assertEquals("potx", kind("application/vnd.openxmlformats-officedocument.presentationml.template"))
+        assertEquals("pptm", kind("application/vnd.ms-powerpoint.presentation.macroEnabled"))
+        assertEquals("ppsm", kind("application/vnd.ms-powerpoint.slideshow.macroEnabled"))
+    }
+
     @Test fun changesOnlyWhatIsNew() {
         val file = zip("ppt/presentation.xml" to { it.write(1) }, "ppt/slides/slide1.xml" to { it.write("old".toByteArray()) }, "ppt/media/a.png" to { it.write(ByteArray(3000) { i -> i.toByte() }) })
         val to = folder.newFile()

@@ -198,7 +198,7 @@
     <string name="math_sets">Sets and logic</string>
     <string name="math_symbols">Math symbols</string>
     <string name="merge">Merge</string>
-    <string name="merge_text">The documents are joined in this order. The originals stay as they are.</string>
+    <string name="merge_text">The documents are joined in this order. The originals stay as they are. From the second one on, notes and filled forms become part of the page, and tables of contents and attachments are left out.</string>
     <string name="mode_comfort">Eye comfort</string>
     <string name="mode_contrast">Contrast</string>
     <string name="mode_oled">OLED</string>

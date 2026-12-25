@@ -1,6 +1,5 @@
 package az.odlaryurdu.fdp.engine
 
-import az.odlaryurdu.fdp.data.Names
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Context
 import com.artifex.mupdf.fitz.Cookie
@@ -66,6 +65,8 @@ class PdfSession private constructor(
     private class Step(val id: Long, val createdObjects: IntRange?, val pages: Set<Int>) {
         /** Whether this step comes and goes with the one before it. */
         var isJoined = false
+        /** Given up while it was being written, so it is not offered to be done again. */
+        var isDropped = false
     }
 
     /** What the running change has said about the pages. Only changes of annotations call [pageChanged]. */
@@ -85,7 +86,7 @@ class PdfSession private constructor(
     // ---- Undo history -------------------------------------------------------------------------
 
     val canUndo get() = pdf?.canUndo() == true
-    val canRedo get() = pdf?.canRedo() == true
+    val canRedo get() = pdf?.canRedo() == true && history.getOrNull(position)?.isDropped != true
     val isDirty get() = currentStepId() != savedStepId
 
     fun currentStepId(): Long {
@@ -165,7 +166,9 @@ class PdfSession private constructor(
 
     /** Takes back the change that led to [step] when nothing has been done since, so that it can be made in another way. */
     fun takeBack(step: Long) {
-        if (currentStepId() == step) undo()
+        if (currentStepId() != step) return
+        undo()
+        history.getOrNull(position)?.isDropped = true
     }
 
     /** @return as [undo] */
@@ -430,7 +433,7 @@ class PdfSession private constructor(
 
     fun attachments(): List<AttachmentInfo> = attachmentObjects().mapIndexed { i, spec ->
         val params = pdf!!.getFilespecParams(spec)
-        AttachmentInfo(i, Names.honest(params.filename.orEmpty()).ifBlank { "file-${i + 1}" }, params.size)
+        AttachmentInfo(i, params.filename.orEmpty().ifBlank { "file-${i + 1}" }, params.size)
     }
 
     fun attachmentBytes(key: Int): ByteArray =

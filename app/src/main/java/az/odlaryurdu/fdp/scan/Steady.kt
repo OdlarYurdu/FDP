@@ -17,6 +17,8 @@ class Steady {
     private var last: FloatArray? = null
     private var pageOfFrame: FloatArray? = null
     private var lost = 0L
+    private var here: List<PPoint>? = null
+    private var waiting: List<PPoint>? = null
 
     /** How far the time of holding still has gone, from 0 to 1. */
     var progress = 0f
@@ -29,12 +31,20 @@ class Steady {
      */
     fun look(now: Long, picture: Pixels, corners: List<PPoint>?): State {
         progress = 0f
+        here = corners
         if (corners == null) {
             // One missed picture does not matter, the model may have been unsure.
-            if (now - lost > FORGIVEN) seen.clear()
+            if (now - lost > FORGIVEN) {
+                seen.clear()
+                waiting = null
+            }
             return State.SEARCHING
         }
         lost = now
+        waiting?.let { old ->
+            if (old.zip(corners).none { (a, b) -> hypot(a.x - b.x, a.y - b.y) > TURNED }) return State.DONE
+            waiting = null
+        }
         seen.addLast(Seen(now, corners))
         while (seen.size > 1 && now - seen[1].at >= HOLD) seen.removeFirst()
         // From the last picture backwards: how long has the sheet been where it is now?
@@ -52,6 +62,7 @@ class Steady {
     /** A photo has been taken, by itself or by hand; this page is done. */
     fun taken() {
         last = pageOfFrame ?: last
+        waiting = null
         seen.clear()
         progress = 0f
     }
@@ -61,10 +72,23 @@ class Steady {
         last = null
     }
 
+    /**
+     * The next photo is to replace an earlier one, so it waits until the camera is turned to that page: what it looks
+     * at now may be another.
+     * @param same whether that is the page of the last photo, which else stays done
+     */
+    fun again(same: Boolean) {
+        if (same) forget()
+        waiting = here
+        seen.clear()
+        progress = 0f
+    }
+
     companion object {
         const val HOLD = 900L
         private const val FORGIVEN = 400L
         private const val MOVED = 0.018f
+        private const val TURNED = 0.08f
         const val SAME = 0.5f
         private const val W = 48
         private const val H = 64

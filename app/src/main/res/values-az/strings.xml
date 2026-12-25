@@ -197,7 +197,7 @@
     <string name="math_sets">Çoxluqlar və məntiq</string>
     <string name="math_symbols">Riyazi işarələr</string>
     <string name="merge">Birləşdir</string>
-    <string name="merge_text">Sənədlər bu sıra ilə birləşdirilir. Orijinallar olduğu kimi qalır.</string>
+    <string name="merge_text">Sənədlər bu sıra ilə birləşdirilir. Orijinallar olduğu kimi qalır. İkinci sənəddən başlayaraq qeydlər və doldurulmuş formalar səhifənin bir hissəsinə çevrilir, mündəricat və əlavə fayllar keçmir.</string>
     <string name="mode_comfort">Göz qoruma</string>
     <string name="mode_contrast">Kontrast</string>
     <string name="mode_oled">OLED</string>

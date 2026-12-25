@@ -52,6 +52,20 @@ class SteadyTest {
         assertFalse(Steady().shoots(0, 1100, page(1)) { t -> sheet.takeIf { t !in 300L..800L } })
     }
 
+    /** A tap on "Retake" while the camera looks at the next page must not put that one in the place of the bad one. */
+    @Test fun waitsForThePageThatIsTakenAgain() {
+        val s = Steady()
+        assertTrue(s.shoots(0, 1500, page(1)))
+        assertTrue(s.shoots(2000, 1500, page(2)))
+        s.again(same = false)
+        assertFalse("still at the next page", s.shoots(4000, 5000, page(2)))
+        assertFalse("moved, but still the next page", s.shoots(9000, 3000, page(2)) { moved(0.1f) })
+        assertTrue("back at the bad page", s.shoots(12000, 1500, page(1)))
+        s.again(same = true)
+        assertFalse(s.shoots(14000, 3000, page(1)))
+        assertTrue("held anew", s.shoots(17000, 1500, page(1)) { moved(0.1f) })
+    }
+
     @Test fun triesAgainAfterAFailure() {
         val s = Steady()
         assertTrue(s.shoots(0, 1500, page(1)))

@@ -135,6 +135,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -143,6 +144,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
@@ -260,11 +262,10 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
     // What went wrong with the last photo. Nothing is told about those of an earlier visit.
     var tip by remember { mutableStateOf<ScannedPage?>(null) }
     val before = remember { scan.checked }
-    val known = remember { HashSet<Flaw>() }
     val timeouts = LocalAccessibilityManager.current
     LaunchedEffect(scan.checked) {
         val page = scan.checked ?: return@LaunchedEffect
-        if (page === before || !s.scanTips || page.flaw == null || page.flaw in known) return@LaunchedEffect
+        if (page === before || !s.scanTips || page.flaw == null || page.flaw in scan.closedTips) return@LaunchedEffect
         tip = page
         haptics.performHapticFeedback(HapticFeedbackType.Reject)
         delay(timeouts?.calculateRecommendedTimeoutMillis(TIP, containsIcons = true, containsText = true, containsControls = true) ?: TIP)
@@ -283,7 +284,10 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
         if (shooting || camera == null) return
         shooting = true
         tip = null
-        val old = scan.retaking
+        // Settled now: until the photo is there the user may ask for another page to be taken again.
+        val old = scan.takeRetaking()
+        val stays = again
+        again = false
         val number = scan.pages.indexOfFirst { it.file == old?.file }.takeIf { it >= 0 } ?: (scan.pages.size + scan.pending)
         synchronized(steady) { steady.taken() }
         val photo = scan.newPhoto()
@@ -301,9 +305,8 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
 
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                 shooting = false
-                scan.taken(photo)
-                if (leaving || old != null && !again) onDone()
-                again = false
+                scan.taken(photo, old)
+                if (leaving || old != null && !stays) onDone()
             }
 
             override fun onError(e: ImageCaptureException) {
@@ -312,6 +315,10 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
                 fresh = null
                 said = null
                 synchronized(steady) { steady.forget() }
+                if (old != null && scan.retaking == null) {
+                    scan.retaking = old
+                    again = stays
+                }
                 photo.delete()
                 // Leaving the screen ends what is on its way, and that is no failure.
                 if (e.imageCaptureError != ImageCapture.ERROR_CAMERA_CLOSED) app.messages.trySend(Message.of(e))
@@ -362,6 +369,8 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
             worker.shutdown()
         }
     }
+    // The system puts it out with the camera.
+    LifecycleStartEffect(Unit) { onStopOrDispose { light = false } }
     LaunchedEffect(light, camera) { camera?.takeIf { it.cameraInfo.hasFlashUnit() }?.cameraControl?.enableTorch(light) }
     val window = LocalView.current
     DisposableEffect(Unit) {
@@ -373,9 +382,9 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
         var menu by remember { mutableStateOf(false) }
         Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.Rounded.Close, R.string.close, onClick = ::leave)
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.weight(0.6f))
             FilterChip(
-                s.scanAuto, { s.scanAuto = !s.scanAuto }, { Text(stringResource(R.string.camera_auto)) }, Modifier.padding(horizontal = 4.dp), shape = CircleShape,
+                s.scanAuto, { s.scanAuto = !s.scanAuto }, { Text(stringResource(R.string.camera_auto), maxLines = 1, overflow = TextOverflow.Ellipsis) }, Modifier.weight(1f, fill = false).padding(horizontal = 4.dp), shape = CircleShape,
                 leadingIcon = if (s.scanAuto) ({ Icon(Icons.Rounded.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
                 colors = FilterChipDefaults.filterChipColors(labelColor = Color.White),
             )
@@ -410,12 +419,13 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
                         onRetake = {
                             scan.retaking = tip
                             again = true
-                            synchronized(steady) { steady.forget() }
+                            val latest = scan.pending == 0 && !shooting && scan.pages.lastOrNull()?.file == tip?.file
+                            synchronized(steady) { steady.again(latest) }
                             tip = null
                         },
                         onOff = { s.scanTips = false; tip = null },
                         // Closed once, it need not be told again today.
-                        onClose = { tip?.flaw?.let(known::add); tip = null },
+                        onClose = { tip?.flaw?.let(scan.closedTips::add); tip = null },
                     )
                 }
             }
