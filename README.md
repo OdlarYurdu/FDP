@@ -108,7 +108,7 @@ Tətbiq açılanda GitHub-dakı son relizə baxır və yenisi varsa, istifadəç
 1. `app/build.gradle.kts` faylında `versionCode` və `versionName` artırılır, yeniliklər `.github/release-notes.md` faylına yazılır (tətbiqdəki pəncərədə göstərilir).
 2. Dəyişiklik `main`-də olanda GitHub-da **Actions → Release → Run workflow** basılır. APK-lar yığılır, ayrıca maşında imzalanır (yığan maşın açarı görmür) və relizlə birlikdə dərc olunur.
 
-İmza açarı `FDP_SIGNING_KEY` adlı Actions sirrindədir (keystore faylının base64 mətni). İçində iki açar var: köhnə (`androiddebugkey`) və yeni (`fdp`). `.github/sign.sh` yeni açarla imzalayır və köhnə açarın təsdiqini (`.github/signing-lineage`, gizli deyil) əlavə edir; Android yeniləməni buna görə qəbul edir. Bu fayl itməməlidir: onsuz yeniləmə buraxmaq mümkün deyil.
+İmza açarı `release` mühitinin (Settings → Environments) `FDP_SIGNING_KEY` adlı sirrindədir (keystore faylının base64 mətni); onu yalnız release axınının son işi, `main`-dən görür. İçində iki açar var: köhnə (`androiddebugkey`) və yeni (`fdp`). `.github/sign.sh` yeni açarla imzalayır və köhnə açarın təsdiqini (`.github/signing-lineage`, gizli deyil) əlavə edir; Android yeniləməni buna görə qəbul edir. Bu fayl itməməlidir: onsuz yeniləmə buraxmaq mümkün deyil.
 
 Testlər:
 

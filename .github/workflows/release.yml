@@ -15,7 +15,7 @@ env:
   CERTIFICATE: ec14eda41e64b8e11ac769ed09f39e82b91500a44f93345dd926a316882b25cf
 
 jobs:
-  # Before the long build: whether there is anything to publish, and the key to sign it with.
+  # Before the long build: whether there is anything to publish.
   check:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -43,11 +43,6 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Check the signing key
-        env:
-          KEY: ${{ secrets.FDP_SIGNING_KEY }}
-        run: .github/key.sh "$RUNNER_TEMP/fdp.keystore"
-
   # Gradle and the libraries run here, so this machine never sees the key and may change nothing on GitHub.
   build:
     needs: check
@@ -73,9 +68,11 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # Only this repository's own scripts and the tools of Android run here.
+  # Only this repository's own scripts and the tools of Android run here. The key belongs to the environment "release":
+  # its settings on GitHub say from which branch, and after whose approval, this job may start and see it.
   publish:
     needs: [check, build]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
