@@ -44,7 +44,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 **Redaktə (PDF)**
 - Çap olunmuş mətni dəyişmək: sətir və ya bütün abzas; yazdıqca səhifədə canlı görünür; şrift, ölçü, rəng, düzləndirmə saxlanılır, abzas yenidən axıdılır, altındakı mətn, cədvəl və şəkillər aşağı sürüşüb yer açır
 - Tap və əvəz et: bir-bir və ya hamısı birdən
-- Vurğulama, altdan və üstdən xətt, qələm, pozan, mətn qutusu, qeyd, ox, fiqurlar, möhürlər
+- Vurğulama, altdan və üstdən xətt, qələm, pozan (bütöv xətt və ya yalnız bir hissəsi), mətn qutusu, qeyd, ox, fiqurlar, möhürlər
 - Səhifələr: yerini dəyişmək, döndərmək, silmək, surətini çıxarmaq, boş səhifə, şəkil və başqa PDF əlavə etmək, ayrı fayla çıxarmaq
 - Birləşdirmək (PDF, Word, PowerPoint və şəkillər bir PDF-də), səhifələrə və ya fəsillərə görə bölmək, faylı kiçiltmək
 - Formalar, əllə çəkilmiş imza, şəkil yerləşdirmək; onları istənilən səhifəyə sürüşdürmək

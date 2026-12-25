@@ -484,11 +484,31 @@ class EngineTest {
     @Test fun eraserRemovesOnlyTouchedStrokes() {
         val s = session(textPdf(listOf("x")))
         s.annotations.addInk(0, listOf(listOf(PPoint(10f, 10f), PPoint(100f, 10f)), listOf(PPoint(10f, 60f), PPoint(100f, 60f))), style)
-        assertFalse(s.annotations.eraseInk(0, PPoint(50f, 35f), 5f))
-        assertTrue(s.annotations.eraseInk(0, PPoint(50f, 12f), 5f))
+        assertFalse(s.annotations.eraseInk(0, listOf(PPoint(50f, 35f)), 5f, whole = true))
+        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(50f, 12f)), 5f, whole = true))
         assertEquals(60f, s.annotations.list(0).single().rect.y0, 0.1f)
-        assertTrue(s.annotations.eraseInk(0, PPoint(50f, 60f), 5f))
+        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(50f, 60f)), 5f, whole = true))
         assertTrue(s.annotations.list(0).isEmpty())
+    }
+
+    @Test fun eraserTakesOnlyWhatIsUnderIt() {
+        val s = session(textPdf(listOf("x")))
+        val id = s.annotations.addInk(0, listOf(listOf(PPoint(100f, 300f), PPoint(300f, 300f)), listOf(PPoint(100f, 400f), PPoint(300f, 400f))), style)
+        // Where nothing is drawn the picture is transparent.
+        fun inked(x: Int, y: Int) = s.pixels(0)[y * s.pageSize(0).width.toInt() + x] ushr 24 > 100
+        val before = s.position
+        assertFalse(s.annotations.eraseInk(0, listOf(PPoint(200f, 340f), PPoint(200f, 360f)), 10f, whole = false))
+        assertEquals(before, s.position)
+        // Quick movements arrive as points far apart; what lies between them counts too.
+        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(200f, 250f), PPoint(200f, 350f)), 10f, whole = false))
+        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(200f, 350f), PPoint(280f, 400f), PPoint(320f, 400f)), 10f, whole = false))
+        s.joinSince(before)
+        assertEquals(listOf(true, false, true), listOf(150, 200, 250).map { inked(it, 300) })
+        assertEquals(listOf(true, false, false), listOf(150, 285, 299).map { inked(it, 400) })
+        assertEquals(id.objectNumber, s.annotations.list(0).single().id.objectNumber)
+        s.undo()
+        assertEquals(before, s.position)
+        assertTrue(inked(200, 300) && inked(299, 400))
     }
 
     @Test fun redactionRemovesTextFromTheSavedFile() {

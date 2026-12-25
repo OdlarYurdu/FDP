@@ -618,8 +618,9 @@ private class PageGestures(
         val style = model.settings.style(tool)
         val points = arrayListOf(start)
         val minStep = 0.8f / (vp.scale * box.factor) * density
-        val eraser = ERASER_RADIUS.toPx() / (vp.scale * box.factor)
-        if (tool == Tool.ERASER) model.erase(page, start, eraser)
+        val radius = (if (model.settings.eraseWhole) ERASER_RADIUS else model.settings.eraserSize.dp).toPx() / (vp.scale * box.factor)
+        val eraser = if (tool == Tool.ERASER) model.Erasing(page, radius) else null
+        var erased = 0
         val slop = viewConfiguration.touchSlop
         var far = false
 
@@ -643,7 +644,6 @@ private class PageGestures(
                 when {
                     tool == Tool.INK || tool == Tool.ERASER -> if (points.last().distanceTo(p) >= minStep) {
                         points += p
-                        if (tool == Tool.ERASER) model.erase(page, p, eraser)
                     }
                     points.size == 1 -> points += p
                     else -> points[1] = p
@@ -653,8 +653,13 @@ private class PageGestures(
             add(c.position)
             c.consume()
             if (tool.marksText && far) model.setSelection(page, start, points.last())
-            if (tool != Tool.ERASER && !tool.marksText || tool == Tool.REDACT && far && model.selection == null) {
-                onLive(LiveMark(page, tool, style, points.toList()))
+            // Two fingers that are about to zoom rub nothing out.
+            if (eraser != null && (far || !c.pressed) && erased < points.size) {
+                eraser.along(points.drop(erased))
+                erased = points.size
+            }
+            if (!tool.marksText || tool == Tool.REDACT && far && model.selection == null) {
+                onLive(if (eraser != null) LiveMark(page, tool, AnnotStyle(width = radius * 2), points.takeLast(1)) else LiveMark(page, tool, style, points.toList()))
             }
             if (!c.pressed) break
         }
@@ -1030,6 +1035,10 @@ private fun DrawScope.drawMark(
             if (tool == Tool.POLYGON && closed) path.close()
             if (tool == Tool.POLYGON && closed && inside != null) drawPath(path, inside)
             drawPath(path, color, style = stroke)
+        }
+        Tool.ERASER -> {
+            drawCircle(Color.Gray.copy(alpha = 0.2f), stroke.width / 2, at(points.last()))
+            drawCircle(Color.Gray, stroke.width / 2, at(points.last()), style = Stroke(1.5.dp.toPx()))
         }
         Tool.LINE, Tool.ARROW -> if (points.size == 2) {
             val a = at(points[0])

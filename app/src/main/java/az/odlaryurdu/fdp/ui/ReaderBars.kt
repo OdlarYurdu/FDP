@@ -281,6 +281,15 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                 IconAction(Icons.Rounded.Tune, R.string.style) { settings = true }
             }
         }
+        AnimatedVisibility(tool == Tool.ERASER) {
+            val s = model.settings
+            Column(Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp)) {
+                Segments(listOf(true to R.string.eraser_stroke, false to R.string.eraser_part), s.eraseWhole) { s.eraseWhole = it }
+                AnimatedVisibility(!s.eraseWhole) {
+                    ValueSlider(R.string.eraser_size, s.eraserSize, 4f..30f, { it.roundToInt().toString() }, Modifier.padding(horizontal = 4.dp)) { s.eraserSize = it }
+                }
+            }
+        }
         if (tool == Tool.POLYGON && model.polygon != null) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.hint_polygon), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)

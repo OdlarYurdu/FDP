@@ -106,6 +106,9 @@
     <string name="empty_annotations">No annotations yet</string>
     <string name="empty_bookmarks">No bookmarks yet</string>
     <string name="empty_contents">This document has no table of contents</string>
+    <string name="eraser_part">Part of it</string>
+    <string name="eraser_size">Eraser size</string>
+    <string name="eraser_stroke">Whole stroke</string>
     <string name="expand">Expand</string>
     <string name="export_image">Page as image</string>
     <string name="export_text">Export text</string>

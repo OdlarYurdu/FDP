@@ -37,6 +37,10 @@ class Settings(context: Context) {
     var author by string("")
     var speechRate by float(1f)
     var lastStamp by string("Approved")
+    /** Whether the eraser takes the whole stroke that it touches. */
+    var eraseWhole by boolean(true)
+    /** Radius of the eraser that takes only what is under it (dp). */
+    var eraserSize by float(10f)
     /** How new scans are to look. */
     var scanFilter by enum(Filter.DOCUMENT)
     /** Whether the camera takes a photo by itself when a page is held still. */

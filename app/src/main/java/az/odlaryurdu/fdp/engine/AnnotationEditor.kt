@@ -393,22 +393,26 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         }
     }
 
-    /** Removes the pen strokes that pass within [radius] of [at]. Returns false when nothing was hit. */
-    fun eraseInk(page: Int, at: PPoint, radius: Float): Boolean {
-        val hits = list(page).filter { it.kind == AnnotKind.INK && !it.locked && it.rect.inset(-radius).contains(at) }
-            .mapNotNull { info ->
-                val all = strokes(info.id)
-                val kept = all.filter { distanceToPolyline(at, it) > radius + (info.borderWidth ?: 1f) / 2 }
-                if (kept.size == all.size) null else info to kept
-            }
+    /**
+     * Rubs out pen strokes within [radius] of [path]: the [whole] stroke, or only the part that was touched.
+     * Returns false when nothing was hit.
+     */
+    fun eraseInk(page: Int, path: List<PPoint>, radius: Float, whole: Boolean): Boolean {
+        val way = PRect.bounding(path).inset(-0.1f)
+        val p = session.pdfPage(page)
+        // A page full of handwriting has hundreds of them, so each is looked at once only.
+        val hits = p.annotations.orEmpty().mapNotNull { a ->
+            if (a.type != AnnotKind.INK.type || a.flags and (HIDDEN or LOCKED) != 0) return@mapNotNull null
+            val all = a.inkList.orEmpty().filter { it.isNotEmpty() }.map { s -> s.map { it.toPPoint() } }
+            val reach = radius + (if (a.hasBorder()) a.borderWidth else 1f) / 2
+            if (all.isEmpty() || !PRect.bounding(all.flatten()).inset(-reach).intersects(way)) return@mapNotNull null
+            val left = all.map { erased(it, path, reach) }
+            if (left.all { it == null }) null else a to all.zip(left).flatMap { (stroke, parts) -> if (parts == null) listOf(stroke) else if (whole) emptyList() else parts }
+        }
         if (hits.isEmpty()) return false
         session.edit("Erase") {
-            val p = session.pdfPage(page)
-            // Resolve every annotation first: deleting shifts the positions of the rest.
-            hits.map { (info, kept) -> find(p, info.id) to kept }.forEach { (a, kept) ->
-                if (a == null) return@forEach
-                if (kept.isEmpty()) p.deleteAnnotation(a)
-                else a.setInkList(kept.map { s -> s.map { it.toFitz() }.toTypedArray() }.toTypedArray())
+            for ((a, left) in hits) {
+                if (left.isEmpty()) p.deleteAnnotation(a) else a.setInkList(left.map { s -> s.map { it.toFitz() }.toTypedArray() }.toTypedArray())
             }
             session.pageChanged(page)
         }
@@ -484,7 +488,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
 
     private fun describe(page: Int, index: Int, a: PDFAnnotation): AnnotInfo? {
         val flags = a.flags
-        if (flags and (PDFAnnotation.IS_HIDDEN or PDFAnnotation.IS_NO_VIEW) != 0) return null
+        if (flags and HIDDEN != 0) return null
         val kind = AnnotKind.of(a.type)
         val points = when (kind) {
             AnnotKind.LINE -> a.line.orEmpty().map { it.toPPoint() }
@@ -516,7 +520,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             borderWidth = if (a.hasBorder()) a.borderWidth else null,
             fontSize = appearance?.size,
             modifiedAt = a.modificationDate?.time ?: 0L,
-            locked = flags and (PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY) != 0,
+            locked = flags and LOCKED != 0,
             points = points,
             formula = if (kind == AnnotKind.STAMP) a.`object`.get(FORMULA)?.takeIf { it.isString }?.asString() else null,
         )
@@ -556,6 +560,8 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     }
 
     private companion object {
+        const val HIDDEN = PDFAnnotation.IS_HIDDEN or PDFAnnotation.IS_NO_VIEW
+        const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY
         const val NOTE_SIZE = 20f
         const val ANNOTS = "Annots"
         const val ROTATE = "Rotate"

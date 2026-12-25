@@ -873,6 +873,35 @@ class UiTest {
         }
     }
 
+    @Test fun erasesAWholeStrokeOrAPartOfIt() {
+        open(demoFile())
+        goTo(1)
+        tap(R.string.bar_annotate)
+        press(R.string.tool_ink)
+        val a = at("Əsas anlayışlar", 1)
+        val left = device.displayWidth / 5
+        val middle = device.displayWidth / 2
+        val right = device.displayWidth * 4 / 5
+        device.swipe(left, a.y, right, a.y, 20)
+        until("a line") { annotations(1).size == 1 }
+        val full = annotations(1).single().rect.width
+
+        press(R.string.tool_eraser)
+        tap(R.string.eraser_part)
+        find(By.desc(s(R.string.eraser_size)))
+        device.swipe(middle, a.y, right + 40, a.y, 30)
+        until("half a line") { annotations(1).singleOrNull()?.rect?.width?.let { it > full * 0.3f && it < full * 0.6f } == true }
+        shot("11-eraser")
+        // One movement, one undo.
+        press(R.string.undo)
+        until("the line again") { annotations(1).single().rect.width.let { kotlin.math.abs(it - full) < 1f } }
+        tap(R.string.eraser_stroke)
+        device.click(middle, a.y)
+        until("no line") { annotations(1).isEmpty() }
+        press(R.string.undo)
+        until("undo") { annotations(1).size == 1 }
+    }
+
     @Test fun annotates() {
         open(demoFile())
         goTo(1)

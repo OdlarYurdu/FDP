@@ -553,11 +553,15 @@ class ReaderModel(
                 return@launch
             }
             if (page == null) structureChanged() else resized(page)
-            for (p in listOfNotNull(page, too)) pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
-            refreshState()
-            renderer.refresh()
+            showChanged(listOfNotNull(page, too))
             after(result)
         }
+    }
+
+    private suspend fun showChanged(pages: List<Int>) {
+        for (p in pages) pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
+        refreshState()
+        renderer.refresh()
     }
 
     private inline fun <T> attempt(onProblem: (Message) -> Unit = { messages.trySend(it) }, block: () -> T): T? = try {
@@ -748,10 +752,34 @@ class ReaderModel(
         annotations.addMarkup(page, AnnotKind.REDACT, listOf(q), AnnotStyle())
     }
 
-    fun erase(page: Int, at: PPoint, radius: Float) {
-        scope.launch {
-            val changed = attempt { engine { annotations.eraseInk(page, at, radius) } } ?: false
-            if (changed) edit(page) { }
+    /** One movement of the eraser over [page]. A single undo brings back all that it took. */
+    inner class Erasing(private val page: Int, private val radius: Float) {
+        private val whole = settings.eraseWhole
+        private val waiting = ArrayList<PPoint>()
+        private var last: PPoint? = null
+        private var isBusy = false
+        private var before = -1
+
+        /** What comes while the document is still at work is done in one go afterwards. */
+        fun along(points: List<PPoint>) {
+            waiting += points
+            if (isBusy) return
+            isBusy = true
+            scope.launch {
+                while (waiting.isNotEmpty()) {
+                    val path = listOfNotNull(last) + waiting
+                    last = path.last()
+                    waiting.clear()
+                    val hit = attempt {
+                        engine {
+                            if (before < 0) before = position
+                            annotations.eraseInk(page, path, radius, whole).also { if (it) joinSince(before) }
+                        }
+                    } ?: return@launch // Said once; this movement stays "busy" and does nothing more.
+                    if (hit) showChanged(listOf(page))
+                }
+                isBusy = false
+            }
         }
     }
 

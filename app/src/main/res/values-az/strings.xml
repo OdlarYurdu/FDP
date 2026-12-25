@@ -105,6 +105,9 @@
     <string name="empty_annotations">Hələ qeyd yoxdur</string>
     <string name="empty_bookmarks">Hələ əlfəcin yoxdur</string>
     <string name="empty_contents">Bu sənədin mündəricatı yoxdur</string>
+    <string name="eraser_part">Bir hissəsi</string>
+    <string name="eraser_size">Pozanın ölçüsü</string>
+    <string name="eraser_stroke">Bütöv xətt</string>
     <string name="expand">Aç</string>
     <string name="export_image">Səhifəni şəkil kimi saxla</string>
     <string name="export_text">Mətni ixrac et</string>
