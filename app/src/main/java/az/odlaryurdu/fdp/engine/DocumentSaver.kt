@@ -174,6 +174,19 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
     companion object {
         private const val DEDUPLICATE_LIMIT = 20_000
 
+        /** Writes some [pages] of the file [source] as a document of their own, for when many are made of one. */
+        fun take(source: File, password: String?, pages: List<Int>, destination: File) {
+            val pdf = PDFDocument.openDocument(source.path) as PDFDocument
+            try {
+                if (pdf.needsPassword()) pdf.authenticatePassword(password.orEmpty())
+                pdf.rearrangePages(pages.toIntArray())
+                pdf.subsetFonts()
+                pdf.save(destination.path, "garbage=compact,compress,decrypt")
+            } finally {
+                pdf.destroy()
+            }
+        }
+
         /**
          * Commas separate MuPDF's save options, and a quotation mark at the start encloses one, so a password cannot
          * have these. The limit is counted in UTF-8.

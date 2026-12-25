@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -152,6 +153,7 @@ fun HomeScreen(app: AppModel) {
     val chosen = entries.filter { it.uri in picked }
     val selecting = chosen.isNotEmpty()
     var removingMany by rememberSaveable { mutableStateOf(false) }
+    var merging by rememberSaveable { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     fun toggle(e: LibraryEntry) { picked = if (e.uri in picked) picked - e.uri else picked + e.uri }
     fun hold(e: LibraryEntry) {
@@ -170,7 +172,7 @@ fun HomeScreen(app: AppModel) {
             Crossfade(selecting, animationSpec = tween(180), label = "bar") { on -> if (on) SelectionBar(app, chosen.ifEmpty { were }, all = shown.all { it.uri in picked }, onAll = { on ->
                 val these = shown.map { it.uri }
                 picked = if (on) (picked + these).distinct() else picked - these.toSet()
-            }, onDelete = { removingMany = true }, onClose = { picked = emptyList() }) else TopAppBar(
+            }, onMerge = { merging = true }, onDelete = { removingMany = true }, onClose = { picked = emptyList() }) else TopAppBar(
                 title = {
                     val q = query
                     if (q == null) Text("FDP", fontWeight = FontWeight.Bold)
@@ -232,6 +234,12 @@ fun HomeScreen(app: AppModel) {
         ChoiceCard(Icons.Rounded.Description, stringResource(R.string.new_word), stringResource(R.string.new_word_hint)) { creating = false; app.createWord(newTitle.removeSuffix(".pdf") + ".docx") }
     }
 
+    MakingDialog(app)
+    // In the order in which they were touched.
+    if (merging && chosen.size > 1) MergeSheet(picked.mapNotNull { uri -> chosen.firstOrNull { it.uri == uri } }, { merging = false }) { parts, title ->
+        picked = emptyList()
+        app.merge(parts, title)
+    }
     if (removingMany && selecting) {
         val own = chosen.count { app.files.isOwn(it.uri.toUri()) }
         val text = listOfNotNull(
@@ -260,13 +268,14 @@ fun HomeScreen(app: AppModel) {
 /** In place of the title while documents are chosen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionBar(app: AppModel, chosen: List<LibraryEntry>, all: Boolean, onAll: (Boolean) -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
+private fun SelectionBar(app: AppModel, chosen: List<LibraryEntry>, all: Boolean, onAll: (Boolean) -> Unit, onMerge: () -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     TopAppBar(
         { Text(stringResource(R.string.selected_n, chosen.size), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { IconAction(Icons.Rounded.Close, R.string.cancel, onClick = onClose) },
         actions = {
             IconAction(Icons.Rounded.SelectAll, R.string.select_all) { onAll(!all) }
+            if (chosen.size > 1) IconAction(Icons.Rounded.LibraryAdd, R.string.merge, chosen.all(::canBeMerged), onClick = onMerge)
             IconAction(Icons.Rounded.Share, R.string.share) {
                 val files = chosen.mapNotNull { e -> app.files.forOthers(e.uri.toUri())?.let { it to fileType(e.title) } }
                 if (files.size < chosen.size) app.messages.trySend(Message(R.string.msg_not_shared, chosen.size - files.size))

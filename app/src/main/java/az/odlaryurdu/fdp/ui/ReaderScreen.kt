@@ -152,7 +152,7 @@ val BAR_HEIGHT = 64.dp
 private val PANEL_HEIGHT = 56.dp
 
 /** Everything that opens on top of the page. */
-enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT }
+enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT, SPLIT, SHRINK }
 
 @Composable
 fun ReaderScreen(app: AppModel, model: ReaderModel) {
@@ -220,6 +220,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, a.name)
         }
     }
+    val appendix = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) model.append(it) }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
         if (from != null) app.scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }
@@ -383,6 +384,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 ToolAction.REDACT -> model.choose(Tool.REDACT)
                 ToolAction.APPLY_REDACTIONS -> overlay = Overlay.REDACT
                 ToolAction.FLATTEN -> overlay = Overlay.FLATTEN
+                ToolAction.MERGE -> appendix.launch(arrayOf("application/pdf"))
+                ToolAction.SPLIT -> overlay = Overlay.SPLIT
+                ToolAction.SHRINK -> overlay = Overlay.SHRINK
             }
         }
         Overlay.PAGES -> PagesScreen(app, model, close)
@@ -406,6 +410,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             it.trim().toIntOrNull()?.let { n -> model.goTo(n.coerceIn(1, model.pageCount) - 1) }
         }
         Overlay.STAMPS -> StampSheet(model, close)
+        Overlay.SPLIT -> SplitSheet(model, close)
+        Overlay.SHRINK -> ShrinkSheet(model, close)
         Overlay.FLATTEN -> ConfirmDialog(stringResource(R.string.flatten), stringResource(R.string.flatten_text), stringResource(R.string.flatten), close, onConfirm = model::flatten)
         Overlay.REDACT -> ConfirmDialog(
             stringResource(R.string.redact_apply), stringResource(R.string.redact_apply_text), stringResource(R.string.redact_apply), close, dangerous = true,
@@ -415,6 +421,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         }
     }
 
+    MadeDialog(app, model)
     model.textEdit?.let { edit ->
         val draft = edit.formula
         if (draft != null) FormulaScreen(draft, { edit.formula = null }) { written ->

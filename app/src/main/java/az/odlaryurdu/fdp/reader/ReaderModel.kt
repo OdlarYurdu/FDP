@@ -28,6 +28,10 @@ import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AnnotStyle
 import az.odlaryurdu.fdp.engine.AttachmentInfo
 import az.odlaryurdu.fdp.engine.DocumentInfo
+import az.odlaryurdu.fdp.engine.DocumentSaver
+import az.odlaryurdu.fdp.engine.Shrink
+import az.odlaryurdu.fdp.engine.Shrinker
+import androidx.core.net.toUri
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
 import az.odlaryurdu.fdp.engine.FormField
@@ -1274,6 +1278,97 @@ class ReaderModel(
         }
     }
 
+    /** Adds other PDFs at the end, one after the other. */
+    fun append(sources: List<Uri>) = longTask(R.string.busy_adding) {
+        readKeys()
+        var added = 0
+        val locked = ArrayList<String>()
+        for (source in sources) {
+            val file = files.newWorkFile("insert.pdf")
+            try {
+                withContext(Dispatchers.IO) { files.copy(source, file) }
+                added += engine { pages.insertDocument(this.pageCount, file) } ?: 0
+            } catch (_: PasswordRequiredException) {
+                locked += withContext(Dispatchers.IO) { files.displayName(source) }
+            } finally {
+                file.delete()
+                if (added > 0) {
+                    structureChanged()
+                    refreshState()
+                }
+            }
+        }
+        if (added > 0) say(R.string.msg_pages_added, added)
+        if (locked.isNotEmpty()) say(R.string.msg_merge_locked, locked.joinToString())
+    }
+
+    /** Documents that were made of this one and are in the list now. [before] and [after] are bytes, when it is about them. */
+    class Made(val files: List<File>, val before: Long = 0, val after: Long = 0)
+
+    var made by mutableStateOf<Made?>(null)
+
+    /** The document as it is now in a file of its own, which others can work on. */
+    private suspend fun copyTo(file: File) {
+        if (engine { isDirty } == true) writeTo(file) else withContext(Engine.dispatcher) { workFile.copyTo(file, overwrite = true) }
+    }
+
+    /** Runs [work], which makes new documents and tells each. They go into the list only when all are there. */
+    private fun making(@StringRes label: Int, work: suspend (whole: File, tell: (File) -> Unit) -> Made?) = longTask(label, cancellable = true) {
+        val whole = files.newWorkFile("whole.pdf")
+        val new = ArrayList<File>()
+        var done = false
+        try {
+            copyTo(whole)
+            made = work(whole) { new += it }?.also { m ->
+                m.files.asReversed().forEach { library.update(it.toUri().toString(), it.name) }
+                done = true
+            }
+        } finally {
+            whole.delete()
+            if (!done) new.forEach(File::delete)
+        }
+    }
+
+    private suspend fun progress(share: Float) {
+        busy = busy?.let { Busy(it.label, share, it.cancel) }
+        yield()
+    }
+
+    private val name get() = title.substringBeforeLast('.')
+
+    fun split(parts: List<IntRange>) = making(R.string.busy_splitting) { whole, tell ->
+        Made(parts.mapIndexed { i, part ->
+            progress(i.toFloat() / parts.size)
+            val file = withContext(Dispatchers.IO) { files.newOwnFile("$name (${PageParts.name(part)}).pdf") }
+            tell(file)
+            withContext(Engine.dispatcher) { DocumentSaver.take(whole, password, part.toList(), file) }
+            file
+        })
+    }
+
+    /** Writes a smaller copy. The document itself stays as it is. */
+    fun shrink(how: Shrink) = making(R.string.busy_shrinking) { whole, tell ->
+        val shrinker = withContext(Engine.dispatcher) { Shrinker(whole, password, how) }
+        try {
+            val steps = shrinker.pageCount * PAGE_PART + shrinker.pictureCount
+            for (page in 0 until shrinker.pageCount) {
+                withContext(Engine.dispatcher) { shrinker.look(page) }
+                progress(page * PAGE_PART / steps)
+            }
+            for (i in 0 until shrinker.pictureCount) {
+                withContext(Engine.dispatcher) { shrinker.shrink(i) }
+                progress((shrinker.pageCount * PAGE_PART + i) / steps)
+            }
+            val file = withContext(Dispatchers.IO) { files.newOwnFile("$name (${files.word(R.string.small)}).pdf") }
+            tell(file)
+            withContext(Engine.dispatcher) { shrinker.save(file) }
+            val before = whole.length()
+            if (file.length() < before * 0.95f) Made(listOf(file), before, file.length()) else null.also { say(R.string.msg_small_already) }
+        } finally {
+            withContext(NonCancellable + Engine.dispatcher) { shrinker.close() }
+        }
+    }
+
     fun extractPages(which: List<Int>, to: Uri) = longTask(R.string.busy_saving) {
         val file = files.newWorkFile("extract.pdf")
         val whole = files.newWorkFile("whole.pdf")
@@ -1282,7 +1377,7 @@ class ReaderModel(
             if (engine { saver.keepsHistory } == true) {
                 engine { saver.extract(which, file) }
             } else {
-                if (engine { isDirty } == true) writeTo(whole) else withContext(Engine.dispatcher) { workFile.copyTo(whole, overwrite = true) }
+                copyTo(whole)
                 withContext(Engine.dispatcher) { PdfSession.open(whole, password, fonts).use { it.saver.extract(which, file) } }
             }
             withContext(Dispatchers.IO) { files.write(file, to) }
@@ -1560,6 +1655,8 @@ class ReaderModel(
     }
 
     private companion object {
+        /** What looking at a page takes, compared with writing a picture anew. */
+        const val PAGE_PART = 0.1f
         /** Unsaved work is kept safe at most this often, in milliseconds, and by itself only up to this many bytes. */
         const val KEEP_EVERY = 45_000L
         const val KEEP_UP_TO = 30L * 1024 * 1024

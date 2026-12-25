@@ -36,6 +36,9 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
@@ -176,7 +179,7 @@ private fun ModeCard(mode: ColorMode, comfort: Float, sample: ImageBitmap?, on: 
 
 // ---- Tools ------------------------------------------------------------------------------------
 
-enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, FORMULA, READ_ALOUD, PRESENTATION, COPY_AREA, REPLACE, REDACT, APPLY_REDACTIONS, FLATTEN }
+enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, FORMULA, READ_ALOUD, PRESENTATION, COPY_AREA, REPLACE, REDACT, APPLY_REDACTIONS, FLATTEN, MERGE, SPLIT, SHRINK }
 
 @Composable
 fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction) -> Unit) = Sheet(onDismiss, stringResource(R.string.bar_tools)) {
@@ -214,11 +217,17 @@ fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction)
         tile(Icons.Rounded.DocumentScanner, R.string.tool_ocr, ToolAction.OCR, scheme.secondaryContainer, scheme.onSecondaryContainer, model.canEdit)
         tile(Icons.Rounded.Crop, R.string.tool_area, ToolAction.COPY_AREA, scheme.secondaryContainer, scheme.onSecondaryContainer, model.canCopy)
     }
+    group(R.string.tools_document) {
+        tile(Icons.Rounded.LibraryAdd, R.string.merge, ToolAction.MERGE, scheme.primaryContainer, scheme.onPrimaryContainer, model.canEdit)
+        tile(Icons.Rounded.ContentCut, R.string.split, ToolAction.SPLIT, scheme.primaryContainer, scheme.onPrimaryContainer, model.canEdit)
+        tile(Icons.Rounded.Compress, R.string.shrink, ToolAction.SHRINK, scheme.primaryContainer, scheme.onPrimaryContainer, model.canEdit)
+        tile(Icons.Rounded.FindReplace, R.string.find_replace, ToolAction.REPLACE, scheme.primaryContainer, scheme.onPrimaryContainer, model.canEdit)
+    }
     group(R.string.tools_protect) {
         tile(Icons.Rounded.VisibilityOff, R.string.tool_redact, ToolAction.REDACT, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
         tile(Icons.Rounded.LayersClear, R.string.redact_apply, ToolAction.APPLY_REDACTIONS, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
         tile(Icons.Rounded.Layers, R.string.flatten, ToolAction.FLATTEN, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
-        tile(Icons.Rounded.FindReplace, R.string.find_replace, ToolAction.REPLACE, scheme.primaryContainer, scheme.onPrimaryContainer, model.canEdit)
+        Spacer(Modifier.weight(1f))
     }
 }
 

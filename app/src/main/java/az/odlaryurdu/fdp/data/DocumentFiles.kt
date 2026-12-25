@@ -177,6 +177,8 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         }
     }.getOrNull() ?: p
 
+    fun word(text: Int): String = context.getString(text)
+
     fun freeSpace() = ownDir.usableSpace
 
     fun canWrite(uri: Uri): Boolean {

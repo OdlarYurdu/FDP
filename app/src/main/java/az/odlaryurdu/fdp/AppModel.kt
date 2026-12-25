@@ -23,6 +23,10 @@ import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.OcrWord
 import az.odlaryurdu.fdp.engine.PageEditor
+import az.odlaryurdu.fdp.engine.Encryption
+import az.odlaryurdu.fdp.engine.PasswordRequiredException
+import az.odlaryurdu.fdp.word.WordPasswordException
+import kotlinx.coroutines.CancellationException
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Picture
 import az.odlaryurdu.fdp.engine.PictureLayout
@@ -432,6 +436,66 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private class NoSpace : IOException()
+
+    /** Joins documents to a new one, in this order. Those of Word and slides become pages first. */
+    fun merge(parts: List<LibraryEntry>, title: String) {
+        if (opening || making != null || parts.isEmpty()) return
+        val job = Job(scope.coroutineContext[Job])
+        val state = Making(parts.size, job::cancel)
+        making = state
+        scope.launch(job) {
+            val used = ArrayList<File>()
+            var own: File? = null
+            var whole: PdfSession? = null
+            try {
+                for (part in parts) {
+                    try {
+                        val file = pagesOf(part, used)
+                        withContext(Engine.dispatcher) { whole?.let { it.pages.insertDocument(it.pageCount, file) } ?: run { whole = PdfSession.open(file, null, fonts) } }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        // Which of them is the useful part of what can be told.
+                        if (e is PasswordRequiredException || e is WordPasswordException) messages.trySend(Message(R.string.msg_merge_locked, part.title))
+                        else messages.trySend(Message(R.string.msg_merge_failed, part.title))
+                        return@launch
+                    }
+                    state.done++
+                }
+                val file = withContext(Dispatchers.IO) { files.newOwnFile(title) }
+                own = file
+                withContext(Engine.dispatcher) { whole!!.saver.save(file, Encryption.Remove) }
+                val work = files.newWorkFile(file.name)
+                withContext(Dispatchers.IO) { file.copyTo(work) }
+                library.update(file.toUri().toString(), file.name)
+                own = null
+                if (opening || hasUnsaved()) work.delete() else show(file.toUri(), file.name, work, unsaved = false)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                messages.trySend(Message.of(e))
+            } finally {
+                making = null
+                withContext(NonCancellable + Engine.dispatcher) { whole?.close() }
+                used.forEach(File::delete)
+                own?.delete()
+                job.cancel()
+            }
+        }
+    }
+
+    /** The document as a PDF in a file that goes to [used]. */
+    private suspend fun pagesOf(entry: LibraryEntry, used: MutableList<File>): File {
+        val file = files.newWorkFile(entry.title).also(used::add)
+        withContext(Dispatchers.IO) { files.copy(entry.uri.toUri(), file) }
+        val isWord = withContext(Dispatchers.IO) { WordFile.isWord(file) }
+        if (!isWord && !withContext(Dispatchers.IO) { WordFile.isSlides(file) }) {
+            if (withContext(Dispatchers.IO) { WordFile.isCompound(file) }) throw WordPasswordException()
+            return file
+        }
+        val pdf = files.newWorkFile("x.pdf").also(used::add)
+        withContext(Dispatchers.IO) { WordFile.check(file); if (isWord) WordFile.useUsualNames(file) }
+        if (isWord) WordToPdf.convert(getApplication(), file, pdf) else WordToPdf.convertSlides(getApplication(), file, pdf)
+        return pdf
+    }
 
     val pictures = PictureList(File(app.filesDir, "pictures.json")) { work ->
         scope.launch(writer + NonCancellable) { work() }
