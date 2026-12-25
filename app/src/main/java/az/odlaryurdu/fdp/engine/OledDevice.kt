@@ -96,12 +96,13 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
                 box == null -> rgb
                 minOf(box.width, box.height) < LINE * scale -> OledColors.line(rgb)
                 // A small dark shape is a sign of its own, or it is there to carry one.
-                OledColors.isDark(rgb) && box.width < SIGN * scale && box.height < SIGN * scale && !box.holdsLight -> OledColors.letter(rgb)
+                (OledColors.isDark(rgb) && box.isWithin(SIGN) || OledColors.luminance(rgb) < 0.14f && box.isWithin(DOT)) && !box.holdsLight -> OledColors.letter(rgb)
                 else -> OledColors.area(rgb, isPaper = box.isMostOfPage)
             }
         }) { newCs, new -> to.fillPath(path, evenOdd, ctm, newCs, new, alpha, cp) }
     }
 
+    private fun PRect.isWithin(points: Float) = width < points * scale && height < points * scale
     private val PRect.holdsLight get() = known.lights.any { l -> l.centerX * scale in x0..x1 && l.centerY * scale in y0..y1 }
     private val PRect.isMostOfPage get() = width * height > page.width * page.height * 0.6f
 
@@ -311,6 +312,8 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
         /** Points: thinner shapes are lines, and shapes smaller than a sign carry nothing. */
         const val LINE = 2.5f
         const val SIGN = 30f
+        /** Dots and the heads of arrows, which belong to lines. */
+        const val DOT = 12f
         const val MOST_GROUNDS = 2000
         /** More light text than this is not looked for. */
         const val MOST = 2000

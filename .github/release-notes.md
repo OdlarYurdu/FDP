@@ -45,6 +45,7 @@ FDP 2.0 finds and replaces, joins and splits, changes the text of slides, and sc
 
 **Also better**
 
+- OLED: colours of circuit diagrams and other drawings glow. Dark red becomes red instead of pink, and blue lines can be seen.
 - PDF to Word keeps the different headers of odd and even pages, pictures of recognized scans, and hyphens and turned text.
 - Word: tracked changes print as they are shown, and changes in footnotes are saved.
 - Slides that are hidden in a presentation are not shown.
