@@ -18,6 +18,19 @@ class LibraryTest {
         assertEquals(listOf("Əsas.pdf", 7, 0.25f, 1.5f, 20, listOf(Bookmark(3, "Giriş")), true), listOf(e.title, e.page, e.fraction, e.zoom, e.pageCount, e.bookmarks, e.pinned))
     }
 
+    /** One bad entry does not cost the others, and a list that cannot be read is kept and told of. */
+    @Test fun aDamagedListLosesAsLittleAsPossible() {
+        Library(file).run { update("a", "A"); update("b", "B") }
+        file.writeText(file.readText().replaceFirst("\"uri\":\"a\"", "\"was\":\"a\""))
+        Library(file).run { assertEquals(listOf("b"), entries.map { it.uri }); assertTrue(isDamaged) }
+        file.writeText("[{")
+        val l = Library(file)
+        assertTrue(l.isDamaged && l.entries.isEmpty())
+        assertEquals("[{", folder.root.resolve("library.json.bad").readText())
+        l.find(listOf(LibraryEntry("c", "C.pdf", 1)))
+        Library(file).run { assertEquals(listOf("c"), entries.map { it.uri }); assertTrue(!isDamaged) }
+    }
+
     @Test fun pinnedFirstThenNewest() {
         val l = Library(file)
         for (i in 1..3) l.update("u$i", "$i") { it.copy(openedAt = i.toLong(), pinned = i == 1) }

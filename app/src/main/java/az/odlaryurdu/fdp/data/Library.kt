@@ -30,6 +30,10 @@ data class LibraryEntry(
 /** Recent documents with reading positions and bookmarks, kept in one small JSON file. */
 class Library(private val file: File, private val write: (() -> Unit) -> Unit = { it() }) {
 
+    /** The list could not be read, or only in part. What the user kept in the app has to be found again, see [find]. */
+    var isDamaged = false
+        private set
+
     var entries by mutableStateOf(read())
         private set
 
@@ -37,7 +41,7 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
 
     fun update(uri: String, title: String, change: (LibraryEntry) -> LibraryEntry = { it }) {
         val now = change(this[uri]?.copy(title = title) ?: LibraryEntry(uri, title, System.currentTimeMillis()))
-        entries = (entries.filter { it.uri != uri } + now).sortedWith(compareByDescending<LibraryEntry> { it.pinned }.thenByDescending { it.openedAt })
+        entries = (entries.filter { it.uri != uri } + now).sortedWith(ORDER)
         save()
     }
 
@@ -74,10 +78,22 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
         }
     }
 
-    private fun read(): List<LibraryEntry> = runCatching {
-        val array = JSONArray(file.readText())
-        List(array.length()) { fromJson(array.getJSONObject(it)) }
-    }.getOrDefault(emptyList())
+    private fun read(): List<LibraryEntry> {
+        if (!file.exists()) return emptyList()
+        val array = runCatching { JSONArray(file.readText()) }.getOrNull()
+        val good = array?.let { a -> List(a.length()) { runCatching { fromJson(a.getJSONObject(it)) }.getOrNull() }.filterNotNull() }.orEmpty()
+        isDamaged = array == null || good.size < array.length()
+        if (isDamaged) runCatching { file.copyTo(File(file.path + ".bad"), overwrite = true) }
+        return good
+    }
+
+    /** Puts documents back into the list that are missing in it. */
+    fun find(documents: List<LibraryEntry>) {
+        val new = documents.filter { this[it.uri] == null }
+        if (new.isEmpty()) return
+        entries = (entries + new).sortedWith(ORDER)
+        save()
+    }
 
     private fun toJson(e: LibraryEntry) = JSONObject().apply {
         put("uri", e.uri)
@@ -109,5 +125,6 @@ class Library(private val file: File, private val write: (() -> Unit) -> Unit = 
 
     private companion object {
         const val MAX_ENTRIES = 60
+        val ORDER = compareByDescending<LibraryEntry> { it.pinned }.thenByDescending { it.openedAt }
     }
 }

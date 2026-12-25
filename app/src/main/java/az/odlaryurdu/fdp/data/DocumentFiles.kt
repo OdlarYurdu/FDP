@@ -140,6 +140,9 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         return generateSequence(1) { it + 1 }.map { File(ownDir, base + (if (it == 1) "" else " ($it)") + ext.ifEmpty { ".pdf" }) }.first { !it.exists() }
     }
 
+    /** All documents that are kept in the app. Blocking. */
+    fun own(): List<File> = ownDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }.orEmpty()
+
     fun isOwn(uri: Uri) = uri.scheme == ContentResolver.SCHEME_FILE && uri.toFile().parentFile == ownDir
 
     private fun keepAccess(uri: Uri): Boolean {
@@ -232,7 +235,9 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         try {
             pour(from, to)
         } catch (e: Throwable) {
-            if (old.length() > 0 && runCatching { pour(old, to) }.isSuccess) kept?.let(recovery::drop)
+            if (old.length() > 0) {
+                if (runCatching { pour(old, to) }.isSuccess) kept?.let(recovery::drop)
+            } else runCatching { DocumentsContract.deleteDocument(resolver, to) } // Made for this only, and nobody wants an empty one.
             throw e
         } finally {
             before.delete()

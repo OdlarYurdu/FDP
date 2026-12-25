@@ -263,6 +263,13 @@ class ConversionTest {
         assertTrue(word.parts.keys.toString(), word.parts.keys.any { it.startsWith("word/media/") })
     }
 
+    @Test fun oddAddressesAndTinyPagesMakeNoBrokenDocument() {
+        val word = convert(Paper(30f, 20f).apply { line("a b", 4f, 10f, 5f); links += SourceLink(PRect(0f, 0f, 30f, 20f), "https://example.org/a b?c=100%&d={1}") }, Paper(3000f, 2000f).apply { line("Plan of a large house", 100f, 100f, 20f) })
+        val links = word.parts.getValue("word/_rels/document.xml.rels").decodeToString()
+        assertTrue(links, "https://example.org/a%20b?c=100%25&amp;d=%7B1%7D" in links)
+        assertTrue(word.all("w:pgSz").all { it.getAttribute("w:w").toInt() <= 31680 })
+    }
+
     @Test fun aLinkThatIsNoWebAddressIsLeftOut() {
         val word = convert(paper {
             line("Bura toxunun və davam edin", 57f, 100f)

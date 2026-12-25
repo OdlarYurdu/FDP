@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.engine.word
 
 import java.io.OutputStream
+import java.net.URI
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -95,7 +96,7 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         append("<w:sectPr>")
         for ((p, pages) in stories) append("""<w:${p.name.dropLast(1)}Reference w:type="$pages" r:id="r_${p.name}"/>""")
         append("""<w:type w:val="${if (s.newPage) "nextPage" else "continuous"}"/>""")
-        append("""<w:pgSz w:w="${twips(s.width)}" w:h="${twips(s.height)}"${if (s.width > s.height) " w:orient=\"landscape\"" else ""}/>""")
+        append("""<w:pgSz w:w="${twips(min(s.width, LARGEST))}" w:h="${twips(min(s.height, LARGEST))}"${if (s.width > s.height) " w:orient=\"landscape\"" else ""}/>""")
         val m = s.margins
         val head = content.running.header.let { if (it.isEmpty()) 36f else minOf(m.top * 0.5f, 36f) }
         append("""<w:pgMar w:top="${twips(m.top)}" w:right="${twips(m.right)}" w:bottom="${twips(m.bottom)}" w:left="${twips(m.left)}" w:header="${twips(head)}" w:footer="${twips(minOf(m.bottom * 0.5f, 30f))}" w:gutter="0"/>""")
@@ -223,9 +224,12 @@ internal class DocxWriter(private val content: WordContent, private val title: S
 
     private fun link(address: String): String? {
         if (LINKS.none { address.startsWith(it, ignoreCase = true) }) return null
+        // Word calls a document damaged when a single address in it is none.
+        val valid = LETTERS.replace(address.trim()) { m -> m.value.toByteArray().joinToString("") { "%" + (it.toInt() and 0xFF or 0x100).toString(16).drop(1).uppercase() } }
+        if (runCatching { URI(valid) }.isFailure) return null
         return addresses.getOrPut(part to address) {
             val id = "l${++part.count}"
-            part.relations.append("""<Relationship Id="$id" Type="$OFFICE/relationships/hyperlink" Target="${escape(address)}" TargetMode="External"/>""")
+            part.relations.append("""<Relationship Id="$id" Type="$OFFICE/relationships/hyperlink" Target="${escape(valid)}" TargetMode="External"/>""")
             id
         }
     }
@@ -345,7 +349,12 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         private const val DRAWING = "http://schemas.openxmlformats.org/drawingml/2006"
         private const val TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml"
         private const val NAMESPACES = """xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="$OFFICE/relationships" xmlns:wp="$DRAWING/wordprocessingDrawing" xmlns:m="$OFFICE/math""""
+        /** What has no place in an address: spaces, quotes, and per cent signs that stand for nothing. */
+        private val LETTERS = Regex("""[\s"<>\\^`{|}\p{Cntrl}]|%(?![0-9A-Fa-f]{2})""")
         private val LINKS = listOf("http://", "https://", "mailto:")
+
+        /** Points: 22 inches, more is an error for Word. */
+        private const val LARGEST = 1584f
 
         /** Points; about a third of a page. */
         private const val SMALL_TABLE = 260f

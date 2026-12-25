@@ -190,7 +190,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
         if (solid.isEmpty()) return@mapValues Margins(56f, 56f, 56f, 56f)
         fun low(v: List<Float>) = v.sorted()[v.size / 10]
         fun high(v: List<Float>) = v.sortedDescending()[v.size / 10]
-        val left = low(solid.map { s -> s.minOf { it.box.x0 } }).coerceIn(14f, p.width * 0.35f)
+        val left = low(solid.map { s -> s.minOf { it.box.x0 } }).coerceIn(min(14f, p.width * 0.1f), p.width * 0.35f)
         val right = p.width - max(high(solid.map { s -> s.maxOf { it.box.x1 } }), p.width - left)
         // Letters of the first line stand below the edge of the line, so the margin starts higher.
         val top = low(which.mapNotNull { i -> bodies[i].minOfOrNull { it.box.y0 } }) - 3f
@@ -198,7 +198,7 @@ internal class WordDocument(private val pages: List<PageItems>) {
         val footTop = which.minOf { i -> repeated[i].filter { it.box.centerY > p.height / 2 }.minOfOrNull { it.box.y0 } ?: p.height }
         val headBottom = which.maxOf { i -> repeated[i].filter { it.box.centerY < p.height / 2 }.maxOfOrNull { it.box.y1 } ?: 0f }
         // A little room at the bottom keeps the pages apart when Word sets the lines slightly wider.
-        Margins(left, max(top, headBottom + 2f).coerceIn(14f, p.height * 0.4f), right.coerceIn(14f, p.width * 0.4f), min(bottom - 12f, p.height * 0.2f).coerceAtLeast(min(p.height - footTop + 2f, bottom)).coerceAtLeast(18f))
+        Margins(left, max(top, headBottom + 2f).coerceIn(min(14f, p.height * 0.1f), p.height * 0.4f), right.coerceIn(min(14f, p.width * 0.1f), p.width * 0.4f), min(bottom - 12f, p.height * 0.2f).coerceAtLeast(min(p.height - footTop + 2f, bottom)).coerceAtLeast(18f))
     }
 
     // ---- Headings -----------------------------------------------------------------------------

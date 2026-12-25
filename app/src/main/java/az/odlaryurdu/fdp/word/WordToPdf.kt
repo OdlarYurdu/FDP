@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.word
 
 import android.content.Context
 import android.print.PdfPrint
+import android.os.SystemClock
 import android.print.PrintAttributes
 import android.view.View
 import az.odlaryurdu.fdp.R
@@ -13,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
@@ -22,7 +24,9 @@ class WordPasswordException : IOException()
 
 /** Lays a Word document or a presentation out in its pages and writes them as a PDF, so that it can be read like one. */
 object WordToPdf {
+    /** So long nothing may be heard of a document that is laid out. */
     private const val TIMEOUT = 120_000L
+    private const val STEP = 1000L
     private const val PX_PER_INCH = 96f
     private const val MAX_SIDE = 20_000
 
@@ -38,7 +42,9 @@ object WordToPdf {
 
     private suspend fun convert(context: Context, target: File, open: (on: (String, Any?) -> Unit) -> OfflinePage) = withContext(Dispatchers.Main) {
         val sizes = CompletableDeferred<List<Pair<Int, Int>>>()
+        var heard = SystemClock.elapsedRealtime()
         val page = open { event, value ->
+            heard = SystemClock.elapsedRealtime()
             when (event) {
                 "print" -> try {
                     val all = value as JSONArray
@@ -58,7 +64,10 @@ object WordToPdf {
             // It is never shown, but without a size it would lay nothing out.
             page.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
             page.layout(0, 0, 1200, 1600)
-            val pages = withTimeout(TIMEOUT) { sizes.await() }
+            // A long document takes longer, but every page and slide of it is told.
+            while (!sizes.isCompleted && SystemClock.elapsedRealtime() - heard < TIMEOUT) withTimeoutOrNull(STEP) { sizes.join() }
+            if (!sizes.isCompleted) throw IOException(context.getString(R.string.too_heavy))
+            val pages = sizes.await()
             if (pages.isEmpty()) throw IOException("No pages")
             print(page, pages, target)
         } catch (e: TimeoutCancellationException) {

@@ -136,7 +136,7 @@ internal object PageReader {
         items += shapes(page, found, empty, remaining, drawings + formulas.items.map { it.box } + items.filterIsInstance<GridItem>().map { it.box } + pictures.map { it.box })
         for (t in page.turned) {
             val box = t.inset(-1f).within(page) ?: continue
-            if (drawings.any { it.contains(box.centerX, box.centerY) } || remaining.any { it.box.intersects(box) }) continue
+            if (drawings.any { it.contains(box.centerX, box.centerY) } || remaining.any { box.contains(it.box.centerX, it.box.centerY) }) continue
             page.render(box)?.let { fixed += PictureItem(box, it) }
         }
         items += formulas.items

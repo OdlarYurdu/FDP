@@ -137,6 +137,7 @@ async function open() {
         post('problem', String(e?.message ?? e));
       }
       // Lets the page breathe, so that a long presentation does not count as hung.
+      post('slide', i + 1);
       await new Promise((done) => setTimeout(done));
     }
     await Promise.allSettled(waits);

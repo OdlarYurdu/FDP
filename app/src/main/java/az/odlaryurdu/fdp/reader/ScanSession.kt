@@ -95,6 +95,10 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         runCatching {
             val saved = JSONObject(index.readText()).getJSONArray("pages")
             for (i in 0 until saved.length()) read(saved.getJSONObject(i))?.let(list::add)
+        }.onFailure {
+            // Without the list the photos are still there. The time tells their order.
+            list.clear()
+            folder.listFiles()?.filter { PAGE.matches(it.name) }?.sortedBy { it.lastModified() }?.forEach { list += ScannedPage(it, null, Filter.ORIGINAL) }
         }
         list.forEach { if (result(it).exists()) ready[it.key] = true }
         tidy(atStart = true)
@@ -358,6 +362,8 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     }
 
     private companion object {
+        /** A photo that belongs to a page, and not what was made of it. */
+        val PAGE = Regex("page-[0-9a-f-]{36}\\.jpg")
         /** Longer side of the photos that are kept: as much as a page can use. */
         const val PHOTO = 3600
         const val PREVIEW = 1400

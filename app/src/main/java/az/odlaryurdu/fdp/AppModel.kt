@@ -99,7 +99,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     init {
         // Development builds are signed differently and could not be replaced anyway.
         if (settings.checkUpdates && !BuildConfig.DEBUG) updates.check(asked = false)
-        scope.launch(Dispatchers.IO) { files.cleanUp() }
+        scope.launch {
+            val own = withContext(Dispatchers.IO) {
+                files.cleanUp()
+                if (library.isDamaged) files.own().map { LibraryEntry(it.toUri().toString(), it.name, it.lastModified()) } else emptyList()
+            }
+            library.find(own)
+        }
         // The first document need not wait for the engine then.
         scope.launch(Engine.dispatcher) { PdfSession.warmUp() }
     }
