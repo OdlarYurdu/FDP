@@ -58,6 +58,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 enum class Screen { HOME, READER, WORD, SETTINGS, SCAN, PICTURES, ABOUT }
 
@@ -451,7 +452,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (before == 0L) null else (items.sumOf { p -> p.size.takeIf { it > 0 } ?: (known.sumOf { it.size } / known.size) } * (after.toDouble() / before)).toLong()
     }
 
-    private val seen = java.util.concurrent.ConcurrentHashMap<Pair<Uri, Images.Quality>, Long>()
+    private val seen = ConcurrentHashMap<Pair<Uri, Images.Quality>, Long>()
 
     fun createFromPictures(title: String, expected: Long?) {
         val quality = settings.pictureQuality
@@ -474,8 +475,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Turns the scanned pages into a document in which one can search. They are given up only once it exists. */
     fun createFromScan(title: String) {
-        val words = HashMap<ScannedPage, List<OcrWord>>()
-        val widths = HashMap<ScannedPage, Int>()
+        // Several pages are finished at the same time.
+        val words = ConcurrentHashMap<ScannedPage, List<OcrWord>>()
+        val widths = ConcurrentHashMap<ScannedPage, Int>()
         val all = scan.pages.toList()
         var placed = emptyList<ScannedPage>()
         val done: () -> Unit = {

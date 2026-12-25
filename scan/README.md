@@ -1,6 +1,6 @@
 # Models of the scanner
 
-The five small networks in `app/src/main/assets/scan` run on the phone with [ONNX Runtime](https://onnxruntime.ai/). Nothing here is needed to build the app; these files show where the models come from and how to make them again.
+The six small networks in `app/src/main/assets/scan` run on the phone with [ONNX Runtime](https://onnxruntime.ai/). Nothing here is needed to build the app; these files show where the models come from and how to make them again.
 
 | File | What it does | From |
 |---|---|---|
@@ -8,7 +8,8 @@ The five small networks in `app/src/main/assets/scan` run on the phone with [ONN
 | `flatten.onnx` | tells how a page is bent | [UVDoc](https://huggingface.co/PaddlePaddle/UVDoc_onnx) by PaddlePaddle, only the part up to the grid, Apache 2.0 |
 | `lines.onnx` | finds lines of text | PP-OCRv6 small, detection, [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), Apache 2.0 |
 | `letters.onnx`, `letters.txt` | reads a line | PP-OCRv6 small, recognition, PaddleOCR, Apache 2.0 |
-| `clean.onnx` | black letters on white paper | trained for FDP with the files in `clean`, AGPL 3.0 like FDP |
+| `clean.onnx` | white paper, with the colours and half-tones of the page | trained for FDP with the files in `clean`, AGPL 3.0 like FDP |
+| `print.onnx` | black letters on white paper, for "Like Word" | the same network, trained much longer |
 
 ## What was changed
 
@@ -21,20 +22,22 @@ The five small networks in `app/src/main/assets/scan` run on the phone with [ONN
 | `det-6small.onnx` | `d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e` |
 | `rec-6small.onnx` with its settings `rec-6small.yml` | `5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634` |
 
-## Training `clean`
+## Training `clean` and `print`
 
 Pages and their "photos" are drawn by `clean/data.py`: random words with Azerbaijani letters, tables, drawings and handwriting, then folds, shadows, haze, blur, noise and JPEG. No pictures of other people are used. It needs PyTorch, OpenCV, Pillow, onnx and fonts that have Azerbaijani letters (`fc-list :lang=az`).
 
 ```bash
-cd scan/clean && T=2 W=2 LR=1.8e-3 python train.py 240 && python export.py n-14000.pt ../../app/src/main/assets/scan/clean.onnx
+cd scan/clean && T=2 W=2 LR=1.8e-3 python train.py 240 && python export.py n-14000.pt ../../app/src/main/assets/scan/print.onnx
 ```
 
-The `clean.onnx` in the app is the state after 14000 of 21109 steps (four hours on four processor cores). Compared with the file of FDP 1.8.0:
+`print.onnx` is the state after 14000 of 21109 steps (four hours on four processor cores). Compared in black and white:
 
-| | 1.8.0 | now | after 8000 steps | after 21109 steps |
+| | `clean` | `print` | after 8000 steps | after 21109 steps |
 |---|---|---|---|---|
 | 21 photos of real pages: half-tones left, share of the page | 8.6 % | 4.8 % | 3.7 % | 5.1 % |
 | 360 drawn pages not used in the training: ink that got lost | 12.0 % | 7.6 % | 8.7 % | 7.3 % |
 | the same pages: paper that got dirty | 0.89 % | 0.74 % | 0.91 % | 0.78 % |
 
-The state after 8000 steps leaves fewer half-tones on a leaflet with a coloured ground, but loses more ink and keeps white blotches on a dark page. Longer training is better on drawn pages and not on real ones, so compare on real photos before replacing the file.
+The state after 8000 steps leaves fewer half-tones on a leaflet with a coloured ground, but loses more ink and keeps white blotches on a dark page. Longer training is better on drawn pages and not on real ones.
+
+`clean.onnx` is an early state (about 1600 steps, before printed bands and boxes were added to `clean/data.py`). It is the better one where colours count: `print` makes coloured boxes much darker and takes the half-tones out of photographs. So look at real photos in all filters before replacing one of the files.

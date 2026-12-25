@@ -49,7 +49,7 @@ class Scanner(models: Models) {
     /** @param words those of the page, if they are known already */
     fun finish(flat: Pixels, filter: Filter, words: List<OcrWord> = text.read(flat), goOn: () -> Unit = {}): Page {
         if (filter == Filter.ORIGINAL) return Page(flat.w, flat.h, flat, null, words)
-        val ink = cleaner.ink(flat, goOn)
+        val ink = cleaner.ink(flat, tones = filter != Filter.BLACK_WHITE, goOn)
         return when (filter) {
             Filter.DOCUMENT -> Page(flat.w, flat.h, cleaner.coloured(flat, ink), null, words)
             Filter.GRAY -> Page(flat.w, flat.h, null, ink, words)

@@ -24,7 +24,8 @@ Black pages with real pictures, text that makes room for itself, and presentatio
 
 **Scanner**
 
-- The AI that turns a photo into black letters on white paper was trained much longer. Coloured letters come out black, coloured bands leave fewer grey blotches, thin letters break less often, and pages with a dark ground stay dark.
+- "Like Word" has its own AI now, trained for hours: coloured letters come out black, coloured bands leave fewer grey blotches, thin letters break less often, and pages with a dark ground stay dark.
+- Making a PDF of several scanned pages could fail now and then. It no longer does.
 
 **Safety**
 

@@ -6,8 +6,11 @@ import kotlin.math.min
 
 /** Makes a photographed page look as it did when it was printed: white paper and dark letters, without shadows, creases and stains. */
 class Cleaner(private val models: Models) {
-    /** How bright the clean page is everywhere, from black (0) to white (255), a byte for every pixel. */
-    fun ink(page: Pixels, goOn: () -> Unit = {}): ByteArray {
+    /**
+     * How bright the clean page is everywhere, from black (0) to white (255), a byte for every pixel.
+     * @param tones whether colours and the half-tones of pictures matter; otherwise all that is printed becomes as black as it can
+     */
+    fun ink(page: Pixels, tones: Boolean, goOn: () -> Unit = {}): ByteArray {
         val out = ByteArray(page.w * page.h)
         val step = TILE - 2 * EDGE
         val tile = FloatArray(TILE * TILE * 3)
@@ -26,7 +29,7 @@ class Cleaner(private val models: Models) {
                     tile[2 * TILE * TILE + i] = (c and 0xff) / 255f
                 }
             }
-            val clean = models.run("clean", tile, 1, 3, TILE, TILE).data
+            val clean = models.run(if (tones) "clean" else "print", tile, 1, 3, TILE, TILE).data
             for (y in EDGE until TILE - EDGE) {
                 val oy = y0 + y
                 if (oy >= page.h) break

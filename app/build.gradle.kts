@@ -63,6 +63,11 @@ android {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
 
+    testOptions.unitTests.all {
+        // The tests read the models and fonts right from the sources, so they have to run again when these change.
+        it.inputs.dir("src/main/assets").withPropertyName("assets").withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+
     lint {
         warningsAsErrors = false
         abortOnError = true
