@@ -228,6 +228,7 @@
     <string name="msg_no_room">There is no room for that much text here. Shorten it or choose a smaller size.</string>
     <string name="msg_no_redactions">Nothing is marked for redaction</string>
     <string name="msg_no_space">There is not enough free space on the device</string>
+    <string name="msg_opens_later">This opens when the current work is done</string>
     <string name="msg_no_speech">No voice that works without internet is available</string>
     <string name="msg_no_text_here">There is no text here</string>
     <string name="msg_not_kept">Unsaved changes could not be kept safe. Save the document to be sure.</string>

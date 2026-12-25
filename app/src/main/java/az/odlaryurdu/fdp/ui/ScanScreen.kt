@@ -34,6 +34,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -331,15 +332,17 @@ private fun Look(icon: ImageVector, label: Int, on: Boolean, modifier: Modifier,
     }
 }
 
-/** Something that can be done with the page. */
+/** Something that can be done with the page, or that is [on] or off. */
 @Composable
-private fun Change(icon: ImageVector, label: Int, modifier: Modifier, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Change(icon: ImageVector, label: Int, modifier: Modifier, on: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val front = (if (on) scheme.primary else scheme.onSurface).copy(alpha = if (enabled) 1f else 0.38f)
+    val front = (if (on == true) scheme.primary else scheme.onSurface).copy(alpha = if (enabled) 1f else 0.38f)
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled, role = Role.Button, onClick = onClick).padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
+        modifier.clip(RoundedCornerShape(16.dp)).then(
+            if (on == null) Modifier.clickable(enabled, role = Role.Button, onClick = onClick) else Modifier.toggleable(on, enabled, Role.Switch) { onClick() },
+        ).padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.clip(CircleShape).background(if (on) scheme.primary.copy(alpha = 0.16f) else Color.Transparent).padding(14.dp, 3.dp)) { Icon(icon, null, Modifier.size(22.dp), front) }
+        Box(Modifier.clip(CircleShape).background(if (on == true) scheme.primary.copy(alpha = 0.16f) else Color.Transparent).padding(14.dp, 3.dp)) { Icon(icon, null, Modifier.size(22.dp), front) }
         Text(stringResource(label), color = front, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }

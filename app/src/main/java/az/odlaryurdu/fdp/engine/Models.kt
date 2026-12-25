@@ -109,6 +109,9 @@ data class AnnotStyle(
     val fontSize: Float = 14f,
 )
 
+/** What can be changed about it, as it is now. What it lacks is as usual. */
+val AnnotInfo.style get() = AnnotStyle(color ?: AnnotStyle().color, fillColor, opacity, borderWidth ?: 1f, fontSize ?: 14f)
+
 enum class FieldKind { TEXT, CHECKBOX, RADIO, COMBO, LIST, SIGNATURE, BUTTON }
 
 data class FormField(

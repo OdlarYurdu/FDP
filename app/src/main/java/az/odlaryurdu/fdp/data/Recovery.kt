@@ -35,6 +35,8 @@ class Recovery(private val folder: File) {
         fun forget() {
             file.delete()
             infoOf(file).delete()
+            // Left behind when the app ended while it was being written.
+            File(file.path + ".part").delete()
         }
 
         /** Takes over work that was found and is open again. */

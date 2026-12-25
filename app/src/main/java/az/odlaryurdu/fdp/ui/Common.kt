@@ -295,9 +295,9 @@ fun ActionRow(icon: ImageVector, label: String, supporting: String? = null, onCl
 }
 
 @Composable
-fun IconAction(icon: ImageVector, @StringRes label: Int, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit) {
+fun IconAction(icon: ImageVector, @StringRes label: Int, enabled: Boolean = true, tint: Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val name = stringResource(label)
-    IconButton(onClick, enabled = enabled) {
+    IconButton(onClick, modifier, enabled) {
         Icon(icon, name, tint = tint ?: LocalContentColor.current)
     }
 }

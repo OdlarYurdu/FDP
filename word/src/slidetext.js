@@ -59,7 +59,19 @@ export function write(body, wanted) {
 
   const first = part(body, 'p');
   if (!first) return false;
+  // Without a whole line the next one keeps its own look, although it now follows where the other began.
+  let next = null;
+  if (!added) {
+    let [from, to] = [start, before.length - end];
+    while (from > 0 && before[from - 1] !== '\n' && before[from - 1] === before[to - 1]) from--, to--;
+    if (to > from && old[to - 1].p && (!from || before[from - 1] === '\n')) {
+      next = old[to - 1];
+      start = from;
+      end = before.length - to;
+    }
+  }
   const head = old.slice(0, start);
+  if (next && start) head[start - 1] = next;
   const tail = old.slice(old.length - end);
   // Whose looks new letters take: of what stands before them in the line, else of what follows.
   const near = (list, step) => {
@@ -74,7 +86,7 @@ export function write(body, wanted) {
   const middle = [...added.replaceAll(THING, '')].flatMap((c) => c.split('').map((c) => (c === '\n' ? { c, p: own.cloneNode(false), like: own } : { c, e: run ?? fresh })));
 
   // One list for each paragraph.
-  const lines = [{ p: first, all: [] }];
+  const lines = [{ p: next && !start ? next.p : first, all: [] }];
   for (const l of [...head, ...middle, ...tail]) {
     if (l.p) {
       if (l.like && part(l.like, 'pPr')) l.p.append(part(l.like, 'pPr').cloneNode(true));

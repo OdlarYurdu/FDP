@@ -22,6 +22,7 @@ import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.head
 import java.io.DataInputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
@@ -206,6 +207,18 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
             to.delete()
             throw e
         }
+    }
+
+    /** Whether [uri] can be read. What is out of reach only for now, like without a connection, counts as readable. */
+    fun canRead(uri: Uri): Boolean = try {
+        resolver.openAssetFileDescriptor(uri, "r")?.close()
+        true
+    } catch (_: SecurityException) {
+        false
+    } catch (_: FileNotFoundException) {
+        false
+    } catch (_: Exception) {
+        true
     }
 
     /** Replaces the contents of [to] with [from]. */

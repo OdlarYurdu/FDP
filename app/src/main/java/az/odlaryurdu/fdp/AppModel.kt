@@ -2,12 +2,14 @@ package az.odlaryurdu.fdp
 
 import android.app.ActivityManager
 import android.app.Application
+import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.net.toFile
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
@@ -57,10 +59,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -131,11 +135,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Came from another app while a document was being opened. */
     private var next: Uri? = null
 
+    /** Opens a document when the work on the one that is open is done. */
+    private var waiting: Job? = null
+
+    /** Closing the document now would end work on it that takes long, like the recognition of its text. */
+    private fun isBusy() = reader?.busy != null || editor?.busy != null
+
     /** @param hint what the app that sends the document calls it, for when the document itself has no name */
     fun open(source: Uri, hint: String? = null) {
         if (hint != null) hints[source] = hint
         if (opening) {
             next = source
+            return
+        }
+        waiting?.cancel()
+        if (isBusy()) {
+            waiting = scope.launch {
+                val idle = snapshotFlow { isBusy() }
+                if (withTimeoutOrNull(500) { idle.first { !it } } == null) {
+                    messages.trySend(Message(R.string.msg_opens_later))
+                    idle.first { !it }
+                }
+                waiting = null
+                open(source)
+            }
             return
         }
         if (hasUnsaved()) {
@@ -150,7 +173,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (opened.isNew || isStray(opened.uri)) made = opened.uri
                 val work = opened.workFile
                 // Getting and converting the file can take long, and meanwhile one can go on writing in the open one.
-                fun later(): Boolean {
+                suspend fun later(): Boolean {
+                    snapshotFlow { isBusy() }.first { !it }
                     if (!hasUnsaved()) {
                         closeEditor(reopen = false)
                         return false
@@ -589,7 +613,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Scanning -----------------------------------------------------------------------------
 
-    val scan = ScanSession(File(app.filesDir, "scan"), ocr.scanner, scope, { settings.scanFilter }) { messages.trySend(Message(R.string.msg_bad_image)) }
+    val scan = ScanSession(File(app.filesDir, "scan"), ocr.scanner, scope, { settings.scanFilter }) { e ->
+        messages.trySend(if (e == null || e is ImageDecoder.DecodeException) Message(R.string.msg_bad_image) else Message.of(e, R.string.msg_bad_image))
+    }
 
     /** Turns the scanned pages into a document in which one can search. They are given up only once it exists. */
     fun createFromScan(title: String) {
@@ -635,9 +661,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         scope.launch { ocr.rest() }
     }
 
-    /** After the system has ended the app, what was being made comes back. */
-    fun comeBack() {
-        if (scan.isInterrupted) screen = Screen.SCAN else if (pictures.items.isNotEmpty() && reader == null && editor == null) screen = Screen.PICTURES
+    private var isNew = true
+
+    /** Call before anything is opened. After the system has ended the app, what was being made [comesBack]. */
+    fun begin(comesBack: Boolean) {
+        // Turning the phone makes only the screen anew.
+        if (!isNew) return
+        isNew = false
+        if (!comesBack) {
+            // The permission to read the pictures of others ends with the app.
+            val old = pictures.items
+            if (old.isNotEmpty()) scope.launch {
+                val gone = withContext(Dispatchers.IO) { old.filterNot { files.canRead(it.uri) } }
+                if (gone.isNotEmpty()) pictures.remove(gone.mapTo(HashSet()) { it.id })
+            }
+        } else if (scan.isInterrupted) screen = Screen.SCAN else if (pictures.items.isNotEmpty() && reader == null && editor == null) screen = Screen.PICTURES
     }
 
     // ---- Recovery -----------------------------------------------------------------------------

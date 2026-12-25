@@ -52,11 +52,19 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     private class Char(c: Int) { val text = if (c in 1..0x10FFFF) String(Character.toChars(c)) else "" }
 
     /** Topmost annotation at [at]; [slop] widens thin targets such as lines. */
-    fun hitTest(page: Int, at: PPoint, slop: Float): AnnotInfo? = list(page).lastOrNull { info ->
-        when (info.kind) {
-            AnnotKind.INK -> strokes(info.id).any { distanceToPolyline(at, it) <= slop + (info.borderWidth ?: 1f) }
-            AnnotKind.LINE -> distanceToPolyline(at, info.points) <= slop + (info.borderWidth ?: 1f)
-            else -> info.rect.inset(-min(slop, 4f)).contains(at)
+    fun hitTest(page: Int, at: PPoint, slop: Float): AnnotInfo? {
+        if (!session.isPdf) return null
+        // Asked for once only: there may be hundreds of strokes.
+        val all = session.pdfPage(page).annotations.orEmpty()
+        return all.indices.reversed().firstNotNullOfOrNull { i ->
+            describe(page, i, all[i])?.takeIf { info ->
+                val near = slop + (info.borderWidth ?: 1f)
+                when (info.kind) {
+                    AnnotKind.INK -> info.rect.inset(-near).contains(at) && all[i].inkList.orEmpty().any { s -> distanceToPolyline(at, s.map { it.toPPoint() }) <= near }
+                    AnnotKind.LINE -> distanceToPolyline(at, info.points) <= near
+                    else -> info.rect.inset(-min(slop, 4f)).contains(at)
+                }
+            }
         }
     }
 
@@ -222,28 +230,33 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         }
     }
 
+    /** Only what differs is changed: marks of other programs have things that cannot be chosen here, and they are to keep them. */
     fun setStyle(id: AnnotId, style: AnnotStyle) = change(id, "Annotation style") { a, info ->
+        val old = info.style
+        val recolored = style.color != old.color
+        val filled = style.fillColor != old.fillColor
+        // The ends of a line may be hollow or have a colour of their own.
+        val solid = info.kind == AnnotKind.LINE && a.lineEndingStyles.any { it != PDFAnnotation.LINE_ENDING_NONE } && info.fillColor == info.color
         when (info.kind) {
             AnnotKind.FREE_TEXT -> {
-                a.setDefaultAppearance("Helv", style.fontSize, style.color.toRgbFloats())
-                a.color = style.fillColor?.toRgbFloats() ?: FloatArray(0)
-                a.rect = freeTextRect(id.page, PPoint(info.rect.x0, info.rect.y0), info.contents, style.fontSize).toFitz()
+                val resized = style.fontSize != old.fontSize
+                if (resized || recolored) a.setDefaultAppearance("Helv", style.fontSize, style.color.toRgbFloats())
+                if (filled) a.color = style.fillColor?.toRgbFloats() ?: FloatArray(0)
+                if (resized) a.rect = freeTextRect(id.page, PPoint(info.rect.x0, info.rect.y0), info.contents, style.fontSize).toFitz()
             }
             AnnotKind.STAMP -> if (info.formula != null) {
                 a.color = style.color.toRgbFloats()
                 repaint(a, style.color)
             }
             AnnotKind.REDACT -> Unit
-            else -> a.color = style.color.toRgbFloats()
+            else -> if (recolored) a.color = style.color.toRgbFloats()
         }
-        if (info.kind != AnnotKind.REDACT && info.formula == null) a.opacity = style.opacity
-        if (info.kind == AnnotKind.SQUARE || info.kind == AnnotKind.CIRCLE || info.kind == AnnotKind.POLYGON) {
+        if (info.kind != AnnotKind.REDACT && info.formula == null && style.opacity != old.opacity) a.opacity = style.opacity
+        if (filled && (info.kind == AnnotKind.SQUARE || info.kind == AnnotKind.CIRCLE || info.kind == AnnotKind.POLYGON)) {
             a.interiorColor = style.fillColor?.toRgbFloats() ?: FloatArray(0)
         }
-        if (info.kind == AnnotKind.LINE && a.lineEndingStyles.any { it != PDFAnnotation.LINE_ENDING_NONE }) {
-            a.interiorColor = style.color.toRgbFloats()
-        }
-        if (info.borderWidth != null && info.kind != AnnotKind.FREE_TEXT && info.kind != AnnotKind.STAMP) {
+        if (solid && recolored) a.interiorColor = style.color.toRgbFloats()
+        if (info.borderWidth != null && style.width != old.width && info.kind != AnnotKind.FREE_TEXT && info.kind != AnnotKind.STAMP) {
             a.borderWidth = style.width
         }
     }
@@ -506,9 +519,6 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         if (id.objectNumber != 0) return all.firstOrNull { it.`object`.asIndirect() == id.objectNumber }
         return all.getOrNull(id.index)
     }
-
-    private fun strokes(id: AnnotId): List<List<PPoint>> =
-        find(session.pdfPage(id.page), id)?.inkList.orEmpty().map { s -> s.map { it.toPPoint() } }
 
     private fun AnnotId.matches(o: AnnotId) =
         page == o.page && if (o.objectNumber != 0) objectNumber == o.objectNumber else index == o.index

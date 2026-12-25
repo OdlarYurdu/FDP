@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -227,9 +228,17 @@ fun PicturesScreen(app: AppModel) {
 }
 
 @Composable
-private fun Setting(label: Int, content: @Composable () -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-    Text(stringResource(label), Modifier.weight(0.3f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Box(Modifier.weight(0.7f)) { content() }
+private fun Setting(label: Int, content: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    @Composable
+    fun name(modifier: Modifier) = Text(stringResource(label), modifier, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Beside its name there would not be enough space for the choices.
+    if (maxWidth < 360.dp || LocalDensity.current.fontScale > 1.15f) Column {
+        name(Modifier.padding(bottom = 4.dp))
+        content()
+    } else Row(verticalAlignment = Alignment.CenterVertically) {
+        name(Modifier.weight(0.3f))
+        Box(Modifier.weight(0.7f)) { content() }
+    }
 }
 
 /** A name for a document that is made of pictures, so that many of them can be told apart. */

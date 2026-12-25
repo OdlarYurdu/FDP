@@ -82,6 +82,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -1368,7 +1369,7 @@ class UiTest {
         find(By.text(s(R.string.edit_slides)))
         device.pressBack()
         onMain { assertFalse(model.canSaveInPlace()) }
-        val shared = runBlocking { model.sharedCopy() }!!
+        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
         assertEquals("Dərs 1 – Akvakultura.pptx", shared.name)
         assertTrue(shared.readBytes().contentEquals(demoFile("teqdimat.pptx").readBytes()))
     }
@@ -1419,6 +1420,23 @@ class UiTest {
         until("read again", SLOW) { app.screen == Screen.READER && app.reader?.takeIf { it !== before }?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
         assertTrue(runBlocking { model.plainText(0) }.orEmpty().contains("Yeni başlıq"))
         shot("49-slides-changed")
+    }
+
+    /** A document that arrives while the open one is being worked on waits for the end of that work. */
+    @Test fun aNewDocumentWaitsForTheWorkOnTheOldOne() {
+        open(demoFile("avionika.pdf"))
+        val old = model
+        var made: File? = null
+        val next = store(demoFile("teqdimat.pptx"), "Sonra.pptx", SLIDES_TYPES.getValue("pptx"))
+        onMain {
+            old.toWord { made = it }
+            assertNotNull(old.busy)
+            app.open(next)
+            assertSame(old, app.reader)
+        }
+        until("the other document", SLOW) { app.reader !== old && app.reader?.phase == ReaderModel.Phase.Ready }
+        assertTrue(made!!.length() > 0)
+        made!!.delete()
     }
 
     @Test fun givesDocumentsNames() {
@@ -1628,11 +1646,15 @@ class UiTest {
             onMain { app.scan.remove(0) }
         } else press(R.string.close)
 
+        val order = ArrayList<Int>()
         onMain {
             app.screen = Screen.SCAN
-            app.scan.add(listOf("Birinci", "İkinci", "Üçüncü").mapIndexed { i, t -> { Images.encode(sheet(t, 4f - i * 3)) } })
+            // What is added while others are still being worked on comes after them.
+            app.scan.add(listOf("Birinci", "İkinci").mapIndexed { i, t -> { Images.encode(sheet(t, 4f - i * 3)) } }, { order += 1 })
+            app.scan.add(listOf({ Images.encode(sheet("Üçüncü", -2f)) }), { order += 2 })
         }
         until("three pages", SLOW) { app.scan.pages.size == 3 && app.scan.pending == 0 }
+        assertEquals(listOf(1, 1, 2), onMain { order.toList() })
         val began = System.currentTimeMillis()
         until("ready pages", SLOW * 2) { app.scan.pages.all(app.scan::isReady) }
         speed("three scanned pages were ready after ${System.currentTimeMillis() - began} ms more")

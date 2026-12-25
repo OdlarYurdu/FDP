@@ -248,10 +248,11 @@ private fun TopBar(model: WordModel, onBack: () -> Unit, onSave: () -> Unit, onS
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text((if (model.isDirty) "• " else "") + model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            if (model.pages > 0) Text(stringResource(R.string.word_pages, model.pages), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (model.pages > 0) Text(stringResource(R.string.word_pages, model.pages), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.state.canUndo, onClick = model::undo)
-        IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.state.canRedo, onClick = model::redo)
+        // On a narrow screen only what can be used now, or nothing is left for the name.
+        if (model.state.canRedo || LocalConfiguration.current.screenWidthDp >= 480) IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.state.canRedo, onClick = model::redo)
         if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, ready, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
         IconAction(Icons.Rounded.Search, R.string.search, ready, onClick = onSearch)
         Box {
@@ -338,8 +339,8 @@ private fun Tools(model: WordModel, onImage: () -> Unit, onLink: () -> Unit, onF
 @Composable
 private fun Toggle(icon: ImageVector, label: Int, enabled: Boolean, on: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (on) scheme.primaryContainer else Color.Transparent).semantics { toggleableState = ToggleableState(on) }) {
-        IconAction(icon, label, enabled, tint = if (on) scheme.onPrimaryContainer else null, onClick = onClick)
+    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (on) scheme.primaryContainer else Color.Transparent)) {
+        IconAction(icon, label, enabled, tint = if (on) scheme.onPrimaryContainer else null, Modifier.semantics { toggleableState = ToggleableState(on) }, onClick)
     }
 }
 

@@ -120,6 +120,14 @@ class RecoveryTest {
         assertEquals("content://b", now.find().single().uri)
     }
 
+    @Test fun halfACopyDoesNotStay() {
+        now.run {
+            val part = File(reader.file.path + ".part").apply { writeText("mar") }
+            reader.forget()
+            assertFalse(part.exists())
+        }
+    }
+
     @Test fun readsWhatOlderVersionsLeft() {
         File(folder.root, "document.docx").writeText("word")
         File(folder.root, "info.json").writeText("""{"uri":"","title":"Old.docx"}""")

@@ -59,6 +59,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          # Nothing that an earlier build has left behind gets into a release.
+          cache-disabled: true
       - name: Test and build
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

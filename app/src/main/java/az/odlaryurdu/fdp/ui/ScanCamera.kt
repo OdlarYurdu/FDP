@@ -382,9 +382,11 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
         var menu by remember { mutableStateOf(false) }
         Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.Rounded.Close, R.string.close, onClick = ::leave)
-            Spacer(Modifier.weight(0.6f))
+            // Beside the picture there is only just enough space for the word.
+            val narrow = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
+            if (!narrow) Spacer(Modifier.weight(0.6f))
             FilterChip(
-                s.scanAuto, { s.scanAuto = !s.scanAuto }, { Text(stringResource(R.string.camera_auto), maxLines = 1, overflow = TextOverflow.Ellipsis) }, Modifier.weight(1f, fill = false).padding(horizontal = 4.dp), shape = CircleShape,
+                s.scanAuto, { s.scanAuto = !s.scanAuto }, { Text(stringResource(R.string.camera_auto), maxLines = 1, overflow = TextOverflow.Ellipsis) }, Modifier.weight(1f, fill = false).padding(horizontal = if (narrow) 0.dp else 4.dp), shape = CircleShape,
                 leadingIcon = if (s.scanAuto) ({ Icon(Icons.Rounded.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
                 colors = FilterChipDefaults.filterChipColors(labelColor = Color.White),
             )

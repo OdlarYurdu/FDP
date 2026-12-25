@@ -68,7 +68,7 @@ class SlidesModel(
     override val isOpen get() = phase != Phase.Loading
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
-    var busy by mutableStateOf<Int?>(null)
+    override var busy by mutableStateOf<Int?>(null)
         private set
     var slide by mutableIntStateOf(start)
         private set
@@ -282,7 +282,7 @@ class SlidesModel(
         return runCatching {
             writeTo(part)
             part.renameTo(file)
-        }.getOrDefault(false)
+        }.getOrDefault(false).also { part.delete() }
     }
 
     override fun close() {

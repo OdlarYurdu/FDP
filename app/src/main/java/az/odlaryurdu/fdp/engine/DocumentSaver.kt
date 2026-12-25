@@ -48,6 +48,12 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
         }
     }
 
+    /**
+     * Writes a copy that keeps unsaved work safe. It is read again only after something has gone wrong, so that it need not be
+     * small: making it so looks at every page, and meanwhile nobody could go on reading.
+     */
+    fun snapshot(destination: File) = if (keepsHistory) guarded { writeObjects(destination) } else save(destination)
+
     /** Writes only [pages], in the given order, as a new document with the same protection. */
     fun extract(pages: List<Int>, destination: File) = guarded {
         require(pages.isNotEmpty())

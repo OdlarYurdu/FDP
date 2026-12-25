@@ -32,6 +32,7 @@ import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -56,7 +57,7 @@ class FinishedPage(val picture: Picture, val words: List<OcrWord>)
  * Pages photographed so far. Each is made ready while the next ones are being photographed. All of it is kept on disk,
  * so that nothing is lost when the system ends the app.
  */
-class ScanSession(private val folder: File, private val scanner: Scanner, private val scope: CoroutineScope, private val filter: () -> Filter, private val onBad: () -> Unit) {
+class ScanSession(private val folder: File, private val scanner: Scanner, private val scope: CoroutineScope, private val filter: () -> Filter, private val onBad: (Throwable?) -> Unit) {
     private val index = File(folder, "pages.json")
     private val list = mutableStateListOf<ScannedPage>()
     val pages: List<ScannedPage> get() = list
@@ -65,9 +66,10 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     var pending by mutableIntStateOf(0)
         private set
 
-    /** The photo of the camera that has been looked at last. */
     /** Which hints the user has closed: once is enough until the app starts again. */
     val closedTips = HashSet<Flaw>()
+
+    /** The photo of the camera that has been looked at last. */
     var checked by mutableStateOf<ScannedPage?>(null)
         private set
 
@@ -84,6 +86,9 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     private val lane = Mutex()
     /** The pictures that are being made into pages, so that giving up the scan can stop that. */
     private var adding = SupervisorJob(scope.coroutineContext[Job])
+    /** What has been added last. What comes after it waits, or the pages would mix. */
+    private var last: Job? = null
+    private var worker: Job? = null
     private val shapes = object : LinkedHashMap<String, Flattener.Shape?>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, Flattener.Shape?>) = size > 60
     }
@@ -121,7 +126,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     /** The photo is there, now it becomes a page. */
     fun taken(photo: File, instead: ScannedPage?) {
         val done = File(folder, photo.name.removeSuffix(".part") + ".photo")
-        if (photo.renameTo(done)) take(done, instead) else onBad()
+        if (photo.renameTo(done)) take(done, instead) else onBad(null)
     }
 
     private fun photos() = folder.listFiles()?.filter { it.name.endsWith(".photo") }?.sortedBy { it.name }.orEmpty()
@@ -138,7 +143,10 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     fun add(pictures: List<() -> ByteArray>, onAdded: (ScannedPage) -> Unit = {}, instead: ScannedPage? = takeRetaking(), onKept: () -> Unit = {}): Job {
         pending += pictures.size
         var old = instead
+        val before = last
         return scope.launch(adding) {
+            // A page taken again has its place already.
+            if (instead == null) before?.join()
             var kept = true
             for (picture in pictures) {
                 val made = lane.withLock { withContext(Dispatchers.Default) { runCatching { prepare(picture()) } } }
@@ -147,7 +155,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
                 if (page == null) {
                     // What is no picture will not be one at the next start either.
                     if (made.exceptionOrNull() !is ImageDecoder.DecodeException) kept = false
-                    onBad()
+                    onBad(made.exceptionOrNull())
                 } else {
                     // Taken again, a page keeps its place, even if its look has been changed meanwhile.
                     val at = list.indexOfFirst { it.file == old?.file }
@@ -159,14 +167,20 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
                 }
             }
             if (kept) onKept()
-        }
+        }.also { if (instead == null) last = it }
     }
 
     /** Finds the paper and decides whether cleaning up would help. Slow. */
     fun prepare(bytes: ByteArray): ScannedPage {
-        val bitmap = Images.decode(bytes, PHOTO)
+        // What shows through would become black.
+        val bitmap = Images.onWhite(Images.decode(bytes, PHOTO))
         val file = File(folder, "page-${UUID.randomUUID()}.jpg")
-        file.writeBytes(Images.encode(bitmap, quality = 93))
+        try {
+            file.writeBytes(Images.encode(bitmap, quality = 93))
+        } catch (e: IOException) {
+            file.delete()
+            throw e
+        }
         val photo = Images.pixels(bitmap)
         bitmap.recycle()
         val small = photo.shrunk(1000)
@@ -186,8 +200,6 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     }
 
     // ---- Making pages ready -------------------------------------------------------------------
-
-    private var worker: Job? = null
 
     /** Goes on until all pages are ready. Only called on the main thread, as everything that changes the list. */
     private fun work() {

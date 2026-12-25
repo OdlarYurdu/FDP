@@ -91,6 +91,7 @@ import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AnnotStyle
 import az.odlaryurdu.fdp.engine.PRect
+import az.odlaryurdu.fdp.engine.style
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
@@ -190,10 +191,9 @@ fun BoxScope.AnnotationActions(model: ReaderModel) {
         model.setContents(a.id, it)
     }
     if (styling) {
-        val style = AnnotStyle(a.color ?: AnnotStyle().color, a.fillColor, a.opacity, a.borderWidth ?: 1f, a.fontSize ?: 14f)
         Sheet({ styling = false }, stringResource(R.string.style)) {
             StyleControls(
-                style, hasWidth = a.borderWidth != null && a.kind in WIDTH_KINDS, hasFill = a.kind in FILL_KINDS, hasSize = a.kind == AnnotKind.FREE_TEXT,
+                a.style, hasWidth = a.borderWidth != null && a.kind in WIDTH_KINDS, hasFill = a.kind in FILL_KINDS, hasSize = a.kind == AnnotKind.FREE_TEXT,
                 hasOpacity = a.kind != AnnotKind.TEXT && a.formula == null, onChange = model::restyleSelected,
             )
         }

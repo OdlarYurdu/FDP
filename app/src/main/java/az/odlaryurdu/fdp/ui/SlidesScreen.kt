@@ -139,7 +139,8 @@ private fun TopBar(model: SlidesModel, onBack: () -> Unit, onSave: () -> Unit, o
             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
         )
         IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.canUndo, onClick = model::undo)
-        IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)
+        // On a narrow screen only what can be used now, or nothing is left for the name.
+        if (model.canRedo || LocalConfiguration.current.screenWidthDp >= 480) IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)
         if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, ready, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more, ready) { menu = true }

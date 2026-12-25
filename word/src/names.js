@@ -57,8 +57,11 @@ export function named(xml) {
   return xml.slice(0, root.index) + start + /\s*\/?>$/.exec(root[0])[0] + xml.slice(root.index + root[0].length);
 }
 
+/** What no file may hold. It comes with text that is pasted, and nothing could open the document any more. */
+const allowed = (xml) => xml.replace(/[\0-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '');
+
 /** The parts of a file by their paths. Those that are to be removed are null. */
-export const nameAll = (parts) => Object.fromEntries(Object.entries(parts).map(([path, xml]) => [path, typeof xml === 'string' && /\.(xml|rels)$/.test(path) ? named(xml) : xml]));
+export const nameAll = (parts) => Object.fromEntries(Object.entries(parts).map(([path, xml]) => [path, typeof xml === 'string' && /\.(xml|rels)$/.test(path) ? named(allowed(xml)) : xml]));
 
 const list = (prefix, names) => new Map(names.split(' ').map((n, i) => [`${prefix}:${n}`, i]));
 const picture = list('wp', 'simplePos positionH positionV extent effectExtent wrapNone wrapSquare wrapTight wrapThrough wrapTopAndBottom docPr cNvGraphicFramePr').set('a:graphic', 20);

@@ -69,7 +69,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -1528,14 +1527,14 @@ class ReaderModel(
      * the old document after that, it goes on with the file just written, before anything else can be changed.
      * @return the state of the document that the file has
      */
-    private suspend fun writeTo(file: File): Long {
+    private suspend fun writeTo(file: File, quick: Boolean = false): Long {
         if (!isPdf) {
             withContext(Dispatchers.IO) { workFile.copyTo(file, overwrite = true) }
             return 0
         }
         val state = withContext(Engine.dispatcher) {
             val old = session ?: throw IOException("Closed")
-            old.saver.save(file)
+            if (quick) old.saver.snapshot(file) else old.saver.save(file)
             if (!old.saver.needsReopen) return@withContext old.saver.state
             goOnWith(file, password)
             null
@@ -1626,17 +1625,24 @@ class ReaderModel(
         remember()
     }
 
-    /** A copy with all changes that other apps can read, or null when it failed. */
-    suspend fun sharedCopy(withoutPassword: Boolean = false): File? = scope.async { copyToShare(withoutPassword) }.await()
+    /** A copy on its way to another app or to the printer. */
+    class Outgoing(val file: File, val print: Boolean)
 
-    /** Not in the screen, which goes when the phone is turned: a protected document goes on with the file written here. */
-    private suspend fun copyToShare(withoutPassword: Boolean): File? = attempt {
+    /** Waits for the screen. Kept here, because the screen goes when the phone is turned. */
+    var outgoing by mutableStateOf<Outgoing?>(null)
+
+    fun send(print: Boolean) = longTask(R.string.busy_saving) {
+        outgoing = sharedCopy(withoutPassword = print)?.let { Outgoing(it, print) }
+    }
+
+    /** A copy with all changes that other apps can read, or null when it failed. A protected document goes on with the file written here. */
+    suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
         showWritten()
         val source = word
         if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) { source.copyTo(files.shareFile(title)) }
         // What is printed goes to no other app, so a copy without its password is gone at the next start at the latest.
-        if (withoutPassword) files.newWorkFile("x.pdf").also { if (isEncrypted) writeProtected(it, Encryption.Remove) else writeTo(it) }
-        else files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { writeTo(it) }
+        if (withoutPassword) files.newWorkFile("x.pdf").also { if (isEncrypted) writeProtected(it, Encryption.Remove) else copyTo(it) }
+        else files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { copyTo(it) }
     }
 
     /** The session and its state that the last snapshot has. */
@@ -1665,9 +1671,9 @@ class ReaderModel(
         if (kept != null && file.exists() && engine { this to saver.state } == kept) return true
         val part = File(file.path + ".part")
         return runCatching {
-            val state = writeTo(part)
+            val state = writeTo(part, quick = true)
             part.renameTo(file).also { done -> if (done) kept = engine { this to state } }
-        }.getOrDefault(false)
+        }.getOrDefault(false).also { part.delete() }
     }
 
     // ---- Reading out data ---------------------------------------------------------------------

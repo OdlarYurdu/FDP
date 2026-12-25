@@ -70,7 +70,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         smoothDisplay()
         // After a rotation the document is still open; the intent must not open it again.
-        if (savedInstanceState == null) handle(intent) else app.comeBack()
+        app.begin(comesBack = savedInstanceState != null)
+        if (savedInstanceState == null) handle(intent)
         // Started with a document, FDP shows that at once and not its list first, unless it takes too long.
         val patience = SystemClock.uptimeMillis() + 900
         splash.setKeepOnScreenCondition { (app.opening || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }

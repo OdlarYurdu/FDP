@@ -84,7 +84,7 @@
     <string name="delete_many">Seçilmiş fayllar silinsin?</string>
     <string name="delete_many_text">Yalnız FDP-də var və birdəfəlik silinəcək: %1$d</string>
     <string name="delete_pages">Silinəcək səhifələr: %1$d</string>
-    <string name="discard">Dəyişiklikləri at</string>
+    <string name="discard">At</string>
     <string name="done">Hazırdır</string>
     <string name="duplicate">Surətini çıxar</string>
     <string name="dynamic_color">Divar kağızının rəngləri</string>
@@ -227,6 +227,7 @@
     <string name="msg_no_room">Burada bu qədər mətnə yer yoxdur. Mətni qısaldın və ya daha kiçik ölçü seçin.</string>
     <string name="msg_no_redactions">Gizlətmək üçün heç nə işarələnməyib</string>
     <string name="msg_no_space">Cihazda kifayət qədər boş yer yoxdur</string>
+    <string name="msg_opens_later">Bu sənəd hazırkı iş bitəndə açılacaq</string>
     <string name="msg_no_speech">İnternetsiz işləyən səs yoxdur</string>
     <string name="msg_no_text_here">Burada mətn yoxdur</string>
     <string name="msg_not_kept">Saxlanılmamış dəyişiklikləri qorumaq mümkün olmadı. Əmin olmaq üçün sənədi saxlayın.</string>

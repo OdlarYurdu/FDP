@@ -101,7 +101,7 @@ object Images {
 
     private fun isLossless(b: ByteArray) = b.size > 8 && (b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() || b[0] == 'G'.code.toByte() && b[1] == 'I'.code.toByte() || b[0] == 'B'.code.toByte() && b[1] == 'M'.code.toByte())
 
-    private fun onWhite(b: Bitmap): Bitmap {
+    fun onWhite(b: Bitmap): Bitmap {
         if (!b.hasAlpha()) return b
         val out = createBitmap(b.width, b.height)
         out.eraseColor(android.graphics.Color.WHITE)

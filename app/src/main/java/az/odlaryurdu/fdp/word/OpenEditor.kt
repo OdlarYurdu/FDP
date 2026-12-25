@@ -15,6 +15,8 @@ interface OpenEditor {
     val protected: Boolean
     /** There is something to copy, or something has failed. */
     val isOpen: Boolean
+    /** What is being done at the moment, in words. */
+    val busy: Int?
 
     fun wantsKeeping(): Boolean
     /** Keeps unsaved work safe when the system ends the app in the background. */

@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.engine
 
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Font
+import com.artifex.mupdf.fitz.PDFAnnotation
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.Pixmap
 import com.artifex.mupdf.fitz.Rect
@@ -207,6 +208,71 @@ class EngineTest {
         s.annotations.delete(line)
         assertNull(s.annotations.get(line))
         assertNotNull(s.annotations.get(box))
+    }
+
+    /** What the user has not changed stays as the program has made it that the mark is from. */
+    @Test fun aNewLookLeavesTheRestAlone() {
+        val s = session(textPdf(listOf("x")))
+        val text = s.annotations.addFreeText(0, PPoint(72f, 300f), "Qeyd", style)
+        s.annotations.setRect(text, PRect(72f, 300f, 300f, 420f))
+        s.annotations.setStyle(text, s.annotations.get(text)!!.style.copy(color = 0xFF0000FF.toInt(), opacity = 0.5f))
+        s.annotations.get(text)!!.let {
+            assertEquals(PRect(72f, 300f, 300f, 420f), it.rect)
+            assertEquals(0xFF0000FF.toInt(), it.color)
+        }
+        s.annotations.setStyle(text, s.annotations.get(text)!!.style.copy(fontSize = 20f))
+        assertTrue(s.annotations.get(text)!!.rect.height < 60f)
+
+        val page = s.pdfPage(0)
+        page.createAnnotation(PDFAnnotation.TYPE_SQUARE).apply {
+            rect = com.artifex.mupdf.fitz.Rect(100f, 100f, 200f, 200f)
+            interiorColor = floatArrayOf(0f, 1f, 0f)
+            color = floatArrayOf()
+        }
+        page.createAnnotation(PDFAnnotation.TYPE_LINE).apply {
+            setLine(com.artifex.mupdf.fitz.Point(100f, 500f), com.artifex.mupdf.fitz.Point(200f, 500f))
+            color = floatArrayOf(1f, 0f, 0f)
+            interiorColor = floatArrayOf(1f, 1f, 1f)
+            setLineEndingStyles(PDFAnnotation.LINE_ENDING_NONE, PDFAnnotation.LINE_ENDING_CLOSED_ARROW)
+        }
+        s.pageChanged(0)
+        for (kind in listOf(AnnotKind.SQUARE, AnnotKind.LINE)) {
+            val old = s.annotations.list(0).single { it.kind == kind }
+            s.annotations.setStyle(old.id, old.style.copy(opacity = 0.5f))
+            val new = s.annotations.get(old.id)!!
+            assertEquals(old.color, new.color)
+            assertEquals(old.fillColor, new.fillColor)
+            assertEquals(0.5f, new.opacity, 0.01f)
+        }
+    }
+
+    /** One touch looks for a mark among all that is written on the page. */
+    @Test fun findsAMarkAmongHundreds() {
+        val s = session(textPdf(listOf("x")))
+        for (i in 0 until 500) s.annotations.addInk(0, listOf(List(12) { PPoint(20f + i % 50 * 10 + it, 100f + i / 50 * 40 + it) }), style)
+        val start = System.nanoTime()
+        assertNull(s.annotations.hitTest(0, PPoint(300f, 700f), 6f))
+        val ms = (System.nanoTime() - start) / 1_000_000
+        assertEquals(499, s.annotations.hitTest(0, PPoint(515f, 465f), 2f)?.id?.index)
+        assertTrue("$ms ms", ms < 1500)
+    }
+
+    /** The copy that is written while one reads on has everything, and does not disturb the document. */
+    @Test fun aQuickCopyHasEverything() {
+        val s = session(textPdf(listOf("Birinci"), listOf("İkinci")))
+        s.annotations.addFreeText(1, PPoint(72f, 300f), "Əlavə", style)
+        s.annotations.addInk(0, listOf(listOf(PPoint(10f, 10f), PPoint(50f, 60f))), style)
+        val copy = File(dir, "quick.pdf")
+        s.saver.snapshot(copy)
+        assertFalse(s.saver.needsReopen)
+        assertTrue(s.isDirty)
+        PdfSession.open(copy, fonts = TestEnv.fonts).use { c ->
+            assertEquals(s.plainText(0), c.plainText(0))
+            assertEquals(s.plainText(1), c.plainText(1))
+            assertEquals("Əlavə", c.annotations.list(1).single().contents)
+            assertEquals(AnnotKind.INK, c.annotations.list(0).single().kind)
+            assertTrue(c.saver.keepsHistory)
+        }
     }
 
     /** The head of an arrow suits its length, so a short one still has a line, and it is one shape that is evenly clear. */

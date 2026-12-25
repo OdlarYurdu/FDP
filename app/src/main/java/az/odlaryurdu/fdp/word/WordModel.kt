@@ -109,7 +109,7 @@ class WordModel(
         private set
     override var isDirty by mutableStateOf(unsaved)
         private set
-    var busy by mutableStateOf<Int?>(null)
+    override var busy by mutableStateOf<Int?>(null)
         private set
     /** Paragraph styles the document has, by their Word names. */
     var styles by mutableStateOf<List<String>>(emptyList())
@@ -431,7 +431,7 @@ class WordModel(
         return runCatching {
             writeTo(part, quietly = true)
             part.renameTo(file)
-        }.getOrDefault(false)
+        }.getOrDefault(false).also { part.delete() }
     }
 
     override fun close() {

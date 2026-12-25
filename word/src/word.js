@@ -484,7 +484,7 @@ window.fdp = {
   endFind() { finder?.end(); },
   get touch() { return touch; },
 };
-for (const name of ['prepareMath', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll', 'find', 'replaceFound', 'replaceAllFound']) {
+for (const name of ['prepareMath', 'save', 'copy', 'removeCopied', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll', 'find', 'replaceFound', 'replaceAllFound']) {
   const act = window.fdp[name];
   window.fdp[name] = function (...args) { finishWord(); return equations ? equations.command(() => act.apply(this, args)) : act.apply(this, args); };
 }

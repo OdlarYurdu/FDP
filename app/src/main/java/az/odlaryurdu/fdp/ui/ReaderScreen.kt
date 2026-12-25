@@ -312,8 +312,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
-                                    FileAction.SHARE -> scope.launch { model.sharedCopy()?.let { share(context, app.files.shareUri(it), fileType(it.name)) } }
-                                    FileAction.PRINT -> scope.launch { model.sharedCopy(withoutPassword = true)?.let { printPdf(context, model.title, it, model.pageCount) } }
+                                    FileAction.SHARE -> model.send(print = false)
+                                    FileAction.PRINT -> model.send(print = true)
                                     FileAction.WORD -> model.toWord { model.wordFile = it; wordOut.launch(model.title.substringBeforeLast('.') + ".docx") }
                                     FileAction.TEXT -> textOut.launch(model.title.substringBeforeLast('.') + ".txt")
                                     FileAction.IMAGE -> imageOut.launch("${model.title.substringBeforeLast('.')}-${model.currentPage + 1}.png")
@@ -456,6 +456,11 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         ConfirmDialog(stringResource(R.string.open_link), Names.honest(uri), stringResource(R.string.open), { openLink = null }) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.onFailure { model.say(R.string.msg_no_app) }
         }
+    }
+    LaunchedEffect(model.outgoing) {
+        val out = model.outgoing ?: return@LaunchedEffect
+        model.outgoing = null
+        if (out.print) printPdf(context, model.title, out.file, model.pageCount) else share(context, app.files.shareUri(out.file), fileType(out.file.name))
     }
     model.busy?.let { b ->
         AlertDialog(

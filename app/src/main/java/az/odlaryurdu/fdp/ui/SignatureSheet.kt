@@ -26,10 +26,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,14 +58,32 @@ private class InkPoint(val x: Float, val y: Float, val width: Float)
 
 private val INKS = listOf(Color(0xFF0D2B6B) to R.string.color_blue, Color(0xFF111111) to R.string.color_black, Color(0xFF9B1C1C) to R.string.color_red)
 
+/** The strokes one after the other, each with the number of its points before them. */
+private val STROKES = Saver<SnapshotStateList<List<InkPoint>>, FloatArray>(
+    { all -> all.flatMap { s -> listOf(s.size.toFloat()) + s.flatMap { listOf(it.x, it.y, it.width) } }.toFloatArray() },
+    { n ->
+        mutableStateListOf<List<InkPoint>>().apply {
+            var i = 0
+            while (i < n.size) {
+                val first = i + 1
+                val size = n[i].toInt()
+                add(List(size) { InkPoint(n[first + it * 3], n[first + it * 3 + 1], n[first + it * 3 + 2]) })
+                i = first + size * 3
+            }
+        }
+    },
+)
+
 /** Draw a signature, or take the one drawn last time. It stays in the app's private storage. */
 @Composable
 fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(onDismiss, stringResource(R.string.signature)) {
     val context = LocalContext.current
     val store = remember { File(context.filesDir, "signature.png") }
     var saved by remember { mutableStateOf(store.takeIf { it.exists() }?.readBytes()) }
-    var ink by remember { mutableStateOf(INKS[0].first) }
-    val strokes = remember { mutableStateListOf<List<InkPoint>>() }
+    // Who turns the phone wants more space for the signature, and not to begin again.
+    var chosen by rememberSaveable { mutableIntStateOf(0) }
+    val ink = INKS[chosen].first
+    val strokes = rememberSaveable(saver = STROKES) { mutableStateListOf() }
 
     saved?.let { png ->
         SheetSection(R.string.signature_saved)
@@ -115,7 +137,7 @@ fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(o
         }
     }
     Row(Modifier.fillMaxWidth().padding(24.dp, 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        INKS.forEach { (c, name) -> Dot(c, stringResource(name), c == ink) { ink = c } }
+        INKS.forEachIndexed { i, (c, name) -> Dot(c, stringResource(name), i == chosen) { chosen = i } }
         Box(Modifier.weight(1f))
         TextButton({ strokes.clear() }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.clear)) }
         Button({

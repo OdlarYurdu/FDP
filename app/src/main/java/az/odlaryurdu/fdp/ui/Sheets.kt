@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -311,14 +312,14 @@ fun PasswordDialog(model: ReaderModel, onDismiss: () -> Unit, onChange: (Encrypt
 @Composable
 fun InfoSheet(model: ReaderModel, onDismiss: () -> Unit) {
     val info by produceState<DocumentInfo?>(null, model.changes) { value = model.info() }
-    var editing by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     val i = info ?: return
     Sheet(onDismiss, stringResource(R.string.properties)) {
         if (editing) {
-            var title by remember { mutableStateOf(i.title) }
-            var author by remember { mutableStateOf(i.author) }
-            var subject by remember { mutableStateOf(i.subject) }
-            var keywords by remember { mutableStateOf(i.keywords) }
+            var title by rememberSaveable { mutableStateOf(i.title) }
+            var author by rememberSaveable { mutableStateOf(i.author) }
+            var subject by rememberSaveable { mutableStateOf(i.subject) }
+            var keywords by rememberSaveable { mutableStateOf(i.keywords) }
             Column(Modifier.padding(horizontal = 24.dp).imePadding(), Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.info_title)) })
                 OutlinedTextField(author, { author = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.info_author)) })

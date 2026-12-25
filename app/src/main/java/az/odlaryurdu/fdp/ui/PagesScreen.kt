@@ -55,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
@@ -90,7 +91,7 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
                     else IconAction(Icons.Rounded.Close, R.string.cancel) { selected = emptySet() }
                     Text(
                         if (selected.isEmpty()) stringResource(R.string.tool_pages) else stringResource(R.string.selected_n, selected.size),
-                        Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge,
+                        Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge,
                     )
                     IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.canUndo, onClick = model::undo)
                     IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)

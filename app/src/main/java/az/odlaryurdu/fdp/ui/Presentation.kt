@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -54,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.ReaderModel
 import kotlin.math.abs
+
+private fun Rect.shareOf(p: Offset) = Offset((p.x - left) / width, (p.y - top) / height)
 
 /** Full-screen slides. Drawings made here are never stored in the document. */
 @Composable
@@ -83,6 +87,8 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
     val slide by produceState<Pair<Int, Bitmap>?>(null, page, size) {
         if (size != IntSize.Zero) model.slide(page, size.width, size.height)?.let { value = page to it }
     }
+    /** Where the slide is on the screen. What is drawn belongs to it and not to the screen, which may be turned. */
+    fun place(): Rect? = slide?.takeIf { it.first == page }?.second?.let { b -> Rect(Offset((size.width - b.width) / 2f, (size.height - b.height) / 2f), Size(b.width.toFloat(), b.height.toFloat())) }
     val description = stringResource(R.string.page_of, page + 1, model.pageCount)
     Box(
         Modifier.fillMaxSize().background(Color.Black).onSizeChanged { size = it }.semantics { contentDescription = description }
@@ -96,13 +102,18 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
                 }
             }
             .pointerInput(pen) {
-                if (pen) detectDragGestures(onDragStart = { p ->
-                    drawings[page] = drawings[page].orEmpty() + listOf(listOf(Offset(p.x / this.size.width, p.y / this.size.height)))
-                }) { change, _ ->
-                    change.consume()
-                    val all = drawings[page].orEmpty()
-                    val p = Offset(change.position.x / this.size.width, change.position.y / this.size.height)
-                    if (all.isNotEmpty()) drawings[page] = all.dropLast(1) + listOf(all.last() + p)
+                if (pen) {
+                    var draws = false
+                    detectDragGestures(onDragStart = { p ->
+                        val r = place()
+                        draws = r != null
+                        if (r != null) drawings[page] = drawings[page].orEmpty() + listOf(listOf(r.shareOf(p)))
+                    }) { change, _ ->
+                        change.consume()
+                        val all = drawings[page].orEmpty()
+                        val r = place()
+                        if (draws && r != null && all.isNotEmpty()) drawings[page] = all.dropLast(1) + listOf(all.last() + r.shareOf(change.position))
+                    }
                 } else {
                     var moved = 0f
                     detectHorizontalDragGestures(onDragStart = { moved = 0f }, onDragEnd = { if (abs(moved) > 60.dp.toPx()) turn(if (moved < 0) 1 else -1) }) { _, d -> moved += d }
@@ -116,9 +127,10 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
             }
         }
         Canvas(Modifier.fillMaxSize()) {
+            val r = place() ?: return@Canvas
             drawings[page].orEmpty().forEach { stroke ->
                 val path = Path()
-                stroke.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x * this.size.width, p.y * this.size.height) else path.lineTo(p.x * this.size.width, p.y * this.size.height) }
+                stroke.map { Offset(r.left + it.x * r.width, r.top + it.y * r.height) }.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
                 drawPath(path, Color(0xFFFF3D3D), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
