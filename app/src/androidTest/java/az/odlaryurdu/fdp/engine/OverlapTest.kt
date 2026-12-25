@@ -14,6 +14,7 @@ import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.StructuredTextWalker
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -296,6 +297,48 @@ class OverlapTest {
 
     @Test fun nothingOverlapsInAvionika() = sweep("avionika.pdf", 1)
     @Test fun nothingOverlapsInLatex() = sweep("latex.pdf", 0)
+
+    private fun dot(x: Float, y: Float, r: Float = 2f) = (r * 0.55f).let { k -> "$x ${y + r} m ${x + k} ${y + r} ${x + r} ${y + k} ${x + r} $y c ${x + r} ${y - k} ${x + k} ${y - r} $x ${y - r} c ${x - k} ${y - r} ${x - r} ${y - k} ${x - r} $y c ${x - r} ${y + k} ${x - k} ${y + r} $x ${y + r} c f" }
+
+    /** Browsers draw the dots of a list. When a point gets longer, those below go down with their text. */
+    @Test fun drawnDotsStayWithTheirPoints() {
+        val s = page(text(90, 700, "The first point of a list, which is long enough to", "go on in a second line.") + "\n" + dot(80f, 704f) + "\n" +
+            text(90, 672, "The second point is short.") + "\n" + dot(80f, 676f) + "\n" +
+            text(90, 658, "The third one goes on in a line of its own, and that", "is the end of it.") + "\n72 658 6 6 re f\n" + text(90, 616, "No point, only text."))
+        fun dots() = PageContent(s.pdfPage(0)).pieces { true }.filter { it.kind == PageContent.Kind.PATH }.map { it.box.centerY }.sorted()
+        fun starts() = listOf("The first", "The second", "The third").map { start -> s.text.lines(0).first { it.text.startsWith(start) }.rect.centerY }
+        val gaps = dots().zip(starts()) { a, b -> a - b }
+        val before = starts()
+        val target = s.text.paragraph(s.text.lines(0).first { "second line" in it.text })
+        s.text.replace(target, target.text.trimEnd() + " And now it has so much more to tell that it needs two more lines, or even three of them, for all that.")
+        assertTrue("${starts()} $before", starts()[1] > before[1] + 20f && starts()[2] > before[2] + 20f)
+        assertEquals(3, dots().size)
+        dots().zip(starts()) { a, b -> a - b }.zip(gaps).forEach { (now, was) -> assertEquals(was, now, 0.6f) }
+    }
+
+    /** The frame around the text that is being changed goes around all of it, also around the lines that stay as they are. */
+    @Test fun theFrameGoesAroundTheWholeParagraph() {
+        val lines = arrayOf("The first line of a paragraph is the longest of all of them here", "and the second is shorter than that", "with a third one, which is of medium length", "and an end.")
+        fun check(name: String, whole: Boolean = true, change: (String) -> String) {
+            val s = page(text(72, 700, *lines) + "\n" + text(72, 600, "Another paragraph below it"))
+            val line = s.text.lines(0).first { "second" in it.text }
+            val target = if (whole) s.text.paragraph(line) else line
+            s.text.replace(target, change(target.text.trimEnd()))
+            val now = s.text.lines(0).first { (if (whole) "The first" else "and the") in it.text }.let { if (whole) s.text.paragraph(it) else it }.rect
+            val frame = s.text.written!!
+            for ((a, b) in listOf(now.x0 to frame.x0, now.y0 to frame.y0, now.x1 to frame.x1, now.y1 to frame.y1)) assertEquals("$name: $now $frame", a, b, 3f)
+        }
+        check("added") { "$it Of it." }
+        check("more lines") { "$it Of it, or so it seems, because there are some more words that have to go somewhere." }
+        check("taken away") { it.removeSuffix(" and an end.") }
+        check("in the middle") { it.replace("shorter", "short") }
+        check("the same length") { it.replace("medium", "middle") }
+        check("a line", whole = false) { it.replace("shorter than", "as short as") }
+        check("the end of a line", whole = false) { it.removeSuffix(" than that") }
+        val s = page(text(72, 700, *lines))
+        s.text.replace(s.text.paragraph(s.text.lines(0).first()), "")
+        assertNull(s.text.written)
+    }
 
     /** The page shows every version while it is written: only the last one may leave a trace. */
     @Test fun everyVersionTakesThePlaceOfTheOneBefore() {

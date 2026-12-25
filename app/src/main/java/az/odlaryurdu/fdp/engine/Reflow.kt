@@ -142,7 +142,21 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
             }
             if (into === g) result += g
         }
+        marks(result)
         return ArrayList((ground + result).sortedBy { it.box.y0 })
+    }
+
+    /** The dots and boxes in front of the points of a list are often drawn. They go where their text goes. */
+    private fun marks(all: ArrayList<Group>) {
+        for (mark in all.filter { it.isDrawing }) {
+            val line = lines.filter { l ->
+                val height = l.rect.height
+                l.unit >= 0 && mark.box.centerY in l.rect.y0..l.rect.y1 && mark.box.height < height && mark.box.width < height * 1.5f && l.left - mark.box.x1 in 0f..height * 2.5f
+            }.minByOrNull { it.left - mark.box.x1 } ?: continue
+            val text = all.firstOrNull { line.unit in it.units } ?: continue
+            text.take(mark)
+            all.remove(mark)
+        }
     }
 
     private fun Group.take(o: Group) {

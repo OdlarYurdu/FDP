@@ -190,9 +190,11 @@ class TextEditor internal constructor(private val session: PdfSession) {
         return glyphs.take(if (isBehind) nearest + 1 else nearest).sumOf { Character.charCount(it.c) }.coerceAtMost(target.text.length)
     }
 
-    /** What [replace] has written last; null when it has only taken text away or left all as it was. */
+    /** Where the text that [replace] has changed last stands now, with the lines that stayed as they were; null when nothing is left of it. */
     var written: PRect? = null
         private set
+    /** The letters of the text that is being replaced. */
+    private var target = emptyList<Glyph>()
 
     /**
      * Replaces the text of [target] with [newText]; empty text just removes it.
@@ -200,8 +202,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
      * @throws NoRoomException when the text would end up outside the page or on top of something else
      */
     fun replace(target: EditableText, newText: String, override: StyleOverride = StyleOverride(), added: Map<Int, Formula> = emptyMap()) {
-        written = null
         val block = paragraphs(target.page)[target.block]
+        this.target = (if (target.line < 0) block else listOf(block[target.line])).flatMap { it.glyphs }.filter { it.c > 32 }
+        written = this.target.map { it.rect }.reduceOrNull(PRect::union)
         val new = added.filterKeys(TextFormula::isCode).mapValues { (code, f) -> TextFormula.of(code, f) }
         formulas = TextFormula.on(session.pdfPage(target.page).`object`) + new
         room = if (new.isEmpty()) null else roomFor(target.page, block)
@@ -212,6 +215,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             else replaceLine(target.page, block, target.line, text.replace('\n', ' ').trimEnd(), override)
         } finally {
             formulas = emptyMap()
+            this.target = emptyList()
             room = null
             spreads = 0f
         }
@@ -1577,6 +1581,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val removal = removal(page, remove)
             val marks = Marks(session.pdfPage(page), blocks(page).flatMap { b -> b.flatMap { it.glyphs } }.filter { it.c > 32 }, remove, { it.quad }) { it.origin to it.size }
             var moves: (PPoint) -> Float = { 0f }
+            var new = emptyList<Drawn>()
             spots.clear()
             // Those are put back at once, just as they were.
             val back = removal.hit.map { (line, hit) -> Triple(line.direction, hit, restyle(hit, IntArray(hit.size) { hit[it].c }, StyleOverride(), line.direction, spaces = true)) }
@@ -1608,8 +1613,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                     })
                 }
                 val spared = if (back.isEmpty()) emptySet() else blocks(page).flatMap { b -> b.flatMap { it.glyphs } }.map { it.origin }.toHashSet()
-                val new = if (chars.isEmpty()) emptyList() else layout(shapes(letters))
-                written = new.flatMap { it.corners }.ifEmpty { null }?.let(PRect::bounding)
+                if (chars.isNotEmpty()) new = layout(shapes(letters))
                 moves = room?.make(pdf) ?: moves
                 val placed = new + (if (backLetters == null) emptyList() else shapes(backLetters).let { fonts -> back.filter { it.second[0].origin !in spared }.flatMap { (dir, hit, chars) -> place(fonts, chars, onLine(hit[0], dir).let { PPoint(it.x, it.y + moves(it)) }, dir) } })
                 val slot = findSlot(session.pdfPage(page), before?.let { PPoint(it.x, it.y + moves(it)) }?.let(toPdf::apply), placed.flatMap { it.corners }.map(toPdf::apply))
@@ -1623,6 +1627,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 if (slot == null) writer.commit() else writer.commitAt(slot)
             }
             session.reloadPage(page)
+            val gone = remove.toHashSet()
+            written = (target.filter { it !in gone }.map { g -> g.rect.offset(0f, moves(g.origin)) } + new.map { PRect.bounding(it.corners) }).reduceOrNull(PRect::union)
             if (!marks.isEmpty) {
                 marks.follow(pdf, session.pdfPage(page), chars.map { it.from }, { range -> rowsOf(chars.slice(range)) }) { moves(it.origin) }
                 session.reloadPage(page)
