@@ -1097,13 +1097,18 @@ class ReaderModel(
     fun cancelText() {
         val edit = textEdit ?: return
         edit.reset()
-        finishText()
+        end(edit)
     }
 
     fun deleteText() {
         val edit = textEdit ?: return
         edit.clear()
-        finishText()
+        end(edit)
+    }
+
+    private fun end(edit: TextEdit) {
+        edit.isEnding = true
+        scope.launch { if (!settle(edit)) edit.isEnding = false }
     }
 
     /** Goes from the line to its paragraph or back. What was written until then stays. */

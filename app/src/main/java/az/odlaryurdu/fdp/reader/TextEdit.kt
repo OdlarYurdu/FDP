@@ -30,6 +30,7 @@ class TextEdit(
         private set
     val target get() = if (whole) paragraph else line
     var text by mutableStateOf(beginning())
+        private set
     var style by mutableStateOf(StyleOverride())
 
     /** The formulas that were written, by the letters that stand for them in [text]. */
@@ -77,6 +78,14 @@ class TextEdit(
     fun clear() {
         text = TextFieldValue()
         style = StyleOverride()
+    }
+
+    /** Set while the text is being deleted or given back. The keyboard may still send the old text then, which would undo that. */
+    var isEnding = false
+
+    /** What comes from the keyboard. */
+    fun write(value: TextFieldValue) {
+        if (!isEnding) text = value
     }
 
     fun insert(sign: String) {

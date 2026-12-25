@@ -1109,7 +1109,13 @@ class UiTest {
         onMain { model.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
         until("open") { model.textEdit != null }
         val gone = onMain { model.textEdit!!.target.text.trim().length }
-        onMain { repeat(3) { model.deleteText() } }
+        onMain {
+            // The keyboard may still send what was there before.
+            val edit = model.textEdit!!
+            val before = edit.text
+            repeat(3) { model.deleteText() }
+            edit.write(before)
+        }
         until("deleted") { model.textEdit == null && words().length < old.length }
         assertEquals("one paragraph", (old.length - gone).toFloat(), words().length.toFloat(), 5f)
         onMain { model.undo() }

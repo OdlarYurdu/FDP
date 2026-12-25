@@ -130,7 +130,7 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
         // On a phone held sideways the keyboard leaves room for little more than a line.
         val isLow = LocalWindowInfo.current.containerDpSize.height < 480.dp
         OutlinedTextField(
-            edit.text, { edit.text = it }, Modifier.fillMaxWidth().focusRequester(focus).testTag("text-edit"),
+            edit.text, edit::write, Modifier.fillMaxWidth().focusRequester(focus).testTag("text-edit"),
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = if (style.bold ?: now.bold) FontWeight.Bold else FontWeight.Normal,
                 fontStyle = if (style.italic ?: now.italic) FontStyle.Italic else FontStyle.Normal,

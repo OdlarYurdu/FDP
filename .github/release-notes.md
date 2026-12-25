@@ -5,6 +5,7 @@ A free reader and editor of PDF, Word and PowerPoint documents for Android 12 an
 
 - The frame goes around the whole paragraph, not only around the lines that were written anew.
 - When a point of a list gets longer, the dots of the points below go down together with their text.
+- Delete and Cancel always do what they say, even when the keyboard sends the old text once more.
 
 **Arrows**
 
