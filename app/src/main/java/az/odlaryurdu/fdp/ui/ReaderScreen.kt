@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -248,6 +249,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     BackHandler {
         when {
             panel -> panel = false
+            model.textEdit != null -> model.finishText()
             model.selection != null -> model.clearSelection()
             model.selectedAnnot != null -> model.deselect()
             searching -> { searching = false; model.endSearch() }
@@ -318,8 +320,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.BottomCenter), slideInVertically(BAR_MOVE) { it } + fadeIn(), slideOutVertically(BAR_MOVE) { it } + fadeOut()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SpeechBar(app.speech, model)
-                        Panel(Modifier.navigationBarsPadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = 560.dp)) {
-                            Swap(if (annotating) null else model.tool) { tool -> when (tool) {
+                        Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = 560.dp)) {
+                            val edit = model.textEdit
+                            if (edit != null) TextEditPanel(model, edit) else Swap(if (annotating) null else model.tool) { tool -> when (tool) {
                                 null -> AnnotationBar(model, onStamps = { overlay = Overlay.STAMPS }, onClose = ::endModes)
                                 Tool.VIEW -> BottomBar(
                                     model,
@@ -410,8 +413,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
 
     model.textEdit?.let { edit ->
         val draft = edit.formula
-        if (draft == null) TextEditSheet(model, edit)
-        else FormulaScreen(draft, { edit.formula = null }) { written ->
+        if (draft != null) FormulaScreen(draft, { edit.formula = null }) { written ->
             if (edit.formula !== draft) return@FormulaScreen
             edit.formula = null
             edit.setFormula(written?.drawing, draft.place)

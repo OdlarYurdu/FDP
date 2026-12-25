@@ -84,7 +84,7 @@ class PdfSession private constructor(
     val canRedo get() = pdf?.canRedo() == true
     val isDirty get() = currentStepId() != savedStepId
 
-    internal fun currentStepId(): Long {
+    fun currentStepId(): Long {
         val position = pdf?.undoRedoPosition() ?: 0
         return if (position in 1..history.size) history[position - 1].id else 0L
     }
@@ -136,6 +136,11 @@ class PdfSession private constructor(
         step?.createdObjects?.let { resources?.keep(it) }
         pdf.undo()
         return step?.pages.orEmpty()
+    }
+
+    /** Takes back the change that led to [step] when nothing has been done since, so that it can be made in another way. */
+    fun takeBack(step: Long) {
+        if (currentStepId() == step) undo()
     }
 
     /** @return as [undo] */

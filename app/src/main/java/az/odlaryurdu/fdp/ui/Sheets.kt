@@ -8,7 +8,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,21 +39,16 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FormatBold
-import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -67,7 +61,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,22 +73,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
@@ -103,18 +88,13 @@ import az.odlaryurdu.fdp.engine.DocumentInfo
 import az.odlaryurdu.fdp.engine.DocumentSaver
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
-import az.odlaryurdu.fdp.engine.FontFamily
 import az.odlaryurdu.fdp.engine.FormField
-import az.odlaryurdu.fdp.engine.StyleOverride
 import az.odlaryurdu.fdp.reader.ColorMode
 import az.odlaryurdu.fdp.reader.FitMode
 import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.STAMP_NAMES
-import az.odlaryurdu.fdp.reader.TextEdit
-import az.odlaryurdu.fdp.web.FormulaDraft
 import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -266,110 +246,6 @@ fun OcrSheet(app: AppModel, model: ReaderModel, onDismiss: () -> Unit) = Sheet(o
         },
         Modifier.fillMaxWidth().padding(24.dp, 20.dp, 24.dp, 0.dp),
     ) { Text(stringResource(R.string.start)) }
-}
-
-// ---- Editing printed text ---------------------------------------------------------------------
-
-@Composable
-fun TextEditSheet(model: ReaderModel, edit: TextEdit) {
-    val target = edit.target
-    var symbols by rememberSaveable { mutableStateOf(false) }
-    val context = LocalContext.current
-    val style = edit.style
-    val now = target.style
-    val formulas = edit.formulas
-    val accent = MaterialTheme.colorScheme.primary
-    Sheet({ model.textEdit = null }, stringResource(R.string.bar_edit_text)) {
-        Column(Modifier.padding(horizontal = 24.dp).imePadding(), Arrangement.spacedBy(8.dp)) {
-            if (edit.line.canEditParagraph) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(edit.whole, { edit.choose(whole = true) }, { Text(stringResource(R.string.edit_paragraph)) })
-                FilterChip(!edit.whole, { edit.choose(whole = false) }, { Text(stringResource(R.string.edit_line)) })
-            }
-            val bold = style.bold ?: now.bold
-            val italic = style.italic ?: now.italic
-            OutlinedTextField(
-                edit.text, { edit.text = it }, Modifier.fillMaxWidth().heightIn(max = 260.dp).testTag("text-edit"),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-                    fontFamily = (style.family ?: now.family).let { f ->
-                        remember(f) {
-                            textFont(
-                                context,
-                                when (f) {
-                                    FontFamily.SANS -> "Sans"
-                                    FontFamily.SERIF, FontFamily.MATH -> "Serif"
-                                    FontFamily.MONO -> "Mono"
-                                },
-                            )
-                        }
-                    },
-                ),
-                visualTransformation = remember(formulas, accent) { FormulaSigns(formulas.toMap(), accent) },
-                supportingText = { Text(now.fontName.substringAfter('+') + " · " + points(now.size)) }, shape = RoundedCornerShape(16.dp),
-            )
-            if (formulas.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
-                formulas.forEachIndexed { i, (code, latex) ->
-                    val name = stringResource(R.string.formula) + " " + (i + 1)
-                    AssistChip({ edit.formula = FormulaDraft(code, latex) }, { Text(signOf(latex) + " " + name) }, leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)) })
-                }
-            }
-            // Integrals, sums and roots have places to fill in, which a letter alone does not.
-            if (symbols) MathSymbols { sign -> BEGINNINGS[sign]?.let { edit.formula = FormulaDraft(beginning = it) } ?: edit.insert(sign) }
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                val name = stringResource(R.string.math_symbols)
-                FilterChip(symbols, { symbols = !symbols }, { Text("∑ 𝑥") }, Modifier.semantics { contentDescription = name })
-                AssistChip({ edit.formula = FormulaDraft() }, { Text(stringResource(R.string.formula)) }, leadingIcon = { Icon(Icons.Rounded.Functions, null, Modifier.size(18.dp)) })
-                IconToggleButton(bold, { edit.style = style.copy(bold = it.takeIf { v -> v != now.bold }) }) { Icon(Icons.Rounded.FormatBold, stringResource(R.string.bold)) }
-                IconToggleButton(italic, { edit.style = style.copy(italic = it.takeIf { v -> v != now.italic }) }) { Icon(Icons.Rounded.FormatItalic, stringResource(R.string.italic)) }
-                listOf(FontFamily.SANS to R.string.font_sans, FontFamily.SERIF to R.string.font_serif, FontFamily.MONO to R.string.font_mono).forEach { (f, name) ->
-                    FilterChip((style.family ?: now.family) == f, { edit.style = style.copy(family = f.takeIf { it != now.family }) }, { Text(stringResource(name)) })
-                }
-            }
-            ColorRow(style.color ?: now.color, { edit.style = style.copy(color = it!!.and(0xFFFFFF).takeIf { c -> c != now.color }) })
-            ValueSlider(R.string.text_size, style.size ?: now.size, 4f..maxOf(72f, now.size), ::points) { v ->
-                edit.style = style.copy(size = v.takeIf { kotlin.math.abs(it - now.size) > 0.25f }?.let { (it * 2).roundToInt() / 2f })
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ model.replaceText(target, "", StyleOverride()) }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
-                Spacer(Modifier.weight(1f))
-                TextButton({ model.textEdit = null }) { Text(stringResource(R.string.cancel)) }
-                Button({ model.replaceText(target, edit.text.text, style, edit.added) }) { Text(stringResource(R.string.apply)) }
-            }
-        }
-    }
-}
-
-/** What the formula editor begins with for the signs that have places of their own. */
-private val BEGINNINGS = mapOf(
-    "∫" to "\\int_{#?}^{#?}#?", "∬" to "\\iint_{#?}#?", "∭" to "\\iiint_{#?}#?", "∮" to "\\oint_{#?}#?", "∯" to "\\oiint_{#?}#?", "∰" to "\\oiiint_{#?}#?",
-    "∑" to "\\sum_{#?}^{#?}#?", "∏" to "\\prod_{#?}^{#?}#?", "∐" to "\\coprod_{#?}^{#?}#?", "√" to "\\sqrt{#?}", "∛" to "\\sqrt[3]{#?}", "∜" to "\\sqrt[4]{#?}",
-)
-
-/** The sign that tells a formula best. */
-private fun signOf(latex: String) = when {
-    "int" in latex -> "∫"
-    "\\sum" in latex -> "∑"
-    "\\prod" in latex || "\\coprod" in latex -> "∏"
-    "\\sqrt" in latex -> "√"
-    else -> "ƒ"
-}
-
-/** Shows signs in place of the letters that stand for formulas, which no font has. Each takes as much of the text as before. */
-private class FormulaSigns(private val formulas: Map<Int, String>, private val color: Color) : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        if (formulas.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
-        val shown = AnnotatedString.Builder()
-        var i = 0
-        while (i < text.length) {
-            val c = Character.codePointAt(text, i)
-            val latex = formulas[c]
-            // A letter like this is two in the text, so a thin space goes with the sign.
-            if (latex != null) shown.withStyle(SpanStyle(color, fontWeight = FontWeight.Bold, background = color.copy(alpha = 0.16f))) { append(signOf(latex) + "\u2009") }
-            else shown.append(text.text.substring(i, i + Character.charCount(c)))
-            i += Character.charCount(c)
-        }
-        return TransformedText(shown.toAnnotatedString(), OffsetMapping.Identity)
-    }
 }
 
 // ---- Forms ------------------------------------------------------------------------------------

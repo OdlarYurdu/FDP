@@ -38,6 +38,10 @@ class Viewport {
     var bottomInset = 0f
         private set
 
+    /** What a panel for writing covers from the lower edge. The page can be moved up from under it, but keeps its size. */
+    var cover by mutableFloatStateOf(0f)
+        private set
+
     var scale by mutableFloatStateOf(1f)
         private set
     var ox by mutableFloatStateOf(0f)
@@ -185,6 +189,21 @@ class Viewport {
         return x to y
     }
 
+    fun coverBy(px: Float) {
+        if (px == cover) return
+        cover = px
+        clamp()
+    }
+
+    /** Offsets that bring [target] out from under the bars and the panel by the shortest way. */
+    fun offsetToReveal(page: Int, target: PRect): Pair<Float, Float> {
+        val r = layout.boxOf(page).toLayout(target)
+        fun shift(from: Float, to: Float, low: Float, high: Float) = if (to > high || from < low) (if (from < low || to - from > high - low) low - from else high - to) else 0f
+        val gap = DocLayout.MARGIN * scale
+        return ox + shift(r.x0 * scale + ox, r.x1 * scale + ox, 0f, width.toFloat()) to
+            oy + shift(r.y0 * scale + oy, r.y1 * scale + oy, topInset + gap, height - max(bottomInset, cover) - gap)
+    }
+
     fun isVisible(page: Int, target: PRect): Boolean {
         val box = visibleBoxes().firstOrNull { it.page == page } ?: return false
         val r = box.toLayout(target)
@@ -263,8 +282,10 @@ class Viewport {
         val x = if ((right - left) * scale <= width + 0.5f) width / 2f - (left + right) / 2 * scale
         else ox.coerceIn(width - right * scale, -left * scale)
         val free = height - topInset - bottomInset
-        val y = if ((bottom - top) * scale <= free + 0.5f) topInset + free / 2 - (top + bottom) / 2 * scale
-        else oy.coerceIn(height - bottomInset - bottom * scale, topInset - top * scale)
+        // The lowest line can be moved up to the panel, wherever the page ends.
+        val lowest = height - max(bottomInset, cover) - bottom * scale
+        val rests = if ((bottom - top) * scale <= free + 0.5f) topInset + free / 2 - (top + bottom) / 2 * scale else topInset - top * scale
+        val y = if (rests <= lowest || cover <= bottomInset && (bottom - top) * scale <= free + 0.5f) rests else oy.coerceIn(lowest, rests)
         return Transform(scale, x, y)
     }
 

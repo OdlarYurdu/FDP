@@ -81,9 +81,12 @@
     <string name="dynamic_color">Colors from the wallpaper</string>
     <string name="dynamic_color_hint">Material You colors instead of the FDP colors</string>
     <string name="edit">Edit</string>
+    <string name="edit_color">Text color</string>
+    <string name="edit_delete">Delete this text</string>
     <string name="edit_in_place">Directly on the page</string>
     <string name="edit_in_place_hint">Changes a line or a paragraph; everything else keeps its place</string>
     <string name="edit_line">This line</string>
+    <string name="edit_look">Font and style</string>
     <string name="edit_paragraph">Whole paragraph</string>
     <string name="edit_text">Edit text</string>
     <string name="edit_word">Like in Word</string>

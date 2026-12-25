@@ -17,6 +17,7 @@ import java.io.File
 import java.text.Normalizer
 import java.util.IdentityHashMap
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -180,12 +181,26 @@ class TextEditor internal constructor(private val session: PdfSession) {
         )
     }
 
+    /** The place in the text of [target] that is nearest to [at], for the caret. */
+    fun offsetAt(target: EditableText, at: PPoint): Int {
+        val block = paragraphs(target.page)[target.block]
+        val glyphs = if (target.line < 0) join(target.page, block).glyphs else block[target.line].glyphs
+        val nearest = glyphs.indices.filter { glyphs[it].c > 32 }.minByOrNull { i -> glyphs[i].rect.let { hypot(maxOf(it.x0 - at.x, at.x - it.x1, 0f), maxOf(it.y0 - at.y, at.y - it.y1, 0f)) } } ?: return target.text.length
+        val isBehind = glyphs[nearest].let { (at.x - it.quad.ul.x) * (it.quad.ur.x - it.quad.ul.x) + (at.y - it.quad.ul.y) * (it.quad.ur.y - it.quad.ul.y) > it.quad.ul.distanceTo(it.quad.ur).let { w -> w * w / 2 } }
+        return glyphs.take(if (isBehind) nearest + 1 else nearest).sumOf { Character.charCount(it.c) }.coerceAtMost(target.text.length)
+    }
+
+    /** What [replace] has written last; null when it has only taken text away or left all as it was. */
+    var written: PRect? = null
+        private set
+
     /**
      * Replaces the text of [target] with [newText]; empty text just removes it.
      * @throws UnsupportedGlyphException when no available font has a needed letter
      * @throws NoRoomException when the text would end up outside the page or on top of something else
      */
     fun replace(target: EditableText, newText: String, override: StyleOverride = StyleOverride(), added: Map<Int, Formula> = emptyMap()) {
+        written = null
         val block = paragraphs(target.page)[target.block]
         val new = added.filterKeys(TextFormula::isCode).mapValues { (code, f) -> TextFormula.of(code, f) }
         formulas = TextFormula.on(session.pdfPage(target.page).`object`) + new
@@ -1550,6 +1565,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 }
                 val spared = if (back.isEmpty()) emptySet() else blocks(page).flatMap { b -> b.flatMap { it.glyphs } }.map { it.origin }.toHashSet()
                 val new = if (chars.isEmpty()) emptyList() else layout(shapes(letters))
+                written = new.flatMap { it.corners }.ifEmpty { null }?.let(PRect::bounding)
                 moves = room?.make(pdf) ?: moves
                 val placed = new + (if (backLetters == null) emptyList() else shapes(backLetters).let { fonts -> back.filter { it.second[0].origin !in spared }.flatMap { (dir, hit, chars) -> place(fonts, chars, onLine(hit[0], dir).let { PPoint(it.x, it.y + moves(it)) }, dir) } })
                 val slot = findSlot(session.pdfPage(page), before?.let { PPoint(it.x, it.y + moves(it)) }?.let(toPdf::apply), placed.flatMap { it.corners }.map(toPdf::apply))

@@ -843,8 +843,10 @@ class UiTest {
         field.click()
         shot("21-edit-keyboard")
         field.text = field.text.replace("bir neçə müstəqil", "yeddi müstəqil və etibarlı")
+        until("the page shows it") { model.textEdit?.step != null }
+        shot("21-edit-live")
         device.pressBack()
-        click(By.text(s(R.string.apply)))
+        press(R.string.done)
         until("new text") { model.textEdit == null && model.isDirty }
         val text = runBlocking { model.plainText(1) }.replace(Regex("\\s+"), " ")
         assertTrue(text, "yeddi müstəqil və etibarlı mənbədən" in text)
@@ -852,6 +854,62 @@ class UiTest {
         tap(R.string.done)
         press(R.string.save)
         until("saved") { !model.isDirty }
+    }
+
+    /** The page shows what is written at once, gives the old text back, and nothing written is lost by a tap somewhere else. */
+    @Test fun showsPrintedTextWhileItIsWritten() {
+        open(demoFile())
+        goTo(1)
+        tap(R.string.bar_edit_text)
+        tap(R.string.edit_in_place)
+        val p = at("bir neçə müstəqil", 1)
+        device.click(p.x, p.y)
+        find(By.clazz("android.widget.EditText"))
+        fun words() = runBlocking { model.plainText(1) }.replace(Regex("\\s+"), " ")
+        val old = words()
+        // The caret is where the finger was.
+        val caret = onMain { model.textEdit!!.text.let { it.text.substring(0, it.selection.start).length } }
+        val place = onMain { model.textEdit!!.text.text.indexOf("bir neçə müstəqil") }
+        assertTrue("$caret of $place", caret in place..place + 17)
+        onMain { model.textEdit!!.insert(" QWZ ") }
+        until("shown") { "QWZ" in words() }
+        assertTrue(onMain { model.textEdit != null && model.isDirty })
+        press(R.string.edit_color)
+        shot("21-edit-color")
+        press(R.string.text_size)
+        shot("21-edit-size")
+        press(R.string.edit_look)
+        shot("21-edit-look")
+        press(R.string.cancel)
+        until("closed") { model.textEdit == null }
+        assertEquals(old, words())
+        assertFalse(onMain { model.isDirty })
+
+        onMain { model.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
+        until("open again") { model.textEdit != null }
+        onMain { model.textEdit!!.insert(" QWZ "); model.chooseText(whole = false) }
+        until("the line") { model.textEdit?.whole == false }
+        assertTrue("QWZ" in words())
+        onMain { model.textEdit!!.insert(" XYQ ") }
+        press(R.string.more)
+        shot("21-edit-more")
+        device.pressBack()
+        // Leaving by Back keeps the text too; the first one only puts the keyboard away.
+        repeat(2) { if (onMain { model.textEdit != null }) { device.pressBack(); SystemClock.sleep(500) } }
+        until("kept") { model.textEdit == null && "XYQ" in words() && "QWZ" in words() }
+        // One tap too many on "Delete" takes only one paragraph away.
+        onMain { model.undo() }
+        until("one step back") { "XYQ" !in words() && "QWZ" in words() }
+        onMain { model.undo() }
+        until("two steps back") { words() == old }
+        onMain { model.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
+        until("open") { model.textEdit != null }
+        val gone = onMain { model.textEdit!!.target.text.trim().take(12) }
+        onMain { repeat(3) { model.deleteText() } }
+        until("deleted") { model.textEdit == null && gone !in words() }
+        onMain { model.undo() }
+        until("back") { words() == old }
+        assertFalse(onMain { model.isDirty })
     }
 
     /** An integral with its limits, written into the middle of a line, and opened again. */
@@ -879,7 +937,7 @@ class UiTest {
         until("back in the text") { model.textEdit?.formula == null && model.textEdit?.formulas?.size == 1 }
         find(By.clazz("android.widget.EditText"))
         shot("20-edit-with-integral")
-        click(By.text(s(R.string.apply)))
+        press(R.string.done)
         until("new text") { model.textEdit == null && model.isDirty }
         shot("20-edited-with-integral")
         device.click(p.x, p.y)
@@ -1976,7 +2034,7 @@ class UiTest {
         val field = find(By.clazz("android.widget.EditText"))
         shot("28-printed-formula")
         field.text = field.text.replace("cos", "sin")
-        click(By.text(s(R.string.apply)))
+        press(R.string.done)
         until("new text") { model.textEdit == null && model.isDirty }
         val text = runBlocking { model.plainText(0) }
         assertTrue(text, "sin" in text && "cos" !in text)

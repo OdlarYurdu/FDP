@@ -80,9 +80,12 @@
     <string name="dynamic_color">Divar kağızının rəngləri</string>
     <string name="dynamic_color_hint">FDP rəngləri əvəzinə Material You rəngləri</string>
     <string name="edit">Düzəlt</string>
+    <string name="edit_color">Mətnin rəngi</string>
+    <string name="edit_delete">Bu mətni sil</string>
     <string name="edit_in_place">Birbaşa səhifədə</string>
     <string name="edit_in_place_hint">Sətri və ya abzası dəyişir, qalan hər şey yerində qalır</string>
     <string name="edit_line">Bu sətir</string>
+    <string name="edit_look">Şrift və üslub</string>
     <string name="edit_paragraph">Bütün abzas</string>
     <string name="edit_text">Mətni düzəlt</string>
     <string name="edit_word">Word kimi</string>

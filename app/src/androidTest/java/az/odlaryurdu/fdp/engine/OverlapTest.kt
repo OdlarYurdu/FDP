@@ -296,4 +296,35 @@ class OverlapTest {
 
     @Test fun nothingOverlapsInAvionika() = sweep("avionika.pdf", 1)
     @Test fun nothingOverlapsInLatex() = sweep("latex.pdf", 0)
+
+    /** The page shows every version while it is written: only the last one may leave a trace. */
+    @Test fun everyVersionTakesThePlaceOfTheOneBefore() {
+        val s = page(text(72, 700, "The first line of a paragraph that is long", "and goes on in a second line of its own", "with a third one to end it", size = 12) + text(72, 640, "Another paragraph below it"))
+        val old = s.plainText(0)
+        val target = s.text.paragraph(s.text.lineAt(0, PPoint(100f, 142f - 4f))!!)
+        assertEquals(target.text.indexOf("first"), s.text.offsetAt(target, PPoint(s.text.lineAt(0, PPoint(100f, 138f))!!.rect.x0 + 24f, 138f)))
+        val start = s.currentStepId()
+        var step: Long? = null
+        val once = File(dir, "once.pdf")
+        for (n in 1..40) {
+            step?.let(s::takeBack)
+            s.text.replace(target, target.text.trimEnd() + " şə" + "word ".repeat(n % 15 + 1), StyleOverride(size = 10f + n % 6))
+            step = s.currentStepId()
+            if (n == 1) s.saver.save(once)
+        }
+        assertTrue(s.text.written!!.y1 > target.rect.y1)
+        assertTrue("word word" in s.plainText(0).replace(Regex("\\s+"), " "))
+        val often = File(dir, "often.pdf")
+        s.saver.save(often)
+        assertTrue("${often.length()} after ${once.length()}", often.length() < once.length() * 1.3)
+        s.takeBack(step!!)
+        assertEquals(old, s.plainText(0))
+        assertEquals(start, s.currentStepId())
+        // A step that is not the last one stays.
+        s.text.replace(target, "New")
+        val new = s.currentStepId()
+        s.annotations.addImage(0, jpeg(), PPoint(300f, 300f), 0.3f)
+        s.takeBack(new)
+        assertTrue("New" in s.plainText(0))
+    }
 }

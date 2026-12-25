@@ -99,6 +99,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /** What the finger is drawing right now, before it becomes part of the document. */
@@ -160,6 +162,12 @@ fun PageView(
         motion.stop()
         motion.goTo(r.page, r.target)
         model.scrollRequest = null
+    }
+
+    LaunchedEffect(model) {
+        // What is being written stays in sight above the keyboard.
+        snapshotFlow { model.textEdit?.takeIf { vp.cover > 0f }?.let { Triple(it.target.page, it.caretArea, vp.cover) } }.filterNotNull().distinctUntilChanged()
+            .collectLatest { (page, area) -> if (vp.isReady && page < model.pageCount) motion.reveal(page, area) }
     }
 
     val gestures = remember(model) {
@@ -356,6 +364,14 @@ private class Motion(
             Animatable(vp.scale).animateTo(if (zoomedIn) home else home * 2.4f, tween(220)) { vp.zoomTo(value, x, y) }
             if (zoomedIn) vp.applyFit(homeFit())
         }
+    }
+
+    fun reveal(page: Int, target: PRect) {
+        val (x, y) = vp.offsetToReveal(page, target)
+        val fromX = vp.ox
+        val fromY = vp.oy
+        if (abs(x - fromX) < 1f && abs(y - fromY) < 1f) return
+        animate { Animatable(0f).animateTo(1f, tween(200)) { vp.moveTo(fromX + (x - fromX) * value, fromY + (y - fromY) * value) } }
     }
 
     suspend fun goTo(page: Int, target: PRect?) {
@@ -943,9 +959,9 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
             points.forEach { drawCircle(colors.accent, 5.dp.toPx(), at(it)) }
         }
         model.selection?.takeIf { it.page == page }?.quads?.forEach { fill(it, colors.selection) }
-        model.textEdit?.paragraph?.takeIf { it.page == page }?.let { t ->
-            val b = vp.toScreen(box, t.rect)
-            drawRect(colors.accent, Offset(b.x0, b.y0), Size(b.width, b.height), style = Stroke(1.5.dp.toPx()))
+        model.textEdit?.takeIf { it.target.page == page }?.let { t ->
+            val b = vp.toScreen(box, t.area.inset(-3f))
+            drawRoundRect(colors.accent, Offset(b.x0, b.y0), Size(b.width, b.height), CornerRadius(3.dp.toPx()), Stroke(1.5.dp.toPx()))
         }
     }
     model.selection?.takeIf { it.page == page && !model.tool.marksText }?.let { s ->

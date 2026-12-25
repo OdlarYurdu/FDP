@@ -16,8 +16,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.Bookmark
 import az.odlaryurdu.fdp.data.BundledFonts
@@ -30,7 +28,6 @@ import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AnnotStyle
 import az.odlaryurdu.fdp.engine.AttachmentInfo
 import az.odlaryurdu.fdp.engine.DocumentInfo
-import az.odlaryurdu.fdp.engine.EditableText
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
 import az.odlaryurdu.fdp.engine.FormField
@@ -50,7 +47,6 @@ import az.odlaryurdu.fdp.engine.PicturePdf
 import az.odlaryurdu.fdp.engine.SearchHit
 import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.engine.SignatureInfo
-import az.odlaryurdu.fdp.engine.StyleOverride
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.web.FormulaDraft
@@ -62,8 +58,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -103,48 +104,6 @@ data class SearchState(
     fun on(page: Int): List<IndexedValue<SearchHit>> {
         val first = hits.binarySearch { if (it.page < page) -1 else 1 }.inv()
         return (first until hits.size).asSequence().takeWhile { hits[it].page == page }.map { IndexedValue(it, hits[it]) }.toList()
-    }
-}
-
-/** Printed text that is being changed. It is kept here while a formula for it is written, or the phone turned. */
-@Stable
-class TextEdit(val line: EditableText, val paragraph: EditableText, private var nextFormula: Int = 0) {
-    var whole by mutableStateOf(true)
-        private set
-    var text by mutableStateOf(beginning())
-    var style by mutableStateOf(StyleOverride())
-    val target get() = if (whole) paragraph else line
-
-    /** The formulas that were written, by the letters that stand for them in [text]. */
-    var added by mutableStateOf(emptyMap<Int, Formula>())
-        private set
-    /** The formula that is being written. Its place is the letter of the one that it takes the place of. */
-    var formula by mutableStateOf<FormulaDraft<Int>?>(null)
-
-    private fun beginning() = target.text.trimEnd().let { TextFieldValue(it, TextRange(it.length)) }
-
-    fun choose(whole: Boolean) {
-        if (whole == this.whole) return
-        this.whole = whole
-        text = beginning()
-    }
-
-    fun insert(sign: String) {
-        val at = text.selection
-        text = TextFieldValue(text.text.replaceRange(at.min, at.max, sign), TextRange(at.min + sign.length))
-    }
-
-    /** The formulas in the text, in its order. */
-    val formulas: List<Pair<Int, String>> get() = text.text.codePoints().toArray().distinct().mapNotNull { c -> (added[c]?.latex ?: target.formulas[c])?.let { c to it } }
-
-    /** Puts a finished formula at the caret or in the place of the old one, which goes when there is none. */
-    fun setFormula(written: Formula?, place: Int?) {
-        val sign = if (written == null) "" else String(Character.toChars(nextFormula))
-        if (written != null) added = added + (nextFormula++ to written)
-        if (place == null) return insert(sign)
-        val old = String(Character.toChars(place))
-        val at = text.text.indexOf(old)
-        if (at >= 0) text = TextFieldValue(text.text.replace(old, sign), TextRange(at + sign.length))
     }
 }
 
@@ -263,6 +222,7 @@ class ReaderModel(
         private set
     var openField by mutableStateOf<FormField?>(null)
     var textEdit by mutableStateOf<TextEdit?>(null)
+        private set
     /** Place of a new note or text box that waits for its words. */
     var newText by mutableStateOf<Pair<Int, PPoint>?>(null)
     /** Unfinished polygon. */
@@ -568,18 +528,18 @@ class ReaderModel(
         }
     }
 
-    private inline fun <T> attempt(block: () -> T): T? = try {
+    private inline fun <T> attempt(onProblem: (Message) -> Unit = { messages.trySend(it) }, block: () -> T): T? = try {
         block()
     } catch (e: CancellationException) {
         throw e
-    } catch (e: UnsupportedGlyphException) {
-        say(R.string.msg_no_glyph, e.characters)
-        null
-    } catch (_: NoRoomException) {
-        say(R.string.msg_no_room)
-        null
     } catch (e: Exception) {
-        say(R.string.msg_failed, e.message ?: e.javaClass.simpleName)
+        onProblem(
+            when (e) {
+                is UnsupportedGlyphException -> Message(R.string.msg_no_glyph, e.characters)
+                is NoRoomException -> Message(R.string.msg_no_room)
+                else -> Message(R.string.msg_failed, e.message ?: e.javaClass.simpleName)
+            },
+        )
         null
     }
 
@@ -615,6 +575,7 @@ class ReaderModel(
         carried = null
         polygon = null
         pending = emptyList()
+        textEdit = null
     }
 
     /** A page can get longer to make room for text. */
@@ -969,14 +930,101 @@ class ReaderModel(
 
     fun editTextAt(page: Int, at: PPoint) {
         scope.launch {
-            val found = attempt { engine { text.lineAt(page, at)?.let { TextEdit(it, text.paragraph(it), text.nextFormula(page)) } } }
-            if (found != null) textEdit = found
-            else say(if (engine { hasText(page) } == true) R.string.msg_no_text_here else R.string.msg_scan_needs_ocr)
+            val open = textEdit
+            if (open != null && !settle(open)) return@launch
+            if (!openText(page, at) && open == null) say(if (engine { hasText(page) } == true) R.string.msg_no_text_here else R.string.msg_scan_needs_ocr)
         }
     }
 
-    fun replaceText(target: EditableText, newText: String, style: StyleOverride, added: Map<Int, Formula> = emptyMap()) {
-        edit(target.page, after = { _: Unit -> textEdit = null; searchAgain() }) { text.replace(target, newText, style, added) }
+    private suspend fun openText(page: Int, at: PPoint, whole: Boolean = true): Boolean {
+        val found = attempt {
+            engine {
+                text.lineAt(page, at)?.let { line ->
+                    val paragraph = text.paragraph(line)
+                    TextEdit(at, line, paragraph, whole, text.offsetAt(line, at), text.offsetAt(paragraph, at), text.nextFormula(page))
+                }
+            }
+        } ?: return false
+        textEdit = found
+        scope.launch {
+            // The page follows the writing, a moment after the last letter. A change that has begun is always finished.
+            snapshotFlow { found.wanted }.takeWhile { textEdit === found }.collectLatest {
+                delay(found.pause)
+                withContext(NonCancellable) { show(found) }
+            }
+        }
+        return true
+    }
+
+    private val showing = Mutex()
+
+    /**
+     * Writes the text of [edit] on the page as it is wanted now, in place of what was shown before. So there is only one
+     * step to take back in the end, and what is written so far is saved with the document.
+     * @return false when it cannot be written; the page then has its old text
+     */
+    private suspend fun show(edit: TextEdit): Boolean = showing.withLock {
+        val wanted = edit.wanted
+        if (textEdit !== edit || edit.shown == wanted) return@withLock edit.problem == null
+        val target = edit.target
+        val began = SystemClock.uptimeMillis()
+        var problem: Message? = null
+        val area = attempt({ problem = it }) {
+            engine {
+                edit.step?.let(::takeBack)
+                edit.step = null
+                edit.shown = wanted
+                if (wanted == edit.original) target.rect else {
+                    val before = currentStepId()
+                    text.replace(target, wanted.text, wanted.style, wanted.added)
+                    edit.step = currentStepId().takeIf { it != before }
+                    text.written?.let { PRect(minOf(it.x0, target.rect.x0), target.rect.y0, maxOf(it.x1, target.rect.x0), maxOf(it.y1, target.rect.y0)) } ?: target.rect
+                }
+            }
+        }
+        edit.problem = problem
+        edit.area = area ?: target.rect
+        edit.pause = (SystemClock.uptimeMillis() - began).coerceIn(SHORT_PAUSE, LONG_PAUSE)
+        resized(target.page)
+        pageInfo.remove(target.page)
+        pageRevisions[target.page] = (pageRevisions[target.page] ?: 0) + 1
+        refreshState()
+        renderer.refresh()
+        problem == null
+    }
+
+    /** Ends [edit] with what was written. When that cannot be written on the page, it stays open and says why. */
+    private suspend fun settle(edit: TextEdit): Boolean {
+        if (!withContext(NonCancellable) { show(edit) }) return false
+        if (textEdit !== edit) return true
+        textEdit = null
+        if (edit.step != null) searchAgain()
+        return true
+    }
+
+    fun finishText() {
+        val edit = textEdit ?: return
+        scope.launch { settle(edit) }
+    }
+
+    /** The page gets back the text that it had. */
+    fun cancelText() {
+        val edit = textEdit ?: return
+        edit.reset()
+        finishText()
+    }
+
+    fun deleteText() {
+        val edit = textEdit ?: return
+        edit.clear()
+        finishText()
+    }
+
+    /** Goes from the line to its paragraph or back. What was written until then stays. */
+    fun chooseText(whole: Boolean) {
+        val edit = textEdit ?: return
+        if (edit.wanted == edit.original) return edit.choose(whole)
+        scope.launch { if (settle(edit)) openText(edit.target.page, edit.at, whole) }
     }
 
     // ---- Search -------------------------------------------------------------------------------
@@ -1411,6 +1459,9 @@ class ReaderModel(
     }
 
     private companion object {
+        /** Milliseconds from the last letter until the page shows it. */
+        const val SHORT_PAUSE = 200L
+        const val LONG_PAUSE = 900L
         const val THUMB_WIDTH = 360
         /** Pixels. */
         const val MAX_PICTURE = 3_000_000f

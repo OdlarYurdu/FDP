@@ -196,4 +196,25 @@ class ViewportTest {
             assertTrue(v.scale > 0f && v.visibleBoxes().isNotEmpty())
         }
     }
+
+    @Test fun aPanelMovesThePageButDoesNotShrinkIt() {
+        for (continuous in listOf(true, false)) for (mode in listOf(FitMode.WIDTH, FitMode.PAGE)) {
+            val v = viewport(List(2) { a4 }, continuous = continuous)
+            v.applyFit(mode)
+            v.restore(ReadingPosition(1))
+            val scale = v.scale
+            val y = v.oy
+            val last = PRect(60f, 800f, 500f, 815f)
+            v.coverBy(1200f)
+            assertEquals(scale, v.scale, 0f)
+            assertEquals(y, v.oy, 0.5f)
+            v.offsetToReveal(1, last).let { v.moveTo(it.first, it.second) }
+            val box = v.visibleBoxes().single { it.page == 1 }
+            assertTrue("$continuous $mode", v.toScreen(box, last).let { it.y0 >= 100f && it.y1 <= 800f })
+            // What is in sight already does not move.
+            assertEquals(v.ox to v.oy, v.offsetToReveal(1, last))
+            v.coverBy(0f)
+            assertTrue(v.toScreen(box, PRect(0f, 0f, 595f, 842f)).y1 >= 2000f - 80f - 2f || mode == FitMode.PAGE)
+        }
+    }
 }
