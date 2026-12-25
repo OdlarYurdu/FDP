@@ -88,13 +88,16 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
         if (now == null || now == old) draw(cs, color) else draw(ColorSpace.DeviceRGB, floats(now))
     }
 
+    /** Above 0 within an arrow, which is a line although it is drawn as a shape. */
+    private var arrows = 0
+
     override fun fillPath(path: Path, evenOdd: Boolean, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
         val box = if (masks > 0) null else path.getBounds(HAIR, ctm)?.toPRect()
-        if (box != null && alpha > 0.5f && box.width > SIGN * scale && box.height > SIGN * scale) stand(box, false)
+        if (box != null && arrows == 0 && alpha > 0.5f && box.width > SIGN * scale && box.height > SIGN * scale) stand(box, false)
         recolor(cs, color, cp, { rgb ->
             when {
                 box == null -> rgb
-                minOf(box.width, box.height) < LINE * scale -> OledColors.line(rgb)
+                arrows > 0 || minOf(box.width, box.height) < LINE * scale -> OledColors.line(rgb)
                 // A small dark shape is a sign of its own, or it is there to carry one.
                 (OledColors.isDark(rgb) && box.isWithin(SIGN) || OledColors.luminance(rgb) < 0.14f && box.isWithin(DOT)) && !box.holdsLight -> OledColors.letter(rgb)
                 else -> OledColors.area(rgb, isPaper = box.isMostOfPage)
@@ -302,8 +305,8 @@ internal class OledDevice(private val screen: Device, private val known: Known, 
     override fun endLayer() = Unit
     override fun beginStructure(standard: Int, raw: String?, idx: Int) = Unit
     override fun endStructure() = Unit
-    override fun beginMetatext(meta: Int, text: String?) = Unit
-    override fun endMetatext() = Unit
+    override fun beginMetatext(meta: Int, text: String?) { if (arrows > 0 || meta == METATEXT_ALT && text == AnnotationEditor.ARROW) arrows++ }
+    override fun endMetatext() { if (arrows > 0) arrows-- }
     override fun close() = Unit
 
     private companion object {

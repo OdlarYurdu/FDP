@@ -78,6 +78,7 @@ import az.odlaryurdu.fdp.engine.OledColors
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
+import az.odlaryurdu.fdp.engine.arrow
 import az.odlaryurdu.fdp.reader.CarriedMark
 import az.odlaryurdu.fdp.reader.FitMode
 import az.odlaryurdu.fdp.reader.MarkPicture
@@ -88,12 +89,9 @@ import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.reader.Viewport
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -1041,16 +1039,8 @@ private fun DrawScope.drawMark(
             drawCircle(Color.Gray, stroke.width / 2, at(points.last()), style = Stroke(1.5.dp.toPx()))
         }
         Tool.LINE, Tool.ARROW -> if (points.size == 2) {
-            val a = at(points[0])
-            val b = at(points[1])
-            drawLine(color, a, b, stroke.width, StrokeCap.Round)
-            if (tool == Tool.ARROW) {
-                val angle = atan2(b.y - a.y, b.x - a.x)
-                val size = max(stroke.width * 4.5f, 6f)
-                for (side in listOf(-0.5f, 0.5f)) {
-                    drawLine(color, b, Offset(b.x - size * cos(angle + side), b.y - size * sin(angle + side)), stroke.width, StrokeCap.Round)
-                }
-            }
+            if (tool == Tool.LINE) drawLine(color, at(points[0]), at(points[1]), stroke.width, StrokeCap.Round)
+            else drawPath(Path().apply { arrow(points[0], points[1], style.width).map(at).forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }, color)
         }
         Tool.RECTANGLE, Tool.ELLIPSE -> if (points.size == 2) {
             val r = box(at(points[0]), at(points[1]))

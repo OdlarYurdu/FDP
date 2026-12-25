@@ -209,6 +209,36 @@ class EngineTest {
         assertNotNull(s.annotations.get(box))
     }
 
+    /** The head of an arrow suits its length, so a short one still has a line, and it is one shape that is evenly clear. */
+    @Test fun shortArrowsKeepTheirLine() {
+        val black = style.copy(color = 0xFF000000.toInt())
+        for (width in listOf(0.5f, 2f, 6f, 16f)) for (length in listOf(8f, 20f, 60f, 300f)) {
+            val s = session(textPdf(listOf("x")))
+            val id = s.annotations.addLine(0, PPoint(100f, 300f), PPoint(100f + length, 300f), true, black.copy(width = width))
+            val scale = 4
+            val at = s.shown(0, scale.toFloat(), false)
+            /** How high the arrow is this far from its beginning. */
+            fun height(share: Float) = (250 * scale until 350 * scale).sumOf { y -> 255 - (at((100 * scale + length * share * scale).toInt(), y) and 255) } / 255f / scale
+            val head = (50..99).maxOf { height(it / 100f) }
+            val name = "$width $length: ${height(0.1f)} ${height(0.5f)} $head"
+            assertTrue(name, height(0.1f) > 0.2f && abs(height(0.1f) - height(0.5f)) < 0.2f)
+            assertTrue(name, head > height(0.3f) * 1.8f && head < length * 0.4f)
+            assertEquals(listOf(PPoint(100f, 300f), PPoint(100f + length, 300f)), s.annotations.get(id)!!.points)
+        }
+        val s = session(textPdf(listOf("x")))
+        val id = s.annotations.addLine(0, PPoint(100f, 300f), PPoint(250f, 300f), true, black.copy(width = 4f, opacity = 0.5f))
+        fun PdfSession.greys() = shown(0, 2f, false).let { at -> listOf(110, 180, 230, 240).map { at(it * 2, 600) and 255 } }
+        for (grey in s.greys() + s.savedCopy().greys()) assertEquals(128, grey, 3)
+        // On black paper it is as light as a line, however large it is.
+        val oled = s.shown(0, 2f, true)
+        assertTrue(listOf(110, 180, 230, 240).all { oled(it * 2, 600) and 255 > 110 })
+        s.annotations.setStyle(id, black.copy(width = 8f))
+        s.annotations.setRect(id, PRect(100f, 300f, 400f, 300f))
+        assertEquals(listOf(0, 0, 0), s.shown(0, 2f, false).let { at -> listOf(110, 300, 390).map { at(it * 2, 600) and 255 } })
+    }
+
+    private fun assertEquals(wanted: Int, got: Int, within: Int) = assertTrue("$wanted, but $got", abs(wanted - got) <= within)
+
     /** A mark that is dragged to another page is the same there, and one undo brings it back. */
     @Test fun marksMoveToAnotherPage() {
         val square = Formula("\\square", 0f, -200f, 1000f, 1000f, "100 -100 m 900 -100 l 900 700 l 100 700 l h f")
@@ -1657,13 +1687,16 @@ class EngineTest {
 
     // ---- Black paper --------------------------------------------------------------------------
 
-    private fun PdfSession.oled(page: Int, scale: Float = 1f): (Int, Int) -> Int {
+    private fun PdfSession.oled(page: Int) = shown(page, 1f, true)
+
+    /** The colours of the page as it is shown, by their place on it times [scale]. */
+    private fun PdfSession.shown(page: Int, scale: Float, oled: Boolean): (Int, Int) -> Int {
         val size = pageSize(page)
         val w = (size.width * scale).toInt()
         val pix = Pixmap(ColorSpace.DeviceRGB, 0, 0, w, (size.height * scale).toInt(), false)
-        pix.clear(0)
+        pix.clear(if (oled) 0 else 255)
         val device = com.artifex.mupdf.fitz.DrawDevice(pix)
-        draw(page, device, scale, null, oled = true)
+        draw(page, device, scale, null, oled = oled)
         device.close()
         val bytes = pix.samples
         return { x, y -> (0..2).fold(0) { all, i -> all shl 8 or (bytes[(y * w + x) * 3 + i].toInt() and 0xFF) } }

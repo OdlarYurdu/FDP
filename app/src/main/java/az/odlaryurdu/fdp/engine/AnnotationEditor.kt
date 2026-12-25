@@ -330,6 +330,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     private fun update(a: PDFAnnotation, stood: List<Float> = standing(a), turned: Int = 0) {
         val rect = a.`object`.get(RECT).let { r -> List(r.size()) { r.get(it).asFloat() } }
         a.update()
+        if (isArrow(a)) drawArrow(a)
         if (a.type != PDFAnnotation.TYPE_STAMP) return
         var (x, y, z, w) = stood
         repeat(Math.floorMod(turned, 360) / 90) {
@@ -342,6 +343,32 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         shape.put(MATRIX, session.pdf!!.newArray().apply { (now + listOf(0f, 0f)).forEach { push(it) } })
         // For a rubber stamp that lies on its side it has found the place too narrow.
         if (abs(y) > abs(x)) a.`object`.put(RECT, session.pdf!!.newArray().apply { rect.forEach { push(it) } })
+    }
+
+    /** Whether it is an arrow like those that are made here, and not a dimension line or one with a caption. */
+    private fun isArrow(a: PDFAnnotation) = a.type == PDFAnnotation.TYPE_LINE &&
+        a.lineEndingStyles.contentEquals(intArrayOf(PDFAnnotation.LINE_ENDING_NONE, PDFAnnotation.LINE_ENDING_CLOSED_ARROW)) &&
+        a.color.toArgb().let { it != null && it == a.interiorColor.toArgb() } && a.borderStyle != PDFAnnotation.BORDER_STYLE_DASHED &&
+        a.`object`.let { it.get("LL").asFloat() == 0f && !it.get("Cap").asBoolean() }
+
+    /** MuPDF makes the head as large as the line is wide, however short it is. */
+    private fun drawArrow(a: PDFAnnotation) {
+        val shape = a.`object`
+        val (x0, y0, x1, y1) = shape.get("L").let { l -> List(4) { l.get(it).asFloat() } }
+        val outline = arrow(PPoint(x0, y0), PPoint(x1, y1), a.borderWidth).ifEmpty { return }
+        val box = PRect.bounding(outline).inset(-1f)
+        // How much shows through it is told there.
+        val resources = shape.get(APPEARANCE).get("N").get("Resources").takeIf { it.isDictionary } ?: session.pdf!!.newDictionary()
+        val n = { v: Float -> "%.3f".format(java.util.Locale.ROOT, v) }
+        a.setAppearance(Rect(box.x0, box.y0, box.x1, box.y1), resources, Buffer().apply {
+            writeLine("/Span <</Alt ($ARROW)>> BDC")
+            if (resources.get("ExtGState").get("H").isDictionary) writeLine("/H gs")
+            writeLine(a.color.toArgb()!!.toRgbFloats().joinToString(" ", transform = n) + " rg")
+            outline.forEachIndexed { i, p -> writeLine("${n(p.x)} ${n(p.y)} ${if (i == 0) "m" else "l"}") }
+            writeLine("f")
+            writeLine("EMC")
+        })
+        shape.put(RECT, session.pdf!!.newArray().apply { listOf(box.x0, box.y0, box.x1, box.y1).forEach { push(it) } })
     }
 
     /** Draws only this annotation, as large as the page is with [scale]. */
@@ -559,20 +586,22 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         return (boxes.firstOrNull { it.height < max(it.width * 2, size * 8) } ?: boxes.minBy { it.height }).coerceInside(bounds)
     }
 
-    private companion object {
-        const val HIDDEN = PDFAnnotation.IS_HIDDEN or PDFAnnotation.IS_NO_VIEW
-        const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY
-        const val NOTE_SIZE = 20f
-        const val ANNOTS = "Annots"
-        const val ROTATE = "Rotate"
-        const val RECT = "Rect"
-        const val MATRIX = "Matrix"
-        const val ANSWERS = "IRT"
-        val UPRIGHT = listOf(1f, 0f, 0f, 1f)
-        val UNCOUNTED = setOf("Link", "Popup", "Widget")
-        const val APPEARANCE = "AP"
-        const val FORMULA = "FDPFormula"
-        const val BLACK = 0xFF000000.toInt()
+    internal companion object {
+        /** What the drawing of an arrow is called in the file. */
+        const val ARROW = "Arrow"
+        private const val HIDDEN = PDFAnnotation.IS_HIDDEN or PDFAnnotation.IS_NO_VIEW
+        private const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY
+        private const val NOTE_SIZE = 20f
+        private const val ANNOTS = "Annots"
+        private const val ROTATE = "Rotate"
+        private const val RECT = "Rect"
+        private const val MATRIX = "Matrix"
+        private const val ANSWERS = "IRT"
+        private val UPRIGHT = listOf(1f, 0f, 0f, 1f)
+        private val UNCOUNTED = setOf("Link", "Popup", "Widget")
+        private const val APPEARANCE = "AP"
+        private const val FORMULA = "FDPFormula"
+        private const val BLACK = 0xFF000000.toInt()
     }
 }
 
