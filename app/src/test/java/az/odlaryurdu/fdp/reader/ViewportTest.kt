@@ -214,7 +214,7 @@ class ViewportTest {
             // What is in sight already does not move.
             assertEquals(v.ox to v.oy, v.offsetToReveal(1, last))
             v.coverBy(0f)
-            assertTrue(v.toScreen(box, PRect(0f, 0f, 595f, 842f)).y1 >= 2000f - 80f - 2f || mode == FitMode.PAGE)
+            assertEquals("$continuous $mode", y, v.oy, 0.5f)
         }
     }
 }

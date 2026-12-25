@@ -108,7 +108,6 @@ class EngineTest {
         assertEquals(1, hits.size)
         assertTrue(hits[0].snippet.contains("two salam"))
         assertEquals(0, s.search(1, "SALAM", SearchOptions(matchCase = true)).size)
-        assertEquals(1, s.search(0, "S[a-z]+d", SearchOptions(regex = true)).size)
         assertFalse(s.isDirty)
     }
 

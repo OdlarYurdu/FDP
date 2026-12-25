@@ -25,12 +25,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowRightAlt
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Approval
@@ -48,8 +44,6 @@ import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.HorizontalRule
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -61,14 +55,10 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,8 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -92,84 +80,23 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AnnotStyle
 import az.odlaryurdu.fdp.engine.PRect
-import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.web.FormulaDraft
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-// ---- Search -----------------------------------------------------------------------------------
-
-@Composable
-fun SearchBar(model: ReaderModel, onList: () -> Unit, onClose: () -> Unit) {
-    val s = model.search
-    var text by remember { mutableStateOf(TextFieldValue(s.query, TextRange(s.query.length))) }
-    var options by remember { mutableStateOf(s.options) }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
-    LaunchedEffect(text.text, options) {
-        if (text.text == model.search.query && options == model.search.options) return@LaunchedEffect
-        // Wait for a pause in typing.
-        delay(300)
-        model.find(text.text, options)
-    }
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.close, onClick = onClose)
-            TextField(
-                text, { text = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true, isError = s.badPattern,
-                placeholder = { Text(stringResource(R.string.search_hint)) },
-                trailingIcon = {
-                    when {
-                        s.running -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        s.query.isNotEmpty() -> Text(
-                            if (s.hits.isEmpty()) "0" else "${s.current + 1}/${s.hits.size}" + if (s.more) "+" else "", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    keyboard?.hide()
-                    if (text.text == model.search.query) model.nextHit(1) else model.find(text.text, options)
-                }),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, errorContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-            IconAction(Icons.Rounded.KeyboardArrowUp, R.string.previous, s.hits.isNotEmpty()) { model.nextHit(-1) }
-            IconAction(Icons.Rounded.KeyboardArrowDown, R.string.next, s.hits.isNotEmpty()) { model.nextHit(1) }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            if (s.hits.isNotEmpty()) FilterChip(false, onList, { Text(stringResource(R.string.search_list)) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, null, Modifier.size(18.dp)) })
-            @Composable
-            fun chip(label: Int, on: Boolean, change: SearchOptions) = FilterChip(on, { options = change }, { Text(stringResource(label)) })
-            chip(R.string.search_case, options.matchCase, options.copy(matchCase = !options.matchCase))
-            chip(R.string.search_diacritics, options.ignoreDiacritics, options.copy(ignoreDiacritics = !options.ignoreDiacritics))
-            chip(R.string.search_regex, options.regex, options.copy(regex = !options.regex))
-        }
-        if (s.badPattern) Text(stringResource(R.string.search_bad_pattern), Modifier.padding(16.dp, 0.dp, 16.dp, 6.dp), MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-    }
-}
 
 // ---- Floating actions -------------------------------------------------------------------------
 

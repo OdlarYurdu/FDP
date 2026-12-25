@@ -62,7 +62,10 @@ class PdfSession private constructor(
     }
 
     /** A step of the history: [id] keeps "has unsaved changes" right after undo followed by new edits. */
-    private class Step(val id: Long, val createdObjects: IntRange?, val pages: Set<Int>)
+    private class Step(val id: Long, val createdObjects: IntRange?, val pages: Set<Int>) {
+        /** Whether this step comes and goes with the one before it. */
+        var isJoined = false
+    }
 
     /** What the running change has said about the pages. Only changes of annotations call [pageChanged]. */
     private val touched = HashSet<Int>()
@@ -132,11 +135,32 @@ class PdfSession private constructor(
     fun undo(): Set<Int> {
         if (!canUndo) return emptySet()
         dropCaches()
-        val step = history.getOrNull(pdf!!.undoRedoPosition() - 1)
-        step?.createdObjects?.let { resources?.keep(it) }
-        pdf.undo()
-        return step?.pages.orEmpty()
+        return several {
+            val step = history.getOrNull(pdf!!.undoRedoPosition() - 1)
+            step?.createdObjects?.let { resources?.keep(it) }
+            pdf.undo()
+            step to (step?.isJoined == true)
+        }
     }
+
+    /** Takes [next] steps as long as each says that another one belongs to it. */
+    private fun several(next: () -> Pair<Step?, Boolean>): Set<Int> {
+        val pages = HashSet<Int>()
+        var isKnown = true
+        do {
+            val (step, goesOn) = next()
+            if (step == null || step.pages.isEmpty()) isKnown = false else pages += step.pages
+        } while (goesOn)
+        return if (isKnown) pages else emptySet()
+    }
+
+    /** Makes one step of the history of all that were taken since [position], see [position]. */
+    fun joinSince(position: Int) {
+        for (i in position + 1 until minOf(this.position, history.size)) history[i].isJoined = true
+    }
+
+    /** How many steps of the history lie behind the document as it is. */
+    val position get() = pdf?.undoRedoPosition() ?: 0
 
     /** Takes back the change that led to [step] when nothing has been done since, so that it can be made in another way. */
     fun takeBack(step: Long) {
@@ -147,9 +171,11 @@ class PdfSession private constructor(
     fun redo(): Set<Int> {
         if (!canRedo) return emptySet()
         dropCaches()
-        val step = history.getOrNull(pdf!!.undoRedoPosition())
-        pdf.redo()
-        return step?.pages.orEmpty()
+        return several {
+            val step = history.getOrNull(pdf!!.undoRedoPosition())
+            pdf.redo()
+            step to (canRedo && history.getOrNull(pdf.undoRedoPosition())?.isJoined == true)
+        }
     }
 
     // ---- Pages --------------------------------------------------------------------------------
@@ -299,14 +325,38 @@ class PdfSession private constructor(
         var flags = StructuredText.SEARCH_EXACT
         if (!options.matchCase) flags = flags or StructuredText.SEARCH_IGNORE_CASE
         if (options.ignoreDiacritics) flags = flags or StructuredText.SEARCH_IGNORE_DIACRITICS
-        if (options.regex) flags = flags or StructuredText.SEARCH_REGEXP
         // Only for the lines around what was found: most pages have nothing.
         val st by lazy { structuredText(index) }
         // Not StructuredText.search: its Java binding in MuPDF 1.28 passes a missing argument and crashes.
-        return page(index).search(query, flags).orEmpty().filter { it.isNotEmpty() }.map { quads ->
-            val list = quads.map { it.toPQuad() }
-            SearchHit(index, list, snippetAround(st, list.first()))
+        val lines by lazy { st.blocks.orEmpty().flatMap { b -> b.lines.orEmpty().map { it.chars.orEmpty().toList() } } }
+        return page(index).search(query, flags).orEmpty().filter { it.isNotEmpty() }.map { quads -> quads.map { it.toPQuad() } }
+            .filter { !options.wholeWord || isWhole(lines, it, query) }.map { SearchHit(index, it, snippetAround(st, it.first())) }
+    }
+
+    /** Whether what was found is not a part of a longer word. */
+    private fun isWhole(lines: List<List<StructuredText.TextChar>>, quads: List<PQuad>, query: String): Boolean {
+        fun isLetter(c: Int) = Character.isLetterOrDigit(c) || Character.getType(c) == Character.NON_SPACING_MARK.toInt()
+        /** The line that [quad] lies in, with the first and the last letter that it covers. */
+        fun place(quad: PQuad): Triple<Int, Int, Int>? {
+            val area = quad.bounds
+            var best: Triple<Int, Int, Int>? = null
+            for ((i, line) in lines.withIndex()) {
+                val covered = line.indices.filter { n -> !line[n].isWhitespace && line[n].quad.toPQuad().bounds.let { area.contains(PPoint(it.centerX, it.centerY)) } }
+                if (covered.size > (best?.let { it.third - it.second + 1 } ?: 0)) best = Triple(i, covered.first(), covered.last())
+            }
+            return best
         }
+        if (isLetter(query.codePointAt(0))) place(quads.first())?.let { (i, first, _) ->
+            val before = if (first > 0) lines[i][first - 1].c else lines.getOrNull(i - 1)?.let { l -> l.lastOrNull()?.c?.takeIf { it == '-'.code && l.size > 1 && isLetter(l[l.size - 2].c) }?.let { 'a'.code } }
+            if (before != null && isLetter(before)) return false
+        }
+        if (isLetter(query.codePointBefore(query.length))) place(quads.last())?.let { (i, _, last) ->
+            val next = lines[i].getOrNull(last + 1)?.c ?: return true
+            // The word goes on in the next line.
+            val isDivided = next == '-'.code && last + 2 >= lines[i].size && lines.getOrNull(i + 1)?.firstOrNull()?.c?.let(Character::isLowerCase) == true
+            if (isLetter(next) || isDivided) return false
+        }
+        return true
     }
 
     private fun snippetAround(st: StructuredText, quad: PQuad): String {

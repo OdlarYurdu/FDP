@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LayersClear
@@ -175,7 +176,7 @@ private fun ModeCard(mode: ColorMode, comfort: Float, sample: ImageBitmap?, on: 
 
 // ---- Tools ------------------------------------------------------------------------------------
 
-enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, FORMULA, READ_ALOUD, PRESENTATION, COPY_AREA, REDACT, APPLY_REDACTIONS, FLATTEN }
+enum class ToolAction { PAGES, OCR, SIGNATURE, IMAGE, FORMULA, READ_ALOUD, PRESENTATION, COPY_AREA, REPLACE, REDACT, APPLY_REDACTIONS, FLATTEN }
 
 @Composable
 fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction) -> Unit) = Sheet(onDismiss, stringResource(R.string.bar_tools)) {
@@ -217,7 +218,7 @@ fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction)
         tile(Icons.Rounded.VisibilityOff, R.string.tool_redact, ToolAction.REDACT, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
         tile(Icons.Rounded.LayersClear, R.string.redact_apply, ToolAction.APPLY_REDACTIONS, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
         tile(Icons.Rounded.Layers, R.string.flatten, ToolAction.FLATTEN, scheme.tertiaryContainer, scheme.onTertiaryContainer, model.canEdit)
-        Spacer(Modifier.weight(1f))
+        tile(Icons.Rounded.FindReplace, R.string.find_replace, ToolAction.REPLACE, scheme.primaryContainer, scheme.onPrimaryContainer, model.canEdit)
     }
 }
 

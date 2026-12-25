@@ -217,6 +217,50 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
     }
 
+    /**
+     * Puts [new] in the place of every one of [hits], which are places on [page] where [query] was found.
+     * @return how many could be replaced. The others are left as they were: there is no room, no font has the letters, or
+     * the words are not text of the page itself, like those of a stamp.
+     */
+    fun replaceFound(page: Int, hits: List<List<PQuad>>, query: String, new: String): Int {
+        /** Where a hit begins and ends in the text of its paragraph. */
+        class Found(val block: Int, val range: IntRange)
+        fun find(hit: List<PQuad>, blocks: List<List<Line>>): Found? {
+            val areas = hit.map { it.bounds }
+            fun isIn(g: Glyph) = g.c > 32 && g.rect.let { r -> PPoint(r.centerX, r.centerY) }.let { p -> areas.any { it.contains(p) } }
+            val b = blocks.indices.maxByOrNull { i -> blocks[i].sumOf { l -> l.glyphs.count(::isIn) } } ?: return null
+            val glyphs = join(page, blocks[b]).glyphs
+            val first = glyphs.indexOfFirst(::isIn)
+            if (first < 0) return null
+            val range = first..glyphs.indexOfLast(::isIn)
+            // What stands there has to be what was looked for: letters and digits tell that well enough.
+            fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFKD).filter(Char::isLetterOrDigit).lowercase().replace('ı', 'i')
+            val text = glyphs.subList(range.first, range.last + 1).joinToString("") { String(Character.toChars(it.c)) }
+            return Found(b, range).takeIf { plain(text) == plain(query) && text.trim().length >= query.trim().length / 2 }
+        }
+        val start = paragraphs(page)
+        var done = 0
+        // From the lowest one up: what a longer text moves is below it.
+        val groups = hits.mapNotNull { hit -> find(hit, start)?.let { it.block to hit } }.groupBy({ it.first }, { it.second })
+        for ((_, group) in groups.entries.sortedByDescending { (b, _) -> start[b].maxOf { it.rect.y1 } }) {
+            val blocks = paragraphs(page)
+            val found = group.mapNotNull { find(it, blocks) }.sortedByDescending { it.range.first }
+            val line = lines(page).firstOrNull { it.block == found.firstOrNull()?.block } ?: continue
+            val glyphs = join(page, blocks[line.block]).glyphs.map { String(Character.toChars(it.c)) }.toMutableList()
+            for (f in found) {
+                glyphs.subList(f.range.first, f.range.last + 1).clear()
+                glyphs.add(f.range.first, new)
+            }
+            try {
+                replace(line.copy(line = -1), glyphs.joinToString(""))
+                done += found.size
+            } catch (_: NoRoomException) {
+            } catch (_: UnsupportedGlyphException) {
+            }
+        }
+        return done
+    }
+
     /** The formulas that the text being written may have, and how far a new one may go above and below its line. */
     private var formulas = emptyMap<Int, TextFormula>()
     private var room: Pair<Float, Float>? = null

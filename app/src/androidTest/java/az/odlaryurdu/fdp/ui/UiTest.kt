@@ -323,8 +323,66 @@ class UiTest {
         find(By.clazz("android.widget.EditText")).text = "qüvvə"
         until("search results") { model.search.hits.size > 10 && !model.search.running }
         shot("07-search")
+        val everywhere = onMain { model.search.hits.size }
+        click(By.text(s(R.string.search_word)))
+        until("whole words") { model.search.options.wholeWord && !model.search.running && model.search.hits.size in 1 until everywhere }
+        click(By.desc(s(R.string.search_options)))
+        find(By.text(s(R.string.search_case_hint)))
+        shot("08-search-options")
+        device.pressBack()
+        find(By.res("search-text")).text = "yoxdurbelə"
+        find(By.text(s(R.string.search_none)))
         device.pressBack()
         device.pressBack()
+    }
+
+    @Test fun findsAndReplaces() {
+        open(demoFile())
+        fun count(word: String) = runBlocking { (0 until model.pageCount).sumOf { p -> Regex(word, RegexOption.IGNORE_CASE).findAll(model.plainText(p)).count() } }
+        val before = count("qüvvə")
+        tap(R.string.bar_tools)
+        tap(R.string.find_replace)
+        find(By.res("search-text")).text = "qüvvə"
+        until("search results") { model.search.hits.size == before && !model.search.running }
+        find(By.res("replace-text")).text = "təsir"
+        tap(R.string.replace)
+        until("one replaced", SLOW) { model.isDirty && model.search.hits.size == before - 1 }
+        assertEquals(before - 1, count("qüvvə"))
+        shot("09-replace")
+        tap(R.string.replace_all)
+        until("all replaced", SLOW) { model.busy == null && !model.search.running && model.search.hits.isEmpty() }
+        assertEquals(0, count("qüvvə"))
+        shot("09-replaced-all")
+        // All of them were one step.
+        onMain { model.undo() }
+        until("undone", SLOW) { model.busy == null && !model.search.running && model.search.hits.size == before - 1 }
+        assertEquals(before - 1, count("qüvvə"))
+        onMain { model.undo() }
+        until("as before") { !model.isDirty }
+        assertEquals(before, count("qüvvə"))
+        device.pressBack()
+    }
+
+    @Test fun findsAndReplacesInWord() {
+        open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
+        tap(R.string.bar_edit_text)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        press(R.string.search)
+        find(By.res("search-text")).text = "qanadın"
+        until("found", SLOW) { app.word!!.found > 3 }
+        val before = onMain { app.word!!.found }
+        shot("65-word-search")
+        press(R.string.search_options)
+        tap(R.string.find_replace)
+        find(By.res("replace-text")).text = "KANAT"
+        tap(R.string.replace_all)
+        until("replaced", SLOW) { app.word!!.found == 0 && app.word!!.isDirty }
+        val xml = wordText()
+        assertEquals(before, Regex("KANAT").findAll(xml).count())
+        assertFalse("qanadın" in xml)
+        press(R.string.close)
+        press(R.string.undo)
+        assertFalse("KANAT" in wordText())
     }
 
     /** Every switch of the view sheet has to do what it says when it is tapped. */

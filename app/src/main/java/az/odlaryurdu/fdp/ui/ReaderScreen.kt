@@ -135,6 +135,7 @@ import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
+import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
@@ -188,6 +189,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     var tab by rememberSaveable { mutableStateOf(PanelTab.CONTENTS) }
     var overlay by rememberSaveable { mutableStateOf(Overlay.NONE) }
     var searching by rememberSaveable { mutableStateOf(false) }
+    var replacing by rememberSaveable { mutableStateOf(false) }
     var annotating by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     val marker = remember { MarkerPlace() }
@@ -285,6 +287,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 )
                 PageMarker(model, showChrome, marker) { overlay = Overlay.GO_TO }
                 SelectionBar(model, app.speech, onSearch = {
+                    replacing = false
                     searching = true
                     model.find(it)
                 })
@@ -298,9 +301,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically(BAR_MOVE) { -it } + fadeIn(), slideOutVertically(BAR_MOVE) { -it } + fadeOut()) {
                     Panel(Modifier.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 720.dp)) {
                         Swap(searching) { search ->
-                            if (search) SearchBar(model, onList = { tab = PanelTab.RESULTS; panel = true }, onClose = { searching = false; model.endSearch() })
+                            if (search) SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
                             else TopBar(
-                            model, onBack = ::leave, onSearch = { searching = true }, onSave = { save() },
+                            model, onBack = ::leave, onSearch = { replacing = false; searching = true }, onSave = { save() },
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
@@ -375,6 +378,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 ToolAction.FORMULA -> model.formula = FormulaDraft()
                 ToolAction.READ_ALOUD -> readAloud(app.speech, model)
                 ToolAction.PRESENTATION -> overlay = Overlay.PRESENTATION
+                ToolAction.REPLACE -> { replacing = true; searching = true }
                 ToolAction.COPY_AREA -> model.choose(Tool.AREA)
                 ToolAction.REDACT -> model.choose(Tool.REDACT)
                 ToolAction.APPLY_REDACTIONS -> overlay = Overlay.REDACT
@@ -460,6 +464,16 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         // Only giving up the other document may delete its copy; after saving or discarding it is opened.
         UnsavedDialog({ app.openNext = null }, onDiscard = ::go, onCancel = app::stay) { save(::go) }
     }
+}
+
+private class PdfSearching(private val model: ReaderModel) : Searching {
+    override val state get() = model.search
+    override val count get() = model.search.hits.size
+    override val canReplace get() = model.canEdit
+    override fun find(query: String, options: SearchOptions) = model.find(query, options)
+    override fun go(step: Int) = model.nextHit(step)
+    override fun replace(new: String) = model.replaceHit(new)
+    override fun replaceAll(new: String) = model.replaceAllHits(new)
 }
 
 @Composable

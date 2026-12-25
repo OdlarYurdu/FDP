@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.WordModel
@@ -166,13 +168,21 @@ private fun Editor(app: AppModel, model: WordModel) {
     }
 
     BackHandler { if (model.isDirty) leaving = true else app.closeWord() }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    fun endSearch() {
+        searching = false
+        model.endSearch()
+    }
+    BackHandler(searching, ::endSearch)
 
     // On its side a phone has hardly any room left beside the keyboard, so the text gets that of the top bar.
     val cramped = WindowInsets.isImeVisible && LocalConfiguration.current.screenHeightDp < 480
     Column(Modifier.fillMaxSize().imePadding()) {
-        if (cramped) Spacer(Modifier.statusBarsPadding()) else Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
+        if (searching) Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
+            SearchBar(remember(model) { WordSearching(model) }, ::endSearch, Modifier.statusBarsPadding())
+        } else if (cramped) Spacer(Modifier.statusBarsPadding()) else Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
             TopBar(
-                model, onBack = { if (model.isDirty) leaving = true else app.closeWord() }, onSave = ::save,
+                model, onBack = { if (model.isDirty) leaving = true else app.closeWord() }, onSave = ::save, onSearch = { searching = true },
                 onSaveWord = { saveWord.launch("$base.docx") }, onSavePdf = { savePdf.launch("$base.pdf") },
                 onShare = { pdf -> model.share(pdf) { share(context, app.files.shareUri(it), if (pdf) "application/pdf" else DOCX_TYPE) } },
             )
@@ -208,6 +218,16 @@ private fun Editor(app: AppModel, model: WordModel) {
     NextDialog(app) { save(it) }
 }
 
+private class WordSearching(private val model: WordModel) : Searching {
+    override val state get() = model.search
+    override val count get() = model.found
+    override val canReplace get() = true
+    override fun find(query: String, options: SearchOptions) = model.find(query, options)
+    override fun go(step: Int) = model.nextHit(step)
+    override fun replace(new: String) = model.replaceHit(new)
+    override fun replaceAll(new: String) = model.replaceAllHits(new)
+}
+
 /** Another document waits for the end of this one. */
 @Composable
 private fun NextDialog(app: AppModel, save: (then: () -> Unit) -> Unit) {
@@ -221,7 +241,7 @@ private fun NextDialog(app: AppModel, save: (then: () -> Unit) -> Unit) {
 }
 
 @Composable
-private fun TopBar(model: WordModel, onBack: () -> Unit, onSave: () -> Unit, onSaveWord: () -> Unit, onSavePdf: () -> Unit, onShare: (Boolean) -> Unit) {
+private fun TopBar(model: WordModel, onBack: () -> Unit, onSave: () -> Unit, onSearch: () -> Unit, onSaveWord: () -> Unit, onSavePdf: () -> Unit, onShare: (Boolean) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val ready = model.phase == WordModel.Phase.Ready
     Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -233,6 +253,7 @@ private fun TopBar(model: WordModel, onBack: () -> Unit, onSave: () -> Unit, onS
         IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.state.canUndo, onClick = model::undo)
         IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.state.canRedo, onClick = model::redo)
         if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, ready, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
+        IconAction(Icons.Rounded.Search, R.string.search, ready, onClick = onSearch)
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more, ready) { menu = true }
             DropdownMenu(menu, { menu = false }) {

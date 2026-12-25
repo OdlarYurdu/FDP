@@ -13,7 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.DocumentFiles
+import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.reader.Message
+import az.odlaryurdu.fdp.reader.SearchState
 import az.odlaryurdu.fdp.web.FormulaDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -174,6 +176,8 @@ class WordModel(
                 pasting = false
                 if (!state.selected) clipboardMenu = false
             }
+            "found" -> (value as? JSONObject)?.let { search = search.copy(current = it.getInt("current"), running = false); found = it.getInt("count") }
+            "replaced" -> say(R.string.msg_replaced, value ?: 0)
             "password" -> phase = Phase.Password(wrong = value == "password-invalid")
             "keyboard" -> {
                 // The end of a long press leaves its menu open.
@@ -251,6 +255,29 @@ class WordModel(
     }
     fun addTable(rows: Int, columns: Int) = page.call("run", "table-insert", JSONObject().put("rows", rows).put("cols", columns))
     fun setStyle(id: String) = page.call("setStyle", id)
+
+    // ---- Search -------------------------------------------------------------------------------
+
+    var search by mutableStateOf(SearchState())
+        private set
+    /** How many matches there are. */
+    var found by mutableIntStateOf(0)
+        private set
+
+    fun find(query: String, options: SearchOptions = search.options) {
+        search = SearchState(query, options, running = query.isNotBlank())
+        if (query.isBlank()) found = 0
+        page.call("find", query, JSONObject().put("whole", options.wholeWord).put("matchCase", options.matchCase).put("accents", options.ignoreDiacritics))
+    }
+    fun nextHit(step: Int) = page.call("findStep", step)
+    fun replaceHit(new: String) = page.call("replaceFound", new)
+    fun replaceAllHits(new: String) = page.call("replaceAllFound", new)
+    fun endSearch() {
+        search = SearchState(options = search.options)
+        found = 0
+        page.call("endFind")
+    }
+
     fun undo() = run("undo")
     fun redo() = run("redo")
     fun selectAll() = page.call("selectAll")

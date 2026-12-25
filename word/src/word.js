@@ -9,6 +9,7 @@ import { installTouch } from './touch.js';
 import { guardEquations } from './equations.js';
 import { deleting, guardDeleting, isWide } from './editing.js';
 import { hasLook, toggleLook } from './styles.js';
+import { installFind } from './find.js';
 
 // The only ways out that the rules in index.html and the app's network lock do not cover. Nothing here needs them.
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
@@ -42,6 +43,7 @@ let doc = null;
 let toolbar = null;
 let touch = null;
 let equations = null;
+let finder = null;
 let tables = null;
 let pages = 0;
 let ready = false;
@@ -180,7 +182,7 @@ async function open(password) {
       selector: '#editor', document: data, documentMode: printing ? 'viewing' : 'editing', password: password ?? undefined,
       telemetry: { enabled: false }, user: { name: params.get('author') || 'FDP', email: '' }, fonts, disableContextMenu: true,
       // The app asks for passwords itself.
-      modules: { comments: false, surfaces: { passwordPrompt: false } }, trackChanges: { visible: false },
+      modules: { comments: false, surfaces: { passwordPrompt: false }, trackChanges: { visible: false, mode: 'final' } },
       zoom: { initial: 100 },
       layoutEngineOptions: printing ? { virtualization: { enabled: false } } : undefined,
       onReady: () => {
@@ -192,6 +194,7 @@ async function open(password) {
           touch ??= installTouch({ finishWord, doc: () => doc, post, onFormula: editFormula, equations: () => equations });
           tables ??= guardDeleting(touch.editor);
           equations ??= guardEquations(touch.editor, editFormula);
+          finder ??= installFind({ touch, post });
           toolbar.subscribe(postState);
           postState();
           fitText();
@@ -207,7 +210,11 @@ async function open(password) {
         clearTimeout(settle);
         settle = setTimeout(preparePrint, 400);
       },
-      onEditorUpdate: () => ready && !printing && post('changed', ++changes),
+      onEditorUpdate: () => {
+        if (!ready || printing) return;
+        post('changed', ++changes);
+        finder?.changed();
+      },
       onException: (e) => {
         const locked = PASSWORD[e.code ?? e.error?.code];
         if (saving) failure = e.error;
@@ -458,9 +465,14 @@ window.fdp = {
     }
   },
   selectAll() { touch.editor.commands.selectAll(); touch.update(); },
+  find(text, how) { finder.find(text, how); },
+  findStep(by) { finder.step(by); },
+  replaceFound(text) { finder.replace(text); },
+  replaceAllFound(text) { finder.replaceAll(text); },
+  endFind() { finder?.end(); },
   get touch() { return touch; },
 };
-for (const name of ['prepareMath', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll']) {
+for (const name of ['prepareMath', 'save', 'copy', 'cut', 'paste', 'setStyle', 'addImage', 'addFormula', 'selectAll', 'find', 'replaceFound', 'replaceAllFound']) {
   const act = window.fdp[name];
   window.fdp[name] = function (...args) { finishWord(); return equations ? equations.command(() => act.apply(this, args)) : act.apply(this, args); };
 }

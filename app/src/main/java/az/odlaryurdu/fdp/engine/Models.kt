@@ -17,10 +17,11 @@ sealed interface LinkTarget {
 
 data class PageLink(val rect: PRect, val target: LinkTarget)
 
+/** @property wholeWord finds "on" only where it stands alone, not in "operation" */
 data class SearchOptions(
+    val wholeWord: Boolean = false,
     val matchCase: Boolean = false,
     val ignoreDiacritics: Boolean = false,
-    val regex: Boolean = false,
 )
 
 /** One match; it can span several lines, hence several quads. */

@@ -96,10 +96,20 @@ data class SearchState(
     val hits: List<SearchHit> = emptyList(),
     val current: Int = -1,
     val running: Boolean = false,
-    val badPattern: Boolean = false,
     /** There are more than anyone could look through. */
     val more: Boolean = false,
 ) {
+    /** One match on [page] is not there any more, and [found] is what this page has now. The next one is current. */
+    fun replaced(page: Int, found: List<SearchHit>): SearchState {
+        val first = hits.indexOfFirst { it.page == page }
+        if (first < 0) return this
+        val old = hits.count { it.page == page }
+        val all = hits.filter { it.page < page } + found + hits.filter { it.page > page }
+        // What was written may contain what is looked for. That is not found at once again.
+        val next = current + (found.size - (old - 1)).coerceAtLeast(0)
+        return copy(hits = all, current = if (all.isEmpty()) -1 else if (next in all.indices) next else 0)
+    }
+
     /** The matches on [page] with their places in the list, which goes from page to page. */
     fun on(page: Int): List<IndexedValue<SearchHit>> {
         val first = hits.binarySearch { if (it.page < page) -1 else 1 }.inv()
@@ -985,12 +995,17 @@ class ReaderModel(
         edit.problem = problem
         edit.area = area ?: target.rect
         edit.pause = (SystemClock.uptimeMillis() - began).coerceIn(SHORT_PAUSE, LONG_PAUSE)
-        resized(target.page)
-        pageInfo.remove(target.page)
-        pageRevisions[target.page] = (pageRevisions[target.page] ?: 0) + 1
+        written(target.page)
+        problem == null
+    }
+
+    /** The text of [page] has changed, and with it perhaps its height. */
+    private suspend fun written(page: Int) {
+        resized(page)
+        pageInfo.remove(page)
+        pageRevisions[page] = (pageRevisions[page] ?: 0) + 1
         refreshState()
         renderer.refresh()
-        problem == null
     }
 
     /** Ends [edit] with what was written. When that cannot be written on the page, it stays open and says why. */
@@ -1063,11 +1078,7 @@ class ReaderModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // Damaged pages are skipped; an invalid expression fails on every page.
-                    if (options.regex) {
-                        search = search.copy(running = false, badPattern = true)
-                        return@launch
-                    }
+                    // Damaged pages are skipped.
                     emptyList()
                 }
                 if (found.isEmpty()) continue
@@ -1090,6 +1101,63 @@ class ReaderModel(
         search = search.copy(current = index)
         val target = hit.quads.first().bounds
         if (!viewport.isVisible(hit.page, target)) goTo(hit.page, target, jump)
+    }
+
+    // ---- Replacing ----------------------------------------------------------------------------
+
+    private var replacing: Job? = null
+
+    /** Puts [new] in the place of the match that is shown, and goes on to the next one. */
+    fun replaceHit(new: String) {
+        val s = search
+        val hit = s.hits.getOrNull(s.current) ?: return
+        if (s.running || replacing?.isActive == true) return
+        replacing = scope.launch {
+            val done = attempt { engine { text.replaceFound(hit.page, listOf(hit.quads), s.query, new) } } ?: return@launch
+            if (done == 0) {
+                say(R.string.msg_not_replaced)
+                return@launch nextHit(1)
+            }
+            written(hit.page)
+            val found = engine { search(hit.page, s.query, s.options) }.orEmpty()
+            // Something else is looked for by now.
+            if (search.query != s.query || search.options != s.options || search.running) return@launch
+            search = search.replaced(hit.page, found)
+            showHit(search.current)
+        }
+    }
+
+    /** Puts [new] in the place of all matches in the document, in one step that can be taken back. */
+    fun replaceAllHits(new: String) {
+        val s = search
+        if (s.hits.isEmpty() || s.running) return
+        longTask(R.string.busy_replacing, cancellable = true) {
+            val which = if (s.more) (0 until pageCount).toList() else s.hits.map { it.page }.distinct()
+            var from: Pair<PdfSession, Int>? = null
+            var done = 0
+            var all = 0
+            try {
+                which.forEachIndexed { i, page ->
+                    engine {
+                        if (from == null) from = this to position
+                        val hits = search(page, s.query, s.options)
+                        all += hits.size
+                        if (hits.isNotEmpty()) done += text.replaceFound(page, hits.map { it.quads }, s.query, new)
+                    }
+                    busy = busy?.let { Busy(it.label, (i + 1f) / which.size, it.cancel) }
+                    yield()
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    engine { from?.takeIf { it.first === this }?.let { joinSince(it.second) } }
+                    if (done > 0) {
+                        structureChanged()
+                        refreshState()
+                    }
+                }
+            }
+            if (done == all) say(R.string.msg_replaced, done) else say(R.string.msg_replaced_some, done, all - done)
+        }
     }
 
     fun endSearch() {
