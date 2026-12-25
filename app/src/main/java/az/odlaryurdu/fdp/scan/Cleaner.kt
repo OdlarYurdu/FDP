@@ -11,6 +11,11 @@ class Cleaner(private val models: Models) {
      * @param tones whether colours and the half-tones of pictures matter; otherwise all that is printed becomes as black as it can
      */
     fun ink(page: Pixels, tones: Boolean, goOn: () -> Unit = {}): ByteArray {
+        val print = run("print", page, goOn)
+        return if (tones) joined(page, run("clean", page, goOn), print) else print
+    }
+
+    private fun run(model: String, page: Pixels, goOn: () -> Unit): ByteArray {
         val out = ByteArray(page.w * page.h)
         val step = TILE - 2 * EDGE
         val tile = FloatArray(TILE * TILE * 3)
@@ -29,7 +34,7 @@ class Cleaner(private val models: Models) {
                     tile[2 * TILE * TILE + i] = (c and 0xff) / 255f
                 }
             }
-            val clean = models.run(if (tones) "clean" else "print", tile, 1, 3, TILE, TILE).data
+            val clean = models.run(model, tile, 1, 3, TILE, TILE).data
             for (y in EDGE until TILE - EDGE) {
                 val oy = y0 + y
                 if (oy >= page.h) break
@@ -46,6 +51,80 @@ class Cleaner(private val models: Models) {
         if (n == 1) return 0
         val k = Math.floorMod(i, 2 * n - 2)
         return if (k < n) k else 2 * n - 2 - k
+    }
+
+    /**
+     * One model keeps tones, but takes some shadows for grey print. The other knows paper well, but not tones. So a light grey without
+     * colour becomes white where the second one sees paper; and where most of a grey goes that way, the rest of it goes too.
+     */
+    private fun joined(page: Pixels, tones: ByteArray, print: ByteArray): ByteArray {
+        val both = ByteArray(tones.size) { max(tones[it].toInt() and 0xff, print[it].toInt() and 0xff).toByte() }
+        val cell = max(4, max(page.w, page.h) / 170)
+        val tint = tint(page, paper(page, both), cell)
+        // Pale colours are paper for both together. What the first one alone calls paper shows them, and the colours of shadows, too.
+        val pale = tint(page, paper(page, tones), cell)
+        val gone = Grid(page.w, page.h, cell)
+        val asked = Grid(page.w, page.h, cell)
+        /** How sure it is that there is only paper. */
+        fun sure(i: Int, x: Int, y: Int): Float {
+            val white = ramp((print[i].toInt() and 0xff) / 255f, 0.88f, 0.96f)
+            return if (white == 0f) 0f else white * min(1 - ramp(tint.at(x, y), 0.10f, 0.18f), 1 - ramp(pale.at(x, y), 0.13f, 0.20f))
+        }
+        for (y in 0 until page.h) for (x in 0 until page.w) {
+            val i = y * page.w + x
+            val light = (tones[i].toInt() and 0xff) / 255f
+            if (light >= 0.93f || print[i].toInt() and 0xff < 230) continue
+            asked.add(x, y, 1f)
+            gone.add(x, y, ramp(light, 0.62f, 0.76f) * sure(i, x, y))
+        }
+        asked.spread()
+        gone.spread()
+        for (i in gone.sums.indices) gone.sums[i] = if (asked.sums[i] < 1e-3f) 0f else gone.sums[i] / asked.sums[i]
+        for (y in 0 until page.h) for (x in 0 until page.w) {
+            val i = y * page.w + x
+            if (both[i] == tones[i]) continue
+            val light = (tones[i].toInt() and 0xff) / 255f
+            val much = sure(i, x, y) * max(ramp(light, 0.62f, 0.76f), ramp(light, 0.35f, 0.5f) * ramp(gone.at(x, y), 0.4f, 0.6f))
+            both[i] = (((both[i].toInt() and 0xff) / 255f * much + light * (1 - much)) * 255 + 0.5f).toInt().toByte()
+        }
+        return both
+    }
+
+    /** How strong the colours are around every place. */
+    private fun tint(page: Pixels, paper: Paper, cell: Int) = Grid(page.w, page.h, cell).apply {
+        val count = IntArray(sums.size)
+        for (y in 0 until page.h step 2) for (x in 0 until page.w step 2) {
+            val c = page.data[y * page.w + x]
+            val r = (c shr 16 and 0xff) / paper.at(0, x, y)
+            val g = (c shr 8 and 0xff) / paper.at(1, x, y)
+            val b = (c and 0xff) / paper.at(2, x, y)
+            add(x, y, max(r, max(g, b)) - min(r, min(g, b)))
+            count[y / cell * w + x / cell]++
+        }
+        for (i in sums.indices) sums[i] /= max(1, count[i])
+    }
+
+    /** A number for every square of a page, and what lies between them. */
+    private class Grid(pageW: Int, pageH: Int, private val cell: Int) {
+        val w = (pageW + cell - 1) / cell
+        private val h = (pageH + cell - 1) / cell
+        val sums = FloatArray(w * h)
+
+        fun add(x: Int, y: Int, value: Float) {
+            sums[y / cell * w + x / cell] += value
+        }
+
+        fun at(x: Int, y: Int) = between(sums, w, h, cell, x, y)
+
+        /** Every square takes the mean of those up to six away, the near ones counting most. */
+        fun spread() = repeat(2) {
+            val before = sums.copyOf()
+            for (y in 0 until h) for (x in 0 until w) {
+                var sum = 0f
+                for (dy in -3..3) for (dx in -3..3) sum += before[(y + dy).coerceIn(0, h - 1) * w + (x + dx).coerceIn(0, w - 1)]
+                sums[y * w + x] = sum / 49
+            }
+        }
     }
 
     /** Letters that a shadow has left grey become as black as the others. Pictures and faint marks stay as they are. */
@@ -126,18 +205,7 @@ class Cleaner(private val models: Models) {
     }
 
     private class Paper(val cell: Int, val w: Int, val h: Int, val colours: Array<FloatArray>) {
-        fun at(channel: Int, x: Int, y: Int): Float {
-            val gx = ((x + 0.5f) / cell - 0.5f).coerceIn(0f, w - 1f)
-            val gy = ((y + 0.5f) / cell - 0.5f).coerceIn(0f, h - 1f)
-            val x0 = gx.toInt()
-            val y0 = gy.toInt()
-            val x1 = min(x0 + 1, w - 1)
-            val y1 = min(y0 + 1, h - 1)
-            val v = colours[channel]
-            val top = v[y0 * w + x0] + (v[y0 * w + x1] - v[y0 * w + x0]) * (gx - x0)
-            val low = v[y1 * w + x0] + (v[y1 * w + x1] - v[y1 * w + x0]) * (gx - x0)
-            return max(20f, top + (low - top) * (gy - y0))
-        }
+        fun at(channel: Int, x: Int, y: Int) = max(20f, between(colours[channel], w, h, cell, x, y))
     }
 
     /** The colour that white paper has all over the photo, taken from where the clean page is white. */
@@ -185,6 +253,22 @@ class Cleaner(private val models: Models) {
     }
 
     companion object {
+        /** From 0 at [from] to 1 at [to]. */
+        private fun ramp(v: Float, from: Float, to: Float) = ((v - from) / (to - from)).coerceIn(0f, 1f)
+
+        /** The number at a pixel, when each of [v] is that of the middle of a square. */
+        private fun between(v: FloatArray, w: Int, h: Int, cell: Int, x: Int, y: Int): Float {
+            val gx = ((x + 0.5f) / cell - 0.5f).coerceIn(0f, w - 1f)
+            val gy = ((y + 0.5f) / cell - 0.5f).coerceIn(0f, h - 1f)
+            val x0 = gx.toInt()
+            val y0 = gy.toInt()
+            val x1 = min(x0 + 1, w - 1)
+            val y1 = min(y0 + 1, h - 1)
+            val top = v[y0 * w + x0] + (v[y0 * w + x1] - v[y0 * w + x0]) * (gx - x0)
+            val low = v[y1 * w + x0] + (v[y1 * w + x1] - v[y1 * w + x0]) * (gx - x0)
+            return top + (low - top) * (gy - y0)
+        }
+
         private const val TILE = 640
         private const val EDGE = 64
 

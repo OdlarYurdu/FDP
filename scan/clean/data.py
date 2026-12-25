@@ -1,5 +1,5 @@
 """Pairs of a clean page and a photo of it, all drawn by this file: no photos of others are needed."""
-import cv2,numpy as np,random,subprocess,math
+import cv2,numpy as np,random,subprocess,math,os
 from PIL import Image,ImageDraw,ImageFont
 cv2.setNumThreads(1)
 FONTS=sorted({l.split(':')[0] for l in subprocess.run(['fc-list',':lang=az','file'],capture_output=True,text=True).stdout.split('\n') if l.strip()})
@@ -20,26 +20,50 @@ def word(r):
     return w
 def noise(rng,n,cells,sig=None):
     c=max(2,int(cells)); return cv2.resize(rng.normal(0,1,(c+2,c+2)).astype(np.float32),(n,n),interpolation=cv2.INTER_CUBIC)
+TONES=os.environ.get('TONES')=='1'     # for clean.onnx: colours, grounds and pictures keep how bright they are; for print.onnx all ink becomes black
+def tone(c):
+    """how bright something printed stays: dark grey was meant to be black, and nearly white paper"""
+    if c in ('white',255): return 255
+    if isinstance(c,int): c=(c,)*3
+    l=.3*c[0]+.59*c[1]+.11*c[2]
+    return 0 if max(c)-min(c)<25 and l<=95 else 255 if l>=250 else round(l)
 class Twin:
     """draws the page as it is printed and, next to it, as the scan should look: ink becomes black, light grounds white"""
     def __init__(s,n,ground,want): s.a=Image.new('RGB',(n,n),ground); s.b=Image.new('L',(n,n),want); s.d=ImageDraw.Draw(s.a); s.e=ImageDraw.Draw(s.b)
-    def text(s,p,t,font,ink,want): s.d.text(p,t,fill=ink,font=font); s.e.text(p,t,fill=want,font=font)
-    def line(s,q,ink,want,**k): s.d.line(q,fill=ink,**k); s.e.line(q,fill=want,**k)
-    def box(s,q,fill,edge,want,wantedge,w): s.d.rectangle(q,fill=fill,outline=edge,width=w); s.e.rectangle(q,fill=want,outline=wantedge,width=w)
+    def text(s,p,t,font,ink,want):
+        if TONES: want=tone(ink)
+        s.d.text(p,t,fill=ink,font=font); s.e.text(p,t,fill=want,font=font)
+    def line(s,q,ink,want,**k):
+        if TONES: want=tone(ink)
+        s.d.line(q,fill=ink,**k); s.e.line(q,fill=want,**k)
+    def box(s,q,fill,edge,want,wantedge,w):
+        if TONES: want=None if fill is None else tone(fill); wantedge=None if edge is None else tone(edge)
+        s.d.rectangle(q,fill=fill,outline=edge,width=w); s.e.rectangle(q,fill=want,outline=wantedge,width=w)
+def scene(n,r,rng):
+    """something like a photograph: light from one side, things with soft and hard edges, detail of every size"""
+    yy,xx=np.mgrid[0:n,0:n].astype(np.float32)/n; f=sum(noise(rng,n,c)*c**-r.uniform(.7,1.2)*2 for c in (2,4,8,16,32,64) if c<n/2)
+    p=np.stack([r.uniform(60,190)+f*r.uniform(20,75)+(xx-.5)*r.uniform(-90,90)+(yy-.5)*r.uniform(-90,90) for _ in range(3)],-1); m=p.mean(-1,keepdims=True); p=m+(p-m)*r.uniform(0,.8)
+    for _ in range(r.randint(2,9)):
+        a,b,u,v=r.uniform(.03,.3),r.uniform(.03,.45),r.random(),r.random(); d=((xx-u)/a)**2+((yy-v)/b)**2+noise(rng,n,5)*r.uniform(0,.5); w=1/(1+np.exp(np.clip((d-1)*r.choice([4,12,40]),-30,30)))
+        c=np.array([r.uniform(5,245)]*3)+np.array([r.uniform(-45,45) for _ in range(3)]); lit=1+(xx-u)/a*r.uniform(-.35,.35)+(yy-v)/b*r.uniform(-.35,.35); p=p*(1-w[...,None])+c*np.clip(lit,.3,1.6)[...,None]*w[...,None]
+    return p*1.
 def clean(n,r,rng):
     """the page as printed (RGB) and what the scan should make of it (from 0 to 255)"""
     dark=r.random()<.07     # a dark page or slide with light letters
-    t=Twin(n,tuple(r.choice([(20,20,24),(35,35,40),(20,35,80),(60,60,66),(15,60,60),(90,20,30)])) if dark else 'white',0 if dark else 255); ink=255 if dark else 0
+    g=tuple(r.choice([(20,20,24),(35,35,40),(20,35,80),(60,60,66),(15,60,60),(90,20,30)])) if dark else 'white'; t=Twin(n,g,(tone(g) if TONES else 0) if dark else 255); ink=255 if dark else 0
     def col():
         if dark: return r.choice([(255,)*3,(255,)*3,(235,)*3,(255,240,170),(190,215,255)])
         k=r.random()
         if k<.72: g=r.choice([0,0,0,15,30,60,90]); return (g,g,g)
         if k<.9: c=[r.randint(0,60),r.randint(0,90),r.randint(90,190)]; r.shuffle(c) if r.random()<.5 else None; return tuple(c)
         g=r.randint(100,150); return (g,g,g)
-    if r.random()<.10:      # a picture: it has edges and details, unlike a shadow
+    if r.random()<(.34 if TONES else .10):      # a picture: it has edges and details, unlike a shadow
         x,y=r.randint(-30,n//2),r.randint(-30,n//2); w,h=r.randint(60,n*3//4),r.randint(60,n*3//4); p=np.stack([noise(rng,max(w,h),r.choice([12,25,50]))*r.uniform(25,70)+r.randint(60,190) for _ in range(3)],-1)[:h,:w]
+        if TONES and r.random()<.65: p=scene(max(w,h),r,rng)[:h,:w]
         if r.random()<.5: p=p.mean(-1,keepdims=True).repeat(3,-1)
-        p=Image.fromarray(np.clip(p,0,235).astype(np.uint8)); e=ImageDraw.Draw(p)
+        if TONES and r.random()<.3:  # printed with a screen of dots
+            yy,xx=np.mgrid[0:h,0:w]; k=r.uniform(.9,2.4); u=r.uniform(0,1.5); p=p+r.uniform(10,60)*(np.sin((xx*np.cos(u)+yy*np.sin(u))*k)*np.sin((yy*np.cos(u)-xx*np.sin(u))*k))[...,None]
+        p=Image.fromarray(np.clip(p,0,248 if TONES else 235).astype(np.uint8)); e=ImageDraw.Draw(p)
         for _ in range(r.randint(3,14)): u,v,k=r.randint(-10,w),r.randint(-10,h),r.randint(5,80); (e.ellipse if r.random()<.6 else e.rectangle)([u,v,u+k,v+r.randint(5,80)],fill=tuple(r.randint(0,230) for _ in range(3)))
         t.a.paste(p,(x,y)); t.b.paste(p.convert('L'),(x,y))
     for _ in range(r.choice([0,0,0,1,2,5]) if not dark else 0):   # boxes and rows of tables

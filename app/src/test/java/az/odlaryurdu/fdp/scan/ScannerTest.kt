@@ -90,6 +90,8 @@ class ScannerTest {
         val colours = checkNotNull(scanner.finish(flat, Filter.DOCUMENT).pixels)
         val red = colours.data[(colours.h * 0.88f).toInt() * colours.w + (colours.w * 0.25f).toInt()]
         assertTrue("the red box stays red: ${red.toUInt().toString(16)}", (red shr 16 and 0xff) > 130 && (red shr 8 and 0xff) < 110)
+        val paper = colours.data.count { it == -1 } / colours.data.size.toFloat()
+        assertTrue("the shadows are gone from the paper: $paper", paper > 0.8f)
     }
 
     @Test fun flattensABentPage() {

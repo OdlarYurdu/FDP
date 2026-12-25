@@ -33,6 +33,7 @@ FDP 2.0 finds and replaces, joins and splits, changes the text of slides, and sc
 **Scanner**
 
 - You see, hear and feel that a photo was taken.
+- A newly trained network keeps colours and pictures of coloured pages as they are, makes paper whiter and loses less of thin letters.
 - When a photo is dark, blurred or has no whole page in it, a small moving hint shows how to do better. It can be closed, or switched off for good.
 - The camera, the page view and the order of pages have a new, calmer look.
 

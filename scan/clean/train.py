@@ -14,6 +14,7 @@ def lossf(p,y):
 if __name__=='__main__':
     n=Net().to(memory_format=torch.channels_last); s=0
     if os.path.exists('n.pt'): c=torch.load('n.pt'); n.load_state_dict(c['n']); s=c['s']
+    elif os.path.exists('start.pt'): n.load_state_dict(torch.load('start.pt')['n'])      # knows letters and shadows already
     e=Net(); e.load_state_dict(n.state_dict()); o=torch.optim.AdamW(n.parameters(),1e-3,weight_decay=1e-4); t0=time.time(); av=0; L0=float(os.environ.get('LR','2.5e-3'))
     for a,b in DataLoader(D(),batch_size=BS,num_workers=W,prefetch_factor=4):
         f=(time.time()-t0)/60/MIN

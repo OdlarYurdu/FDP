@@ -179,7 +179,7 @@
     <string name="key_text">Text</string>
     <string name="licenses">Licenses</string>
     <string name="made_n">New documents: %1$d</string>
-    <string name="made_text">They are in your list on the home screen.</string>
+    <string name="made_text">Added to the list on the home screen.</string>
     <string name="making_pdf">Making the PDF…</string>
     <string name="matches">Matches: %1$d</string>
     <string name="math_attributes">Accents and styles</string>
