@@ -394,6 +394,11 @@ object ScanMath {
         private val weight = FloatArray(isPaper.size) { if (isPaper[it]) 1f else 0f }
         val share get() = isPaper.count { it } / isPaper.size.toFloat()
 
+        /** Whether there is nothing but paper along all four edges, so that the picture is a part of a page. */
+        val reachesAllEdges get() = listOf(
+            (0 until gw).map { it }, (0 until gw).map { (gh - 1) * gw + it }, (0 until gh).map { it * gw }, (0 until gh).map { it * gw + gw - 1 },
+        ).all { edge -> edge.count { isPaper[it] } >= edge.size * 0.9f }
+
         private fun read(v: FloatArray, x: Int, y: Int): Float {
             val gx = ((x + 0.5f) / cell - 0.5f).coerceIn(0f, gw - 1f)
             val gy = ((y + 0.5f) / cell - 0.5f).coerceIn(0f, gh - 1f)

@@ -41,6 +41,9 @@ class Settings(context: Context) {
     var scanFilter by enum(Filter.DOCUMENT)
     /** Whether the camera takes a photo by itself when a page is held still. */
     var scanAuto by boolean(true)
+    var scanSound by boolean(true)
+    /** Whether the camera tells how a photo that did not turn out well could be taken better. */
+    var scanTips by boolean(true)
     var pictureQuality by enum(Images.Quality.MEDIUM)
     var pictureLayout by enum(PictureLayout.PICTURE)
     var checkUpdates by boolean(true)

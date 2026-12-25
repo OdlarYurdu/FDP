@@ -2,9 +2,11 @@ package az.odlaryurdu.fdp.ui
 
 import android.Manifest
 import android.content.Intent
-import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.media.AudioManager
+import android.media.MediaActionSound
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -25,8 +27,17 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,25 +48,39 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -63,45 +88,60 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import az.odlaryurdu.fdp.AppModel
@@ -109,8 +149,11 @@ import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.reader.Pixels
+import az.odlaryurdu.fdp.reader.ScannedPage
+import az.odlaryurdu.fdp.scan.Flaw
 import az.odlaryurdu.fdp.scan.Steady
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
@@ -174,14 +217,18 @@ fun ScanCamera(app: AppModel, onGallery: () -> Unit, onDone: () -> Unit) {
 }
 
 /** What the camera sees at the moment. [corners] are fractions of its picture, which has the proportions [aspect]. */
-private class Sight(val corners: List<PPoint>?, val aspect: Float, val state: Steady.State, val progress: Float)
+private class Sight(val corners: List<PPoint>?, val aspect: Float, val state: Steady.State, val progress: Float, val isDark: Boolean) {
+    val isFar = corners != null && Flaw.area(corners) < Flaw.SMALLEST
+}
+
+/** The photo just taken on its way to the pages. */
+private class Flight(val picture: ImageBitmap)
 
 @Composable
 private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
     val scan = app.scan
     val s = app.settings
     val main = remember { ContextCompat.getMainExecutor(context) }
@@ -193,38 +240,89 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
     }
     val steady = remember { Steady() }
     val capture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setResolutionSelector(photos()).setJpegQuality(95).build() }
+    val click = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } }
+    DisposableEffect(Unit) { onDispose(click::release) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var sight by remember { mutableStateOf<Sight?>(null) }
     var shooting by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
     var light by remember { mutableStateOf(false) }
+    var flight by remember { mutableStateOf<Flight?>(null) }
+    // The page taken last, until it is ready to be shown as it will be.
+    var fresh by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Asked for by the tip: the camera stays open for the next page.
+    var again by remember { mutableStateOf(false) }
+    var said by remember { mutableStateOf<Int?>(null) }
+    var finderAt by remember { mutableStateOf(Rect.Zero) }
+    var lastAt by remember { mutableStateOf(Rect.Zero) }
     val flash = remember { Animatable(0f) }
+
+    // What went wrong with the last photo. Nothing is told about those of an earlier visit.
+    var tip by remember { mutableStateOf<ScannedPage?>(null) }
+    val before = remember { scan.checked }
+    val known = remember { HashSet<Flaw>() }
+    val timeouts = LocalAccessibilityManager.current
+    LaunchedEffect(scan.checked) {
+        val page = scan.checked ?: return@LaunchedEffect
+        if (page === before || !s.scanTips || page.flaw == null || page.flaw in known) return@LaunchedEffect
+        tip = page
+        haptics.performHapticFeedback(HapticFeedbackType.Reject)
+        delay(timeouts?.calculateRecommendedTimeoutMillis(TIP, containsIcons = true, containsText = true, containsControls = true) ?: TIP)
+        tip = null
+    }
+    LaunchedEffect(said) {
+        if (said == null) return@LaunchedEffect
+        delay(1600)
+        said = null
+    }
+
+    // A photo that is on its way would be lost.
+    fun leave() { if (shooting) leaving = true else onDone() }
 
     fun shoot() {
         if (shooting || camera == null) return
         shooting = true
-        val again = scan.retaking != null
+        tip = null
+        val old = scan.retaking
+        val number = scan.pages.indexOfFirst { it.file == old?.file }.takeIf { it >= 0 } ?: (scan.pages.size + scan.pending)
         synchronized(steady) { steady.taken() }
         val photo = scan.newPhoto()
         capture.takePicture(ImageCapture.OutputFileOptions.Builder(photo).build(), main, object : ImageCapture.OnImageSavedCallback {
+            override fun onCaptureStarted() {
+                // Now, and not when the photo has been written: who holds the phone wants to know when to move on.
+                if (s.scanSound && context.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_NORMAL) click.play(MediaActionSound.SHUTTER_CLICK)
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                view.bitmap?.asImageBitmap()?.let {
+                    fresh = it
+                    flight = Flight(it)
+                }
+                said = number + 1
+            }
+
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                 shooting = false
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                scope.launch {
-                    flash.snapTo(0.7f)
-                    flash.animateTo(0f, tween(250))
-                }
                 scan.taken(photo)
-                if (again) onDone()
+                if (leaving || old != null && !again) onDone()
+                again = false
             }
 
             override fun onError(e: ImageCaptureException) {
                 shooting = false
+                flight = null
+                fresh = null
+                said = null
                 synchronized(steady) { steady.forget() }
                 photo.delete()
                 // Leaving the screen ends what is on its way, and that is no failure.
                 if (e.imageCaptureError != ImageCapture.ERROR_CAMERA_CLOSED) app.messages.trySend(Message(R.string.msg_failed, e.message.orEmpty()))
+                if (leaving) onDone()
             }
         })
+    }
+    LaunchedEffect(flight) {
+        if (flight == null) return@LaunchedEffect
+        flash.snapTo(0.85f)
+        flash.animateTo(0f, tween(220))
     }
 
     LaunchedEffect(owner) {
@@ -242,7 +340,8 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
                 runCatching {
                     val picture = image.use { it.upright() }
                     val corners = app.ocr.scanner.finder.quick(picture)?.corners
-                    val seen = synchronized(steady) { steady.look(now, picture, corners).let { Sight(corners, picture.w.toFloat() / picture.h, it, steady.progress) } }
+                    val dark = Flaw.brightness(picture, corners) < Flaw.DARKEST
+                    val seen = synchronized(steady) { steady.look(now, picture, corners).let { Sight(corners, picture.w.toFloat() / picture.h, it, steady.progress, dark) } }
                     main.execute {
                         sight = seen
                         if (seen.state == Steady.State.SHOOT && s.scanAuto) shoot()
@@ -271,18 +370,27 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
     }
 
     val top = @Composable {
-        Row(Modifier.statusBarsPadding().fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(Icons.Rounded.Close, R.string.close, onClick = onDone)
+        var menu by remember { mutableStateOf(false) }
+        Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconAction(Icons.Rounded.Close, R.string.close, onClick = ::leave)
             Spacer(Modifier.weight(1f))
             FilterChip(
-                s.scanAuto, { s.scanAuto = !s.scanAuto }, { Text(stringResource(R.string.camera_auto)) }, Modifier.padding(horizontal = 8.dp),
+                s.scanAuto, { s.scanAuto = !s.scanAuto }, { Text(stringResource(R.string.camera_auto)) }, Modifier.padding(horizontal = 4.dp), shape = CircleShape,
+                leadingIcon = if (s.scanAuto) ({ Icon(Icons.Rounded.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
                 colors = FilterChipDefaults.filterChipColors(labelColor = Color.White),
             )
             if (camera?.cameraInfo?.hasFlashUnit() == true) IconAction(if (light) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff, R.string.camera_light) { light = !light }
+            Box {
+                IconAction(Icons.Rounded.MoreVert, R.string.camera_options) { menu = true }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text(stringResource(R.string.camera_sound)) }, { s.scanSound = !s.scanSound }, leadingIcon = { Checkbox(s.scanSound, null, Modifier.padding(horizontal = 12.dp)) })
+                    DropdownMenuItem({ Text(stringResource(R.string.camera_tips)) }, { s.scanTips = !s.scanTips }, leadingIcon = { Checkbox(s.scanTips, null, Modifier.padding(horizontal = 12.dp)) })
+                }
+            }
         }
     }
     val finder = @Composable { modifier: Modifier ->
-        Box(modifier, Alignment.Center) {
+        Box(modifier.clip(RoundedCornerShape(24.dp)).onGloballyPositioned { finderAt = it.boundsInRoot() }, Alignment.Center) {
             AndroidView({ view }, Modifier.fillMaxSize().pointerInput(camera) {
                 detectTapGestures { p ->
                     val point = view.meteringPointFactory.createPoint(p.x, p.y)
@@ -292,79 +400,173 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
             Outline(sight, Modifier.fillMaxSize())
             if (camera == null) CircularProgressIndicator()
             Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
-            if (camera != null) Text(
-                stringResource(
-                    when (sight?.state) {
-                        Steady.State.HOLD, Steady.State.SHOOT -> if (s.scanAuto) R.string.camera_hold else R.string.camera_shoot
-                        Steady.State.DONE -> R.string.camera_next
-                        else -> R.string.camera_search
-                    },
-                ),
-                Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(16.dp, 8.dp),
-                style = MaterialTheme.typography.labelLarge,
-            )
+            val shown = tip?.flaw
+            var last by remember { mutableStateOf(Flaw.NO_PAGE) }
+            if (shown != null) SideEffect { last = shown }
+            AnimatedVisibility(shown != null, Modifier.align(Alignment.TopEnd).padding(10.dp), enter = slideInHorizontally { it / 2 } + fadeIn(), exit = slideOutHorizontally { it / 2 } + fadeOut()) {
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                    ScanTip(
+                        shown ?: last,
+                        onRetake = {
+                            scan.retaking = tip
+                            again = true
+                            synchronized(steady) { steady.forget() }
+                            tip = null
+                        },
+                        onOff = { s.scanTips = false; tip = null },
+                        // Closed once, it need not be told again today.
+                        onClose = { tip?.flaw?.let(known::add); tip = null },
+                    )
+                }
+            }
         }
     }
+    val status = @Composable {
+        val now = sight
+        val number = said
+        val text = when {
+            camera == null -> ""
+            number != null -> stringResource(R.string.camera_taken, number)
+            now?.isDark == true && !light -> stringResource(R.string.camera_dark)
+            now?.state == Steady.State.DONE && scan.retaking == null -> stringResource(R.string.camera_next)
+            now?.isFar == true -> stringResource(R.string.camera_closer)
+            now?.state == Steady.State.HOLD || now?.state == Steady.State.SHOOT -> stringResource(if (s.scanAuto) R.string.camera_hold else R.string.camera_shoot)
+            else -> stringResource(R.string.camera_search)
+        }
+        val accent = MaterialTheme.colorScheme.primary
+        Row(
+            Modifier.clip(CircleShape).background(if (number != null) accent else Color.White.copy(alpha = if (text.isEmpty()) 0f else 0.12f)).padding(16.dp, 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            val on = if (number != null) MaterialTheme.colorScheme.onPrimary else Color.White
+            if (number != null) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), on)
+            Text(text, color = on, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    val count = scan.pages.size + scan.pending
     val last = @Composable {
-        val count = scan.pages.size + scan.pending
         val page = scan.pages.lastOrNull()
         val small by produceState<Bitmap?>(null, page, page?.let(scan::isReady)) {
             value = page?.let { withContext(Dispatchers.Default) { runCatching { scan.picture(it, 240) }.getOrNull() } }
+            if (scan.pending == 0) fresh = null
+        }
+        val pop = remember { Animatable(1f) }
+        var counted by remember { mutableIntStateOf(count) }
+        LaunchedEffect(count) {
+            if (count > counted) {
+                // Until the photo has arrived.
+                delay(FLIGHT - 80L)
+                pop.snapTo(1.4f)
+                pop.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow))
+            }
+            counted = count
         }
         val label = if (count == 0) stringResource(R.string.gallery) else "${stringResource(R.string.done)}, $count"
-        val shape = RoundedCornerShape(10.dp)
-        Box(
-            Modifier.size(56.dp).clip(shape).background(Color.White.copy(alpha = 0.14f)).border(1.dp, Color.White.copy(alpha = 0.5f), shape)
-                .clickable(role = Role.Button, onClick = if (count == 0) onGallery else onDone).semantics { contentDescription = label },
-            Alignment.Center,
-        ) {
-            if (count == 0) Icon(Icons.Rounded.PhotoLibrary, null) else {
-                small?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                Text("$count", Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary).padding(8.dp, 2.dp).testTag("scan-count"), MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+        val shape = RoundedCornerShape(12.dp)
+        Box(Modifier.size(64.dp).onGloballyPositioned { lastAt = it.boundsInRoot() }) {
+            Box(
+                Modifier.align(Alignment.Center).size(56.dp).clip(shape).background(Color.White.copy(alpha = 0.14f)).border(1.5.dp, Color.White.copy(alpha = 0.6f), shape)
+                    .clickable(role = Role.Button, onClick = if (count == 0) onGallery else ::leave).semantics { contentDescription = label },
+                Alignment.Center,
+            ) {
+                val picture = fresh?.takeIf { flight == null } ?: small?.asImageBitmap()
+                if (count == 0) Icon(Icons.Rounded.PhotoLibrary, null)
+                else picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
+            // The number stands at the corner, so that the page can be seen.
+            if (count > 0) Text(
+                "$count",
+                Modifier.align(Alignment.TopEnd).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(CircleShape).background(MaterialTheme.colorScheme.primary).widthIn(min = 24.dp).padding(6.dp, 2.dp).testTag("scan-count"),
+                MaterialTheme.colorScheme.onPrimary, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
-    val shutter = @Composable { Shutter(if (s.scanAuto && sight?.state == Steady.State.HOLD) sight?.progress ?: 0f else 0f, camera != null && !shooting, ::shoot) }
+    val shutter = @Composable { Shutter(if (s.scanAuto && sight?.state == Steady.State.HOLD) sight?.progress ?: 0f else 0f, camera != null && !shooting, shooting, ::shoot) }
     val done = @Composable {
-        // Not while a photo is on its way: it would be lost.
-        val can = !shooting && scan.pages.size + scan.pending > 0
-        TextButton(onDone, Modifier.testTag("scan-done"), enabled = can) { Text(stringResource(R.string.done), color = if (can) Color.White else Color.Gray) }
+        Button(::leave, Modifier.testTag("scan-done"), enabled = count > 0 && !shooting, contentPadding = PaddingValues(horizontal = 18.dp), colors = ButtonDefaults.buttonColors(disabledContainerColor = Color.White.copy(alpha = 0.12f), disabledContentColor = Color.White.copy(alpha = 0.5f))) {
+            Text(stringResource(R.string.done), maxLines = 1)
+        }
     }
     // The same for the way back.
-    BackHandler(shooting) { }
+    BackHandler(shooting) { leaving = true }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth > maxHeight) Row(Modifier.fillMaxSize()) {
-            finder(Modifier.weight(1f).fillMaxHeight())
-            Column(Modifier.navigationBarsPadding().fillMaxHeight().padding(horizontal = 12.dp).weight(0.32f), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-                top()
-                shutter()
-                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    last()
-                    done()
+    Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            if (maxWidth > maxHeight) Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxHeight().padding(8.dp), Alignment.Center) { finder(Modifier.aspectRatio(4 / 3f)) }
+                Column(Modifier.navigationBarsPadding().fillMaxHeight().padding(horizontal = 12.dp).width(240.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+                    top()
+                    status()
+                    shutter()
+                    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        last()
+                        done()
+                    }
+                }
+            } else {
+                // The picture is as large as it can be, and what is left belongs to the controls.
+                val room = maxHeight - BAR_HEIGHT - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - 200.dp
+                val high = minOf(maxWidth * 4 / 3, room.coerceAtLeast(120.dp))
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    top()
+                    finder(Modifier.height(high).aspectRatio(3 / 4f))
+                    Column(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().padding(20.dp, 12.dp), Arrangement.SpaceEvenly, Alignment.CenterHorizontally) {
+                        status()
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { last() }
+                            shutter()
+                            Box(Modifier.weight(1f), Alignment.CenterEnd) { done() }
+                        }
+                    }
                 }
             }
-        } else Column(Modifier.fillMaxSize()) {
-            top()
-            finder(Modifier.weight(1f).fillMaxWidth())
-            Row(Modifier.navigationBarsPadding().fillMaxWidth().padding(20.dp, 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { last() }
-                shutter()
-                Box(Modifier.weight(1f), Alignment.CenterEnd) { done() }
-            }
         }
+        flight?.let { FlyingPage(it.picture, finderAt, lastAt) { if (flight === it) flight = null } }
     }
 }
 
+/** The photo stands still for a moment and then goes to the other pages, so that everybody sees that it has been taken. */
 @Composable
-private fun Shutter(progress: Float, enabled: Boolean, onClick: () -> Unit) {
+private fun FlyingPage(picture: ImageBitmap, from: Rect, to: Rect, onArrived: () -> Unit) {
+    val way = remember(picture) { Animatable(0f) }
+    LaunchedEffect(picture) {
+        way.animateTo(1f, tween(FLIGHT - 140, 140, FastOutSlowInEasing))
+        onArrived()
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        val t = way.value
+        val end = to.deflate(4.dp.toPx())
+        val now = Rect(lerp(from.topLeft, end.topLeft, t), lerp(from.bottomRight, end.bottomRight, t))
+        if (now.width < 1f || now.height < 1f) return@Canvas
+        val k = maxOf(now.width / picture.width, now.height / picture.height)
+        val cut = Size(now.width / k, now.height / k)
+        val shape = Path().apply { addRoundRect(RoundRect(now, CornerRadius((24 - 12 * t).dp.toPx()))) }
+        clipPath(shape) {
+            drawImage(
+                picture, IntOffset(((picture.width - cut.width) / 2).toInt(), ((picture.height - cut.height) / 2).toInt()), IntSize(cut.width.toInt(), cut.height.toInt()),
+                IntOffset(now.left.toInt(), now.top.toInt()), IntSize(now.width.toInt(), now.height.toInt()),
+            )
+        }
+        drawPath(shape, Color.White, style = Stroke(3.dp.toPx()))
+    }
+}
+
+/** How long the page is on its way, in milliseconds. */
+private const val FLIGHT = 560
+
+/** How long a tip stays if nobody closes it, in milliseconds. */
+private const val TIP = 10_000L
+
+@Composable
+private fun Shutter(progress: Float, enabled: Boolean, pressed: Boolean, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     val name = stringResource(R.string.camera_shoot)
-    Canvas(Modifier.size(76.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = name }) {
-        val ring = 4.dp.toPx()
-        drawCircle(Color.White.copy(alpha = if (enabled) 1f else 0.4f), size.minDimension / 2 - ring * 2)
+    val inner by animateFloatAsState(if (pressed) 0.72f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "shutter")
+    Canvas(Modifier.size(80.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = name }) {
+        val ring = 5.dp.toPx()
+        drawCircle(Color.White.copy(alpha = if (enabled || pressed) 1f else 0.4f), (size.minDimension / 2 - ring * 2) * inner)
         drawCircle(Color.White.copy(alpha = 0.6f), size.minDimension / 2 - ring / 2, style = Stroke(ring / 2))
-        if (progress > 0f) drawArc(accent, -90f, 360f * progress, false, Offset(ring / 2, ring / 2), androidx.compose.ui.geometry.Size(size.width - ring, size.height - ring), style = Stroke(ring))
+        if (progress > 0f) drawArc(accent, -90f, 360f * progress, false, Offset(ring / 2, ring / 2), Size(size.width - ring, size.height - ring), style = Stroke(ring, cap = StrokeCap.Round))
     }
 }
 

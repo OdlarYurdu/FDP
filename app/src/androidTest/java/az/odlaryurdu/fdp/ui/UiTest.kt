@@ -1418,6 +1418,14 @@ class UiTest {
             shutter.click()
             until("a photo", SLOW) { app.scan.pages.size == 1 && app.scan.pending == 0 }
             find(By.res("scan-count"))
+            // What this camera sees is no page. How to do better is told once, and never again if one does not want that.
+            if (onMain { app.scan.checked?.flaw } != null) {
+                find(By.res("scan-tip"))
+                shot("74-camera-tip")
+                tap(R.string.tips_off)
+                assertTrue(device.wait(Until.gone(By.res("scan-tip")), TIMEOUT))
+                assertFalse(onMain { app.settings.scanTips.also { app.settings.scanTips = true } })
+            }
             shot("74-camera-one")
             tap(R.string.done)
             until("the page of the photo", SLOW) { app.scan.pages.all(app.scan::isReady) }
@@ -1433,7 +1441,7 @@ class UiTest {
         until("ready pages", SLOW * 2) { app.scan.pages.all(app.scan::isReady) }
         speed("three scanned pages were ready after ${System.currentTimeMillis() - began} ms more")
         shot("74-scan-page")
-        assertTrue(onMain { app.scan.pages.all { it.filter == Filter.DOCUMENT && it.corners != null && !it.blurred && it.turns == 0 } })
+        assertTrue(onMain { app.scan.pages.all { it.filter == Filter.DOCUMENT && it.corners != null && it.flaw == null && it.turns == 0 } })
         tap(R.string.filter_bw)
         click(By.text(s(R.string.filter_all)))
         until("all like Word", SLOW * 2) { app.scan.pages.all { it.filter == Filter.BLACK_WHITE && app.scan.isReady(it) } }

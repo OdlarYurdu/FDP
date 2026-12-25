@@ -7,12 +7,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import az.odlaryurdu.fdp.engine.OcrWord
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.Picture
 import az.odlaryurdu.fdp.scan.Filter
+import az.odlaryurdu.fdp.scan.Flaw
 import az.odlaryurdu.fdp.scan.Flattener
 import az.odlaryurdu.fdp.scan.Scanner
 import az.odlaryurdu.fdp.scan.shrunk
@@ -38,10 +40,10 @@ import java.util.UUID
  * @property corners of the sheet in it as fractions, or null when the photo is the page
  * @property turns quarters clockwise
  * @property flatten whether a bent page is to be made flat
- * @property blurred the photo should better be taken again
+ * @property flaw why the photo should better be taken again
  */
 data class ScannedPage(
-    val file: File, val corners: List<PPoint>?, val filter: Filter, val turns: Int = 0, val flatten: Boolean = true, val blurred: Boolean = false,
+    val file: File, val corners: List<PPoint>?, val filter: Filter, val turns: Int = 0, val flatten: Boolean = true, val flaw: Flaw? = null,
 ) {
     /** Tells the finished page from what it was before a change. */
     internal val key get() = "${file.nameWithoutExtension}-${"$corners $filter $turns $flatten".hashCode().toUInt().toString(16)}"
@@ -61,6 +63,10 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
 
     /** Photos whose page has not been found yet. */
     var pending by mutableIntStateOf(0)
+        private set
+
+    /** The photo of the camera that has been looked at last. */
+    var checked by mutableStateOf<ScannedPage?>(null)
         private set
 
     /** Which pages are ready, by their [ScannedPage.key]; false for those that failed. */
@@ -116,11 +122,11 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
 
     private fun take(photo: File) {
         // Until its page is kept the photo stays, so that the next run can go on with it.
-        add(listOf { photo.readBytes() }) { photo.delete() }
+        add(listOf { photo.readBytes() }, { checked = it }) { photo.delete() }
     }
 
     /** Makes pages of pictures. They come in this order after what is there already. */
-    fun add(pictures: List<() -> ByteArray>, onKept: () -> Unit = {}): Job {
+    fun add(pictures: List<() -> ByteArray>, onAdded: (ScannedPage) -> Unit = {}, onKept: () -> Unit = {}): Job {
         pending += pictures.size
         // Taken at once: closing the camera forgets it before the new page is ready.
         var old = retaking
@@ -141,6 +147,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
                     old = null
                     if (at >= 0) list[at] = page else list += page
                     if (!save()) kept = false
+                    onAdded(page)
                     work()
                 }
             }
@@ -158,10 +165,11 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         val small = photo.shrunk(1000)
         val corners = scanner.finder.find(small)
         // A photo that is no document stays exactly as it was taken.
-        if (corners == null && !ScanMath.looksLikeDocument(small)) return ScannedPage(file, null, Filter.ORIGINAL, flatten = false)
+        val isDocument = corners != null || ScanMath.looksLikeDocument(small)
+        if (!isDocument) return ScannedPage(file, null, Filter.ORIGINAL, flatten = false, flaw = Flaw.of(small, null, isDocument = false, blurred = false))
         val page = ScannedPage(file, corners, filter())
         val flat = scanner.flat(photo, corners, shape(page, photo), 0, Scanner.SIDE)
-        return page.copy(turns = scanner.turnsToUpright(flat), blurred = scanner.isBlurred(flat))
+        return page.copy(turns = scanner.turnsToUpright(flat), flaw = Flaw.of(small, corners, isDocument = true, blurred = scanner.isBlurred(flat)))
     }
 
     private fun shape(page: ScannedPage, photo: Pixels): Flattener.Shape? {
@@ -268,7 +276,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         val file = File(folder, o.getString("file")).takeIf { it.exists() } ?: return null
         val corners = o.optJSONArray("corners")?.let { c -> List(4) { PPoint(c.getDouble(it * 2).toFloat(), c.getDouble(it * 2 + 1).toFloat()) } }?.takeIf { it != Images.WHOLE }
         val filter = Filter.entries.firstOrNull { it.name == o.getString("filter") } ?: Filter.ORIGINAL
-        return ScannedPage(file, corners, filter, o.getInt("turns"), o.optBoolean("flatten", true), o.optBoolean("blurred"))
+        return ScannedPage(file, corners, filter, o.getInt("turns"), o.optBoolean("flatten", true), Flaw.entries.firstOrNull { it.name == o.optString("flaw") })
     }
 
     /** False when the list could not be written. */
@@ -276,7 +284,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         val pages = JSONArray()
         for (p in list) {
             val corners = p.corners?.let { c -> JSONArray().apply { c.forEach { put(it.x.toDouble()).put(it.y.toDouble()) } } }
-            pages.put(JSONObject().put("file", p.file.name).put("corners", corners).put("filter", p.filter.name).put("turns", p.turns).put("flatten", p.flatten).put("blurred", p.blurred))
+            pages.put(JSONObject().put("file", p.file.name).put("corners", corners).put("filter", p.filter.name).put("turns", p.turns).put("flatten", p.flatten).put("flaw", p.flaw?.name))
         }
         val part = File(folder, "pages.part")
         val written = runCatching {
@@ -284,6 +292,9 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
             part.renameTo(index)
         }.getOrDefault(false)
         tidy()
+        // What is not there any more has to be made again if it comes back.
+        val keys = list.mapTo(HashSet()) { it.key }
+        ready.keys.filter { it !in keys }.forEach(ready::remove)
         return written
     }
 
@@ -336,6 +347,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         adding = SupervisorJob(scope.coroutineContext[Job])
         pending = 0
         retaking = null
+        checked = null
         // Otherwise they would become pages again at the next start.
         photos().forEach { it.delete() }
         list.clear()
