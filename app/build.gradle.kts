@@ -8,7 +8,7 @@ val releaseKeystore: String? = System.getenv("FDP_KEYSTORE_FILE")
 
 android {
     namespace = "az.odlaryurdu.fdp"
-    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "az.odlaryurdu.fdp"

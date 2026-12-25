@@ -12,13 +12,13 @@ MuPDF 1.28.5 - PDF engine
   zxing-cpp and others under their own free licenses, see
   https://mupdf.com/releases
 
-ONNX Runtime 1.22.0 - runs the models of the scanner
+ONNX Runtime 1.28.0 - runs the models of the scanner
   Copyright (c) Microsoft Corporation
   MIT License (text below)
   It includes Eigen (Mozilla Public License 2.0, source code:
   https://gitlab.com/libeigen/eigen), Protocol Buffers and FlatBuffers by
   Google, Abseil, XNNPACK and others under their own free licenses, see
-  https://github.com/microsoft/onnxruntime/blob/v1.22.0/ThirdPartyNotices.txt
+  https://github.com/microsoft/onnxruntime/blob/v1.28.0/ThirdPartyNotices.txt
 
 DocAligner (LCNet100) - finds the corners of a sheet of paper
   Copyright DocsaidLab
@@ -112,7 +112,7 @@ pptx-renderer 1.4.0 - slides of presentations
     disclaims all warranties, see https://ecma-international.org/
     policies/by-ipr/ecma-text-copyright-policy/
 
-emf-converter 5.0.20 - drawings of Windows in presentations
+emf-converter 5.0.21 - drawings of Windows in presentations
   Copyright ChristopherVR and contributors
   Apache License 2.0
   It includes

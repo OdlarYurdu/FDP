@@ -1974,8 +1974,8 @@ class UiTest {
         fun eraseSelected(counted: Boolean) = asKeyboard {
             if (!counted) keyboard.commitText("", 1)
             else {
-                val letters = keyboard.getSelectedText(0).length
-                val end = keyboard.getExtractedText(ExtractedTextRequest(), 0).run { startOffset + selectionEnd }
+                val letters = keyboard.getSelectedText(0)!!.length
+                val end = keyboard.getExtractedText(ExtractedTextRequest(), 0)!!.run { startOffset + selectionEnd }
                 keyboard.setSelection(end, end)
                 keyboard.deleteSurroundingText(letters, 0)
             }

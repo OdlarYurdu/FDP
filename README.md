@@ -86,7 +86,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 
 ## Yığmaq
 
-Android SDK (platforma 37.1) və JDK 17+ lazımdır.
+Android SDK (platforma 37.2) və JDK 17+ lazımdır.
 
 ```bash
 ./gradlew :app:assembleRelease
