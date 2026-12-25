@@ -6,6 +6,8 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 
 *English summary [below](#english).*
 
+![OLED rejimində PDF, səhifənin üstündə mətn redaktəsi, Word redaktoru, slaydlar və skan](.github/screens.webp)
+
 ## İmkanlar
 
 | | Oxumaq | Redaktə | Saxlamaq |

@@ -102,7 +102,7 @@
     <string name="edit_slides_hint">Change the text and save it as PowerPoint. Pictures, design and animations stay as they are.</string>
     <string name="edit_text">Edit text</string>
     <string name="edit_word">Like in Word</string>
-    <string name="edit_word_hint">Opens a Word copy in which the text flows. This PDF is not changed.</string>
+    <string name="edit_word_hint">Opens a Word copy in which the text flows. The document itself stays as it is.</string>
     <string name="empty_annotations">No annotations yet</string>
     <string name="empty_bookmarks">No bookmarks yet</string>
     <string name="empty_contents">This document has no table of contents</string>
@@ -335,6 +335,7 @@
     <string name="save">Save</string>
     <string name="save_as">Save as…</string>
     <string name="scan">Scan</string>
+    <string name="scan_delete">Delete this page?</string>
     <string name="scan_discard">Discard the scanned pages?</string>
     <string name="scan_text">Take photos of your pages. FDP finds the paper, flattens it, removes shadows and recognizes the text. All of it on your phone.</string>
     <string name="search">Search</string>

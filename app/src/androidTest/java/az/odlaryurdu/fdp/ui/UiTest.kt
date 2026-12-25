@@ -1023,7 +1023,8 @@ class UiTest {
         until("the line") { model.textEdit?.whole == false }
         assertTrue("QWZ" in words())
         onMain { model.textEdit!!.insert(" XYQ ") }
-        press(R.string.more)
+        // The bar at the top has such a button too.
+        device.findObjects(By.desc(s(R.string.more))).maxBy { it.visibleBounds.top }.click()
         shot("21-edit-more")
         device.pressBack()
         // Leaving by Back keeps the text too; the first one only puts the keyboard away.

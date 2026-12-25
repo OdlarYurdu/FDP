@@ -101,7 +101,7 @@
     <string name="edit_slides_hint">Mətni dəyiş və PowerPoint kimi saxla. Şəkillər, dizayn və animasiyalar olduğu kimi qalır.</string>
     <string name="edit_text">Mətni düzəlt</string>
     <string name="edit_word">Word kimi</string>
-    <string name="edit_word_hint">Mətnin sərbəst axdığı Word surətini açır. Bu PDF dəyişmir.</string>
+    <string name="edit_word_hint">Mətnin sərbəst axdığı Word surətini açır. Sənədin özü dəyişmir.</string>
     <string name="empty_annotations">Hələ qeyd yoxdur</string>
     <string name="empty_bookmarks">Hələ əlfəcin yoxdur</string>
     <string name="empty_contents">Bu sənədin mündəricatı yoxdur</string>
@@ -334,6 +334,7 @@
     <string name="save">Saxla</string>
     <string name="save_as">Fərqli saxla…</string>
     <string name="scan">Skan</string>
+    <string name="scan_delete">Bu səhifə silinsin?</string>
     <string name="scan_discard">Skan olunmuş səhifələr atılsın?</string>
     <string name="scan_text">Səhifələrin şəklini çəkin. FDP kağızı tapır, düzləndirir, kölgələri silir və mətni tanıyır. Hamısı telefonun özündə.</string>
     <string name="search">Axtar</string>

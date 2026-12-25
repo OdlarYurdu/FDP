@@ -123,6 +123,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
     var cropping by rememberSaveable { mutableStateOf(false) }
     var arranging by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<ScannedPage?>(null) }
     val scope = rememberCoroutineScope()
     val pager = rememberPagerState { pages.size }
     val gallery = rememberPicturePickers { uris ->
@@ -236,7 +237,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                             Change(Icons.Rounded.AutoStories, R.string.flatten_page, Modifier.weight(1f), on = page.flatten) { scan.replace(current, page.copy(flatten = !page.flatten)) }
                             Change(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate, Modifier.weight(1f)) { scan.replace(current, page.copy(turns = (page.turns + 1) % 4)) }
                             Change(Icons.Rounded.Replay, R.string.retake, Modifier.weight(1f), enabled = !busy, onClick = ::retake)
-                            Change(Icons.Rounded.Delete, R.string.delete, Modifier.weight(1f), enabled = !busy) { scan.remove(current) }
+                            Change(Icons.Rounded.Delete, R.string.delete, Modifier.weight(1f), enabled = !busy) { removing = pages[current] }
                         }
                         if (pages.size > 1) {
                             val thumbs = rememberLazyListState()
@@ -283,6 +284,12 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                 sheets(Modifier.weight(1f).fillMaxWidth())
                 controls(Modifier.fillMaxWidth())
             }
+        }
+    }
+    // The photo is gone for good, and the paper may not be at hand any more.
+    removing?.let { page ->
+        ConfirmDialog(stringResource(R.string.scan_delete), null, stringResource(R.string.delete), { removing = null }, dangerous = true) {
+            pages.indexOfFirst { it.file == page.file }.takeIf { it >= 0 }?.let(scan::remove)
         }
     }
     if (leaving) ConfirmDialog(stringResource(R.string.scan_discard), null, stringResource(R.string.discard), { leaving = false }, dangerous = true) {
