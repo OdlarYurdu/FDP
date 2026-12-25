@@ -58,6 +58,7 @@ import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
+import az.odlaryurdu.fdp.word.SlidesModel
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordModel
 import java.io.File
@@ -904,7 +905,7 @@ class UiTest {
         until("two documents", SLOW) { model.made?.files?.size == 2 }
         shot("16-split-done")
         val parts = onMain { model.made!!.files }
-        val pages = runBlocking(Engine.dispatcher) { parts.map { f -> PdfSession.open(f).run { pageCount.also { close() } } } }
+        val pages = runBlocking(Engine.dispatcher) { parts.map { f -> PdfSession.open(f, fonts = BundledFonts(target)).run { pageCount.also { close() } } } }
         assertEquals(listOf(1, count - 1), pages)
         assertEquals(before + 2, onMain { app.library.entries.size })
         tap(R.string.close)
@@ -939,7 +940,7 @@ class UiTest {
         click(By.text(s(R.string.merge)).clickable(true))
         until("joined", 3 * SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
         shot("17-merged")
-        val alone = runBlocking(Engine.dispatcher) { PdfSession.open(demoFile()).run { pageCount.also { close() } } }
+        val alone = runBlocking(Engine.dispatcher) { PdfSession.open(demoFile(), fonts = BundledFonts(target)).run { pageCount.also { close() } } }
         assertTrue(onMain { model.pageCount } > alone)
         val made = onMain { app.library.entries.first() }
         assertEquals("Birinci +1.pdf", made.title)
@@ -1282,9 +1283,10 @@ class UiTest {
         until("slides again", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
         speed("Presentation: $first ms, again: ${SystemClock.uptimeMillis() - start} ms")
         assertEquals("Dərs 1 – Akvakultura.pptx", onMain { model.title })
-        // There is no editor for slides, but what is written on them can be changed in the PDF.
+        // The text can be changed in the presentation itself, and what is written on its pages in the PDF.
         tap(R.string.bar_edit_text)
         find(By.text(s(R.string.edit_in_place)))
+        find(By.text(s(R.string.edit_slides)))
         device.pressBack()
         onMain { assertFalse(model.canSaveInPlace()) }
         val shared = runBlocking { model.sharedCopy() }!!
@@ -1293,6 +1295,51 @@ class UiTest {
     }
 
     /** What lives in the app can get another name, and stays where it was read last. */
+    @Test fun changesTheTextOfSlides() {
+        open(demoFile("teqdimat.pptx"), "Slaydlar.pptx", SLIDES_TYPES.getValue("pptx"))
+        val uri = onMain { model.uri }
+        tap(R.string.bar_edit_text)
+        shot("49-slides-edit-choice")
+        tap(R.string.edit_slides)
+        until("slides", SLOW) { app.slides?.phase == SlidesModel.Phase.Ready && app.slides!!.texts > 0 }
+        val slides = onMain { app.slides!! }
+        assertEquals(6, onMain { slides.count })
+        shot("49-slides-edit")
+        // The title is in the upper half of the first slide, which stands in the middle.
+        onMain { slides.next(1) }
+        until("a text") { slides.chosen != null }
+        assertEquals("Akvakultura və su bioresursları", onMain { slides.chosen!!.value.text })
+        find(By.res("slide-text")).text = "Yeni başlıq\nikinci sətir"
+        until("written") { slides.canUndo && slides.isDirty }
+        shot("49-slides-writing")
+        press(R.string.undo)
+        until("taken back") { slides.canRedo && slides.chosen?.value?.text == "Akvakultura və su bioresursları" }
+        press(R.string.redo)
+        until("written again") { slides.chosen?.value?.text == "Yeni başlıq\nikinci sətir" }
+        press(R.string.done)
+        until("panel gone") { slides.chosen == null }
+        press(R.string.next)
+        until("second slide") { slides.slide == 1 }
+        // Kept for the case that the system ends the app.
+        val copy = File(target.cacheDir, "copy.pptx")
+        assertTrue(runBlocking(Dispatchers.Main) { slides.snapshot(copy) })
+        press(R.string.save)
+        until("saved", SLOW) { !slides.isDirty && slides.busy == null }
+
+        fun parts(open: () -> java.io.InputStream) = java.util.zip.ZipInputStream(open()).use { zip -> generateSequence { zip.nextEntry }.associate { it.name to zip.readBytes().toList() } }
+        val old = parts { demoFile("teqdimat.pptx").inputStream() }
+        for (new in listOf(parts { copy.inputStream() }, parts { target.contentResolver.openInputStream(uri)!! })) {
+            assertEquals(old.keys, new.keys)
+            assertEquals(listOf("ppt/slides/slide1.xml"), old.keys.filter { old[it] != new[it] })
+            assertTrue("Yeni başlıq</a:t>" in new.getValue("ppt/slides/slide1.xml").toByteArray().decodeToString())
+        }
+        copy.delete()
+        press(R.string.back)
+        until("read again", SLOW) { app.screen == Screen.READER && app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        assertTrue(runBlocking { model.plainText(0) }.orEmpty().contains("Yeni başlıq"))
+        shot("49-slides-changed")
+    }
+
     @Test fun givesDocumentsNames() {
         start(Intent(Intent.ACTION_MAIN))
         onMain { app.createBlank("Adsız.pdf") }
@@ -1966,7 +2013,7 @@ class UiTest {
         until("tried again", SLOW) { app.word!!.phase == WordModel.Phase.Ready }
         assertTrue(onMain { app.word!!.isDirty })
         assertTrue("SALAMFDP" in wordText())
-        onMain { app.closeWord(reopen = false) }
+        onMain { app.closeEditor(reopen = false) }
         until("reader") { app.word == null && app.reader != null }
     }
 
@@ -2065,7 +2112,7 @@ class UiTest {
         undo()
         untilPage("the item again", "$listed === $items")
         shot("68-word-edited")
-        onMain { app.closeWord(reopen = false) }
+        onMain { app.closeEditor(reopen = false) }
         until("reader") { app.word == null && app.reader != null }
     }
 
@@ -2077,7 +2124,7 @@ class UiTest {
         tap(R.string.discard)
         until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
         until("without the note") { model.phase == ReaderModel.Phase.Ready && !model.isDirty }
-        onMain { app.closeWord(reopen = false) }
+        onMain { app.closeEditor(reopen = false) }
         assertTrue(annotations(0).isEmpty())
         assertTrue(onMain { model.word != null })
     }
@@ -2111,7 +2158,7 @@ class UiTest {
         for (piece in listOf("<w:tbl>", "<w:tr[ >]", "<w:drawing", "<w:pict", "<w:numPr>", "<m:oMath>", "<w:headerReference", "<w:footerReference", "<w:sectPr")) {
             assertEquals(piece, Regex(piece).findAll(before).count(), Regex(piece).findAll(after).count())
         }
-        onMain { app.closeWord(reopen = false) }
+        onMain { app.closeEditor(reopen = false) }
         until("reader") { app.word == null && app.reader != null }
     }
 
@@ -2135,7 +2182,7 @@ class UiTest {
         val file = File(target.cacheDir, "written.docx")
         target.contentResolver.openInputStream(word)!!.use { from -> file.outputStream().use(from::copyTo) }
         assertTrue("salam" in textOf(file).lowercase())
-        onMain { app.closeWord(reopen = false) }
+        onMain { app.closeEditor(reopen = false) }
     }
 
     /** The PDF becomes a Word copy; the PDF itself is not touched. */
@@ -2211,7 +2258,7 @@ class UiTest {
             until("closed") { app.word!!.formula == null }
             assertEquals(count, ask(math))
         }
-        onMain { app.closeWord(reopen = false) }
+        onMain { app.closeEditor(reopen = false) }
     }
 
     @Test fun recoversUnsavedWork() {

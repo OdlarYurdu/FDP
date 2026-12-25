@@ -73,6 +73,18 @@ class WordFileTest {
         assertFalse(WordFile.isSlides(folder.newFile()))
     }
 
+    @Test fun changesOnlyWhatIsNew() {
+        val file = zip("ppt/presentation.xml" to { it.write(1) }, "ppt/slides/slide1.xml" to { it.write("old".toByteArray()) }, "ppt/media/a.png" to { it.write(ByteArray(3000) { i -> i.toByte() }) })
+        val to = folder.newFile()
+        WordFile.replaceParts(file, to, mapOf("ppt/slides/slide1.xml" to "yeni mətn"))
+        fun parts(f: File) = ZipFile(f).use { zip -> zip.entries().asSequence().map { it.name to zip.getInputStream(it).readBytes().toList() }.toList() }
+        val (old, new) = parts(file) to parts(to)
+        assertEquals(old.map { it.first }, new.map { it.first })
+        assertEquals("yeni mətn", new[1].second.toByteArray().decodeToString())
+        assertEquals(old - old[1], new - new[1])
+        assertThrows(IOException::class.java) { WordFile.replaceParts(file, folder.newFile(), mapOf("ppt/vbaProject.bin" to "x")) }
+    }
+
     @Test fun knowsOldAndProtectedDocuments() {
         val old = folder.newFile().apply { writeBytes(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(), 1, 2)) }
         assertTrue(WordFile.isCompound(old))

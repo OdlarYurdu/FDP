@@ -94,6 +94,19 @@ object WordFile {
         }
     }
 
+    /** Writes [source] to [target] with other contents for some of its parts. */
+    @Throws(IOException::class)
+    fun replaceParts(source: File, target: File, parts: Map<String, String>) = ZipFile(source).use { zip ->
+        // What came from a page must not bring in anything new.
+        if (parts.keys.any { zip.getEntry(it) == null }) throw IOException("No such part")
+        ZipOutputStream(target.outputStream().buffered()).use { out ->
+            for (entry in zip.entries()) {
+                out.putNextEntry(ZipEntry(entry.name).apply { time = entry.time })
+                parts[entry.name]?.let { out.write(it.toByteArray()) } ?: zip.getInputStream(entry).use { it.copyTo(out) }
+            }
+        }
+    }
+
     fun isEncrypted(file: File, title: String): Boolean = title.endsWith(".docx", ignoreCase = true) && isCompound(file)
 
     /** Either protected with a password or in the format from before 2007. */

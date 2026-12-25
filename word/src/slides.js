@@ -3,6 +3,7 @@ import './polyfills.js';
 import './signs.js';
 import { soft, tidy } from './charts.js';
 import { drawing } from './drawings.js';
+import { Editing } from './slidesedit.js';
 import { buildPresentation, parseZip, renderSlide, RECOMMENDED_ZIP_LIMITS } from '@aiden0z/pptx-renderer';
 
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
@@ -80,6 +81,9 @@ async function redraw(files) {
   }
 }
 
+/** The text bodies of the file with what the renderer has made of them, for changing them. See slidesedit.js. */
+window.fdpBodies = new WeakMap();
+
 /** What can be settled only when everything has its place. */
 function settle(place) {
   // PowerPoint lets the last column run over below. A page would begin another one beside it.
@@ -97,7 +101,7 @@ function settle(place) {
 
 const ready = (broken = () => {}) => Promise.all([...document.images].map((image) => image.decode().catch(() => broken(image))));
 
-async function open() {
+async function open(editing) {
   try {
     const answer = await fetch('document.pptx');
     if (!answer.ok) throw new Error('No document');
@@ -116,20 +120,37 @@ async function open() {
     const pictures = new Map();
     const waits = [];
     let blank = 0;
-    for (const [i, slide] of slides.entries()) {
+    const leaf = (i) => {
       const sheet = document.createElement('div');
       sheet.id = `slide${i + 1}`;
       sheet.className = 'slide';
       sheet.style.width = `${width}px`;
       sheet.style.height = `${height}px`;
+      return sheet;
+    };
+    const render = (slide) => renderSlide(presentation, slide, {
+      // Slides can lead to each other. A phone may need its time for the fonts of a presentation.
+      onNavigate: () => {}, embeddedFontLimits: { maxProcessingMs: 5000 },
+      mediaUrlCache: pictures, externalMedia: 'block', pdfjs: false, onNodeError: (id, e) => post('problem', `${id}: ${e?.message ?? e}`),
+    });
+    if (editing) {
+      const draw = (slide) => {
+        const sheet = leaf(slide.index);
+        const handle = render(slide);
+        sheet.append(handle.element);
+        still(sheet);
+        return { sheet, handle };
+      };
+      edit = new Editing({ slides, width, height, place, draw, post });
+      post('ready', slides.length);
+      return edit.show(Math.min(editing.at ?? 0, slides.length - 1));
+    }
+    for (const [i, slide] of slides.entries()) {
+      const sheet = leaf(i);
       place.append(sheet);
       // One slide that cannot be drawn must not take the others with it.
       try {
-        const handle = renderSlide(presentation, slide, {
-          // Slides can lead to each other. A phone may need its time for the fonts of a presentation.
-          onNavigate: () => {}, embeddedFontLimits: { maxProcessingMs: 5000 },
-          mediaUrlCache: pictures, externalMedia: 'block', pdfjs: false, onNodeError: (id, e) => post('problem', `${id}: ${e?.message ?? e}`),
-        });
+        const handle = render(slide);
         sheet.append(handle.element);
         waits.push(handle.ready);
       } catch (e) {
@@ -159,5 +180,9 @@ async function open() {
 /** The app has looked at the sizes before, see WordFile. Pictures of slides are often larger than recommended. */
 const LIMITS = { ...RECOMMENDED_ZIP_LIMITS, maxEntries: 20000, maxEntryUncompressedBytes: 128 << 20, maxTotalUncompressedBytes: 400 << 20, maxMediaBytes: 400 << 20 };
 
-window.fdp = { open };
+let edit = null;
+window.fdp = {
+  open, show: (index) => edit?.show(index), write: (id, text) => edit?.write(id, text), step: (by) => edit?.step(by), leave: () => edit?.choose(null),
+  undo: () => edit?.undo(), redo: () => edit?.redo(), parts: () => edit?.parts() ?? null,
+};
 post('loaded');

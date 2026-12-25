@@ -44,6 +44,19 @@ class RecoveryTest {
         assertEquals(null, now.keep(old(), "notes.txt"))
     }
 
+    @Test fun presentationsHaveAPlaceOfTheirOwn() {
+        now.run {
+            slides.file.writeText("slides")
+            slides.describe("content://s", "Dərs.ppsx")
+            reader.file.writeText("marks")
+            reader.describe("content://b", "B.pdf")
+        }
+        val found = now.find()
+        assertEquals(listOf("B.pdf", "Dərs.ppsx"), found.map { it.title })
+        assertEquals(listOf(false, true), found.map { it.isSlides })
+        assertEquals("Dərs.ppsx", now.run { keep(File(folder.root, "old").apply { writeText("x") }, "Dərs.ppsx")!!; find().last().title })
+    }
+
     @Test fun whatIsOpenAgainIsStillKept() {
         now.run { reader.file.writeText("marks"); reader.describe("content://b", "B.pdf") }
         now.run { reader.adopt(find().single()); assertTrue(reader.file.exists()) }

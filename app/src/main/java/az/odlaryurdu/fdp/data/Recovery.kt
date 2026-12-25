@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.data
 
+import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -15,6 +16,9 @@ class Recovery(private val folder: File) {
      *  @property bookmarks where they are now, when pages have moved */
     class Found(val uri: String, val title: String, val protected: Boolean, val bookmarks: List<Bookmark>?, val file: File) {
         val isWord get() = file.extension == WORD
+        val isSlides get() = file.extension == SLIDES
+        /** Opens over the document in the reader. */
+        val isOffice get() = isWord || isSlides
     }
 
     /** The copy of the document that is open in one place. */
@@ -60,6 +64,7 @@ class Recovery(private val folder: File) {
     private val aside = File(folder, "found")
     val reader = Slot("pdf")
     val word = Slot(WORD)
+    val slides = Slot(SLIDES)
 
     init {
         folder.mkdirs()
@@ -75,16 +80,16 @@ class Recovery(private val folder: File) {
 
     /** What earlier runs left behind. Call once, before anything is opened. */
     fun find(): List<Found> {
-        for (slot in listOf(reader, word)) runCatching { slot.release() }
+        for (slot in listOf(reader, word, slides)) runCatching { slot.release() }
         File(folder, "info.json").delete()
         // The editor opens on top of the reader, so its document comes last.
-        return aside.listFiles().orEmpty().filter { it.extension == "pdf" || it.extension == WORD }.map(::read).sortedBy { it.isWord }
+        return aside.listFiles().orEmpty().filter { it.extension in setOf("pdf", WORD, SLIDES) }.map(::read).sortedBy { it.isOffice }
     }
 
     /** Moves [file] to where the next start finds it and offers it as a document without a place, unless it is [drop]ped before. */
     fun keep(file: File, title: String): File? {
-        val extension = title.substringAfterLast('.').lowercase()
-        if (extension != "pdf" && extension != WORD) return null
+        val extension = title.substringAfterLast('.').lowercase().let { if (it in SLIDES_TYPES) SLIDES else it }
+        if (extension !in setOf("pdf", WORD, SLIDES)) return null
         val to = free(extension)
         infoOf(to).writeText(JSONObject().put("title", title).toString())
         // Moving takes no space, and there may be none.
@@ -106,5 +111,6 @@ class Recovery(private val folder: File) {
 
     private companion object {
         const val WORD = "docx"
+        const val SLIDES = "pptx"
     }
 }

@@ -97,6 +97,8 @@
     <string name="edit_line">Bu sətir</string>
     <string name="edit_look">Şrift və üslub</string>
     <string name="edit_paragraph">Bütün abzas</string>
+    <string name="edit_slides">Slaydların mətni</string>
+    <string name="edit_slides_hint">Mətni dəyiş və PowerPoint kimi saxla. Şəkillər, dizayn və animasiyalar olduğu kimi qalır.</string>
     <string name="edit_text">Mətni düzəlt</string>
     <string name="edit_word">Word kimi</string>
     <string name="edit_word_hint">Mətnin sərbəst axdığı Word surətini açır. Bu PDF dəyişmir.</string>
@@ -375,7 +377,11 @@
     <string name="signature_saved">Saxlanılmış imza</string>
     <string name="signature_unchanged">İmzadan sonra dəyişməyib</string>
     <string name="signature_unsigned">İmzalanmayıb</string>
+    <string name="slides_hint">Dəyişmək üçün mətnə toxun</string>
+    <string name="slides_no_text">Bu slaydda dəyişdirilə bilən mətn yoxdur</string>
     <string name="slides_protected">bu təqdimat parolla qorunur. Əvvəlcə PowerPoint-də parolu götürün.</string>
+    <string name="slides_text_after">Növbəti mətn</string>
+    <string name="slides_text_before">Əvvəlki mətn</string>
     <string name="small">kiçik</string>
     <string name="sort">Sırala</string>
     <string name="sort_name">Ada görə</string>

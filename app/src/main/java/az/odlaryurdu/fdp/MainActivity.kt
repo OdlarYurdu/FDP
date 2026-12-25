@@ -47,6 +47,7 @@ import az.odlaryurdu.fdp.ui.PicturesScreen
 import az.odlaryurdu.fdp.ui.ReaderScreen
 import az.odlaryurdu.fdp.ui.ScanScreen
 import az.odlaryurdu.fdp.ui.SettingsScreen
+import az.odlaryurdu.fdp.ui.SlidesScreen
 import az.odlaryurdu.fdp.ui.UpdateDialog
 import az.odlaryurdu.fdp.ui.WordScreen
 import az.odlaryurdu.fdp.ui.sideInsetsPadding
@@ -79,11 +80,11 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { for (m in app.messages) snackbar.showSnackbar(getString(m.text, *m.args)) }
                 val scheme = MaterialTheme.colorScheme
                 // Also seen beside the content in landscape, where it continues the bars.
-                val background = if (app.screen == Screen.READER || app.screen == Screen.WORD || app.screen == Screen.SCAN) scheme.surfaceContainer else scheme.surface
+                val background = if (app.screen == Screen.READER || app.screen == Screen.WORD || app.screen == Screen.SLIDES || app.screen == Screen.SCAN) scheme.surfaceContainer else scheme.surface
                 Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }, color = background) {
                     // The reader does this itself, because a presentation covers the whole screen.
                     // Every screen comes in softly. The editor is a view of its own, which does not like that.
-                    val shown = remember(app.screen) { Animatable(if (app.screen == Screen.WORD) 1f else 0f) }
+                    val shown = remember(app.screen) { Animatable(if (app.screen == Screen.WORD || app.screen == Screen.SLIDES) 1f else 0f) }
                     LaunchedEffect(shown) { shown.animateTo(1f, tween(300, easing = LinearOutSlowInEasing)) }
                     // What opens comes nearer, and home is what one steps back to.
                     val from = if (app.screen == Screen.HOME) 1.04f else 0.94f
@@ -97,6 +98,7 @@ class MainActivity : ComponentActivity() {
                             Screen.HOME -> HomeScreen(app)
                             Screen.READER -> app.reader?.let { key(it) { ReaderScreen(app, it) } }
                             Screen.WORD -> app.word?.let { key(it) { WordScreen(app, it) } }
+                            Screen.SLIDES -> app.slides?.let { key(it) { SlidesScreen(app, it) } }
                             Screen.SETTINGS -> SettingsScreen(app)
                             Screen.ABOUT -> AboutScreen(app)
                             Screen.PICTURES -> PicturesScreen(app)

@@ -118,20 +118,20 @@ fun WordScreen(app: AppModel, model: WordModel) {
                 model.afterSave = then
                 saveCopy.launch(model.title.substringBeforeLast('.') + ".docx")
             }
-            BackHandler { if (model.isDirty) leaving = true else app.closeWord() }
+            BackHandler { if (model.isDirty) leaving = true else app.closeEditor() }
             Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
             Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
             Button(model::retry) { Text(stringResource(R.string.try_again)) }
-            TextButton({ if (model.isDirty) leaving = true else app.closeWord() }) { Text(stringResource(R.string.back)) }
-            if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeWord) { saveCopy(app::closeWord) }
+            TextButton({ if (model.isDirty) leaving = true else app.closeEditor() }) { Text(stringResource(R.string.back)) }
+            if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeEditor) { saveCopy(app::closeEditor) }
             NextDialog(app, ::saveCopy)
         }
         else -> Editor(app, model)
     }
     (model.phase as? WordModel.Phase.Password)?.let {
         PromptDialog(
-            stringResource(R.string.password_needed), "", app::closeWord, password = true, label = model.title,
+            stringResource(R.string.password_needed), "", app::closeEditor, password = true, label = model.title,
             error = if (it.wrong) stringResource(R.string.password_wrong) else null, allowEmpty = false, onConfirm = model::open,
         )
     }
@@ -167,7 +167,7 @@ private fun Editor(app: AppModel, model: WordModel) {
         if (model.uri == null) choosing = true else saveWord.launch("$base.docx")
     }
 
-    BackHandler { if (model.isDirty) leaving = true else app.closeWord() }
+    BackHandler { if (model.isDirty) leaving = true else app.closeEditor() }
     var searching by rememberSaveable { mutableStateOf(false) }
     fun endSearch() {
         searching = false
@@ -182,7 +182,7 @@ private fun Editor(app: AppModel, model: WordModel) {
             SearchBar(remember(model) { WordSearching(model) }, ::endSearch, Modifier.statusBarsPadding())
         } else if (cramped) Spacer(Modifier.statusBarsPadding()) else Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 3.dp) {
             TopBar(
-                model, onBack = { if (model.isDirty) leaving = true else app.closeWord() }, onSave = ::save, onSearch = { searching = true },
+                model, onBack = { if (model.isDirty) leaving = true else app.closeEditor() }, onSave = ::save, onSearch = { searching = true },
                 onSaveWord = { saveWord.launch("$base.docx") }, onSavePdf = { savePdf.launch("$base.pdf") },
                 onShare = { pdf -> model.share(pdf) { share(context, app.files.shareUri(it), if (pdf) "application/pdf" else DOCX_TYPE) } },
             )
@@ -214,7 +214,7 @@ private fun Editor(app: AppModel, model: WordModel) {
     model.busy?.let {
         AlertDialog(onDismissRequest = {}, title = { Text(stringResource(it)) }, text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
     }
-    if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeWord) { save(app::closeWord) }
+    if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeEditor) { save(app::closeEditor) }
     NextDialog(app) { save(it) }
 }
 
@@ -230,11 +230,11 @@ private class WordSearching(private val model: WordModel) : Searching {
 
 /** Another document waits for the end of this one. */
 @Composable
-private fun NextDialog(app: AppModel, save: (then: () -> Unit) -> Unit) {
+fun NextDialog(app: AppModel, save: (then: () -> Unit) -> Unit) {
     val next = app.openNext ?: return
     fun go() {
         app.openNext = null
-        app.closeWord(reopen = false)
+        app.closeEditor(reopen = false)
         app.open(next)
     }
     UnsavedDialog({ app.openNext = null }, onDiscard = ::go, onCancel = app::stay) { save(::go) }

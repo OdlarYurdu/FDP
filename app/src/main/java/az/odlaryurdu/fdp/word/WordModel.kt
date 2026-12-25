@@ -82,7 +82,7 @@ class WordModel(
     private val author: String,
     private val messages: Channel<Message>,
     private val onSaved: () -> Unit,
-) {
+) : OpenEditor {
     sealed interface Phase {
         data object Loading : Phase
         data class Password(val wrong: Boolean) : Phase
@@ -95,11 +95,11 @@ class WordModel(
     private var saved: CompletableDeferred<String?>? = null
     private var password: String? = null
 
-    var protected = protected
+    override var protected = protected
         private set
-    var uri by mutableStateOf(uri)
+    override var uri by mutableStateOf(uri)
         private set
-    var title by mutableStateOf(title)
+    override var title by mutableStateOf(title)
         private set
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
@@ -107,7 +107,7 @@ class WordModel(
         private set
     var pages by mutableIntStateOf(0)
         private set
-    var isDirty by mutableStateOf(unsaved)
+    override var isDirty by mutableStateOf(unsaved)
         private set
     var busy by mutableStateOf<Int?>(null)
         private set
@@ -119,7 +119,7 @@ class WordModel(
     /** The menu was called where nothing is selected, to paste there. It stays until something else happens. */
     private var pasting = false
     /** Where the document was last saved, as a Word file or a PDF. */
-    var savedAs: Uri? = null
+    override var savedAs: Uri? = null
         private set
     /** The equation that is being written. */
     var formula by mutableStateOf<FormulaDraft<Int>?>(null)
@@ -135,7 +135,7 @@ class WordModel(
     private var keptAt = SystemClock.elapsedRealtime()
 
     /** Keeping a long document safe takes a moment in which nobody can write, so a pause in the writing is used. */
-    fun wantsKeeping(): Boolean {
+    override fun wantsKeeping(): Boolean {
         if (changes == kept || busy != null || phase != Phase.Ready) return false
         val now = SystemClock.elapsedRealtime()
         return now - keptAt > KEEP_EVERY && now - changedAt > PAUSE || now - keptAt > KEEP_AT_LAST
@@ -423,8 +423,9 @@ class WordModel(
         then(file)
     }
 
-    /** Keeps unsaved work safe when the system ends the app in the background. */
-    suspend fun snapshot(file: File): Boolean {
+    override val isOpen get() = phase == Phase.Ready || phase is Phase.Failed
+
+    override suspend fun snapshot(file: File): Boolean {
         if (!isDirty || phase != Phase.Ready && phase !is Phase.Failed) return false
         val part = File(file.path + ".part")
         return runCatching {
@@ -433,7 +434,7 @@ class WordModel(
         }.getOrDefault(false)
     }
 
-    fun close() {
+    override fun close() {
         scope.cancel()
         // Whoever waits for a copy need not wait any longer.
         saved?.completeExceptionally(IOException("The document was closed"))

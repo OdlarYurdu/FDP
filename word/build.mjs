@@ -399,6 +399,10 @@ const drawn = [
   ['r = Mu(a, t, n, i), o = a.textRectangle, l =', 'r = Mu(a, t, n, i), o = a.name === "pie" ? { ...a.textRectangle, top: a.textRectangle.right, right: a.textRectangle.top } : a.textRectangle, l ='],
   // A series without a colour takes that of its number.
   ['      colorHex: $,\n      dataPointColors: M,', '      colorHex: $ ?? ((k0) => { const all = hc(t); return all.length && e.localName !== "stockChart" && (k0 > 0 || e.children("ser").length > 1) ? Ry(all[k0 % all.length], k0 % (2 * all.length) < all.length ? 1 : 0.6) : void 0; })(i.child("idx").numAttr("val") ?? n.length),\n      dataPointColors: M,'],
+  // For changing the text, see slidesedit.js.
+  ['function Ws(e) {\n  if (!e.exists()) return;', 'window.fdpParse = (xml) => Ws(new Ut(xml));\nfunction Ws(e) {\n  if (!e.exists()) return;'],
+  ['  return {\n    bodyProperties: t.exists() ? t : void 0,\n    listStyle: n.exists() ? n : void 0,\n    paragraphs: i\n  };', '  const body = {\n    bodyProperties: t.exists() ? t : void 0,\n    listStyle: n.exists() ? n : void 0,\n    paragraphs: i,\n    xml: e.element\n  };\n  window.fdpBodies.set(e.element, body);\n  return body;'],
+  ['  if (!i.style.whiteSpace) {\n    const E = ((y = r.bodyProperties)', '  i.fdpBody = e.xml;\n  if (!i.style.whiteSpace) {\n    const E = ((y = r.bodyProperties)'],
   // Links to other slides.
   ['const Q = document.createElement("span"), he = H.hlinkSlideIndex;', 'const Q = document.createElement("a"), he = H.hlinkSlideIndex;\n        Q.href = `#slide${he + 1}`;'],
   // Plain tables.

@@ -85,6 +85,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -235,9 +236,11 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         }
     }
 
-    /** Marks made on the pages are not part of the Word document, so they are settled first. */
-    fun editWord() {
-        if (model.isDirty) settleFirst = true else app.editWord()
+    fun editOffice(first: (then: () -> Unit) -> Unit = { it() }) = if (model.isSlides) app.editSlides(first) else app.editWord(first)
+
+    /** Marks made on the pages are not part of the document of Office, so they are settled first. */
+    fun editSettled() {
+        if (model.isDirty) settleFirst = true else editOffice()
     }
 
     fun leave() {
@@ -336,7 +339,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                         annotating = true
                                         model.choose(Tool.HIGHLIGHT)
                                     },
-                                    onEditText = { if (model.word != null && !model.isSlides) editWord() else overlay = Overlay.EDIT },
+                                    onEditText = { if (model.word != null && !model.isSlides) editSettled() else overlay = Overlay.EDIT },
                                     onTools = { overlay = Overlay.TOOLS },
                                 )
                                 else -> ModeHint(tool, ::endModes)
@@ -365,6 +368,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     when (overlay) {
         Overlay.NONE -> Unit
         Overlay.EDIT -> Sheet(close, stringResource(R.string.bar_edit_text)) {
+            if (model.isSlides) ChoiceCard(Icons.Rounded.Slideshow, stringResource(R.string.edit_slides), stringResource(R.string.edit_slides_hint)) { close(); editSettled() }
             ChoiceCard(Icons.Rounded.Description, stringResource(R.string.edit_word), stringResource(R.string.edit_word_hint), model.canCopy) { close(); app.editAsWord() }
             ChoiceCard(Icons.Rounded.EditNote, stringResource(R.string.edit_in_place), stringResource(R.string.edit_in_place_hint), model.canEdit) { close(); model.choose(Tool.EDIT_TEXT) }
         }
@@ -460,7 +464,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             confirmButton = { b.cancel?.let { TextButton(it) { Text(stringResource(R.string.cancel)) } } },
         )
     }
-    if (settleFirst) UnsavedDialog({ settleFirst = false }, onDiscard = { app.editWord { then -> model.discardChanges(); then() } }) { app.editWord(::save) }
+    if (settleFirst) UnsavedDialog({ settleFirst = false }, onDiscard = { editOffice { then -> model.discardChanges(); then() } }) { editOffice(::save) }
     if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeReader) { save(app::closeReader) }
     app.openNext?.let { next ->
         fun go() {

@@ -98,6 +98,8 @@
     <string name="edit_line">This line</string>
     <string name="edit_look">Font and style</string>
     <string name="edit_paragraph">Whole paragraph</string>
+    <string name="edit_slides">Text of the slides</string>
+    <string name="edit_slides_hint">Change the text and save it as PowerPoint. Pictures, design and animations stay as they are.</string>
     <string name="edit_text">Edit text</string>
     <string name="edit_word">Like in Word</string>
     <string name="edit_word_hint">Opens a Word copy in which the text flows. This PDF is not changed.</string>
@@ -376,7 +378,11 @@
     <string name="signature_saved">Saved signature</string>
     <string name="signature_unchanged">Not changed since signing</string>
     <string name="signature_unsigned">Not signed</string>
+    <string name="slides_hint">Tap a text to change it</string>
+    <string name="slides_no_text">This slide has no text that can be changed</string>
     <string name="slides_protected">this presentation is protected with a password. Remove the password in PowerPoint first.</string>
+    <string name="slides_text_after">Next text</string>
+    <string name="slides_text_before">Previous text</string>
     <string name="small">small</string>
     <string name="sort">Sort</string>
     <string name="sort_name">By name</string>

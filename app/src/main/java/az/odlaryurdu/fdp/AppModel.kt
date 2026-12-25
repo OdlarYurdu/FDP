@@ -43,7 +43,9 @@ import az.odlaryurdu.fdp.reader.ScannedPage
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.workAhead
 import az.odlaryurdu.fdp.scan.onPage
+import az.odlaryurdu.fdp.word.OpenEditor
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
+import az.odlaryurdu.fdp.word.SlidesModel
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordModel
 import az.odlaryurdu.fdp.word.WordToPdf
@@ -63,7 +65,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
-enum class Screen { HOME, READER, WORD, SETTINGS, SCAN, PICTURES, ABOUT }
+enum class Screen { HOME, READER, WORD, SLIDES, SETTINGS, SCAN, PICTURES, ABOUT }
 
 /** A document that is being made of many pictures. */
 class Making(val total: Int, val cancel: () -> Unit) {
@@ -91,12 +93,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The document in the Word editor. The one it was made from stays open behind it. */
     var word by mutableStateOf<WordModel?>(null)
         private set
+    /** The presentation whose text is being changed, in the same way. */
+    var slides by mutableStateOf<SlidesModel?>(null)
+        private set
+    private val editor: OpenEditor? get() = word ?: slides
     var opening by mutableStateOf(false)
         private set
     private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
     /** Unsaved work from a run that the system ended, as soon as there is a place to open it. */
     val recovered: Recovery.Found?
-        get() = if (opening || word != null) null else found.firstOrNull { it.isWord || reader?.isDirty != true }
+        get() = if (opening || editor != null) null else found.firstOrNull { it.isOffice || reader?.isDirty != true }
 
     val updates = Updates(app, scope, settings, messages) { storeUnsaved() }
 
@@ -146,7 +152,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // Getting and converting the file can take long, and meanwhile one can go on writing in the open one.
                 fun later(): Boolean {
                     if (!hasUnsaved()) {
-                        closeWord(reopen = false)
+                        closeEditor(reopen = false)
                         return false
                     }
                     work.delete()
@@ -208,7 +214,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * in the app then; without one the number stays.
      */
     private suspend fun named(opened: DocumentFiles.Opened): DocumentFiles.Opened {
-        if (!files.isOwn(opened.uri) || reader?.uri == opened.uri || word?.uri == opened.uri || library[opened.uri.toString()]?.named == true) return opened
+        if (!files.isOwn(opened.uri) || reader?.uri == opened.uri || editor?.uri == opened.uri || library[opened.uri.toString()]?.named == true) return opened
         val kind = Names.extension(opened.title)
         val title = when {
             !opened.nameless || opened.better != null -> null
@@ -225,7 +231,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Gives a document that lives in the app another name. */
     fun rename(entry: LibraryEntry, name: String) {
         val uri = entry.uri.toUri()
-        if (opening || reader?.uri == uri || word?.uri == uri) return
+        if (opening || reader?.uri == uri || editor?.uri == uri) return
         scope.launch {
             val title = Names.tidy(name, null).let { if (Names.extension(it) == Names.extension(entry.title)) it else "$it.${entry.title.substringAfterLast('.')}" }
             val to = withContext(Dispatchers.IO) { files.rename(uri, title) }
@@ -243,7 +249,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Restored work whose password has not been given yet is not lost when something else opens. */
-    private fun hasUnsaved() = word?.isDirty == true || reader?.let { it.isDirty && it.phase == ReaderModel.Phase.Ready } == true
+    private fun hasUnsaved() = editor?.isDirty == true || reader?.let { it.isDirty && it.phase == ReaderModel.Phase.Ready } == true
 
     private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false, bookmarks: List<Bookmark>? = null) {
         closeReader()
@@ -298,28 +304,56 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun editWord(uri: Uri?, title: String, work: File, unsaved: Boolean, protected: Boolean = false, fromPdf: Boolean = false) {
         speech.stop()
-        word?.close()
+        editor?.close()
+        slides = null
         word = WordModel(getApplication(), uri, title, work, unsaved, protected, fromPdf, scope, files, settings.author, messages, recovery.word::forget)
         screen = Screen.WORD
-        val w = word
+        keepSafe()
+    }
+
+    private fun keepSafe() {
+        val e = editor
         scope.launch {
             while (true) {
                 delay(1000)
-                if (w == null || w !== word) break
-                if (w.wantsKeeping()) withContext(NonCancellable) { storeWord() }
+                if (e == null || e !== editor) break
+                if (e.wantsKeeping()) withContext(NonCancellable) { storeEditor() }
             }
         }
     }
 
-    /** Back to reading: the saved Word document if there is one, else what was open before. */
-    fun closeWord() = closeWord(reopen = true)
+    /** Changes the text of the presentation in the reader. The file is written only when the user saves. */
+    fun editSlides(first: (then: () -> Unit) -> Unit = { it() }) {
+        val doc = reader ?: return
+        val source = doc.word?.takeIf { doc.isSlides } ?: return
+        val (uri, title, at) = Triple(doc.uri, doc.title, doc.currentPage)
+        scope.launch {
+            val copy = files.newWorkFile(title)
+            withContext(Dispatchers.IO) { source.copyTo(copy, overwrite = true) }
+            first { editSlides(uri, title, copy, unsaved = false, at) }
+        }
+    }
 
-    fun closeWord(reopen: Boolean) {
-        val old = word ?: return
+    private fun editSlides(uri: Uri?, title: String, work: File, unsaved: Boolean, at: Int = 0) {
+        speech.stop()
+        editor?.close()
+        word = null
+        slides = SlidesModel(getApplication(), uri, title, work, unsaved, at, scope, files, messages, recovery.slides::forget)
+        screen = Screen.SLIDES
+        keepSafe()
+    }
+
+    /** Back to reading: the saved document of the editor if there is one, else what was open before. */
+    fun closeEditor() = closeEditor(reopen = true)
+
+    fun closeEditor(reopen: Boolean) {
+        val old = editor ?: return
         val saved = old.savedAs
         old.close()
         word = null
+        slides = null
         recovery.word.forget()
+        recovery.slides.forget()
         screen = if (reader != null) Screen.READER else Screen.HOME
         // Unsaved marks in the document behind would be lost; it then stays open instead.
         if (reopen && saved != null && reader?.isDirty != true) open(saved)
@@ -508,7 +542,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             messages.trySend(Message(R.string.msg_save_first))
             return
         }
-        closeWord(reopen = false)
+        closeEditor(reopen = false)
         closeReader()
         val new = pictures.add(uris)
         screen = Screen.PICTURES
@@ -603,7 +637,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** After the system has ended the app, what was being made comes back. */
     fun comeBack() {
-        if (scan.isInterrupted) screen = Screen.SCAN else if (pictures.items.isNotEmpty() && reader == null && word == null) screen = Screen.PICTURES
+        if (scan.isInterrupted) screen = Screen.SCAN else if (pictures.items.isNotEmpty() && reader == null && editor == null) screen = Screen.PICTURES
     }
 
     // ---- Recovery -----------------------------------------------------------------------------
@@ -617,18 +651,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private suspend fun storeUnsaved(): Boolean {
         reader?.remember()
         // Marks on a PDF can wait behind its Word copy, so both are kept.
-        val word = storeWord()
-        return storeReader() && word
+        val kept = storeEditor()
+        return storeReader() && kept
     }
 
     /** The copies are written one after the other: two at once would write into the same file. */
     private val storing = Mutex()
 
-    private suspend fun storeWord(): Boolean = storing.withLock {
-        val w = word?.takeIf { it.isDirty } ?: return true
+    private suspend fun storeEditor(): Boolean = storing.withLock {
+        val e = editor?.takeIf { it.isDirty } ?: return true
         // There is nothing to copy yet, and nothing has failed.
-        if (w.phase == WordModel.Phase.Loading || w.phase is WordModel.Phase.Password) return false
-        store(recovery.word, { recovery.word.describe(w.uri?.toString().orEmpty(), w.title, w.protected) }, w::snapshot) { w === word && w.isDirty }
+        if (!e.isOpen) return false
+        val slot = if (e is SlidesModel) recovery.slides else recovery.word
+        store(slot, { slot.describe(e.uri?.toString().orEmpty(), e.title, e.protected) }, e::snapshot) { e === editor && e.isDirty }
     }
 
     private suspend fun storeReader(): Boolean = storing.withLock {
@@ -672,6 +707,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (r.isWord) {
                     editWord(uri, r.title, work, unsaved = true, protected = r.protected)
                     recovery.word.adopt(r)
+                } else if (r.isSlides) {
+                    editSlides(uri, r.title, work, unsaved = true)
+                    recovery.slides.adopt(r)
                 } else if (uri != null) {
                     show(uri, r.title, work, unsaved = true, bookmarks = r.bookmarks)
                     recovery.reader.adopt(r)
@@ -695,7 +733,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        word?.close()
+        editor?.close()
         reader?.close()
         speech.shutdown()
         updates.close()

@@ -13,3 +13,9 @@ html, body { margin: 0; background: white; -webkit-print-color-adjust: exact; pr
 img, image { image-orientation: none; }
 [data-middle] { align-items: center; }
 [data-middle] > div { width: auto !important; }
+
+/* Where text can be changed, see slidesedit.js. */
+.editing, .editing body { background: transparent; height: 100%; overflow: hidden; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.editing .slide { box-shadow: 0 2px 14px #0005; }
+.editing [data-text] { outline: 1.5px dashed #7c6cf0cc; outline-offset: -1px; }
+.editing [data-text=chosen] { outline: 3px solid #6c5ce7; }
