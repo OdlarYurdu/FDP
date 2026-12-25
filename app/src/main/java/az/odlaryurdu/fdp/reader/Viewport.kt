@@ -195,13 +195,15 @@ class Viewport {
         clamp()
     }
 
-    /** Offsets that bring [target] out from under the bars and the panel by the shortest way. */
-    fun offsetToReveal(page: Int, target: PRect): Pair<Float, Float> {
-        val r = layout.boxOf(page).toLayout(target)
+    /** Offsets that bring [target], and all of [around] it if there is room, out from under the bars and the panel by the shortest way. */
+    fun offsetToReveal(page: Int, target: PRect, around: PRect = target): Pair<Float, Float> {
         fun shift(from: Float, to: Float, low: Float, high: Float) = if (to > high || from < low) (if (from < low || to - from > high - low) low - from else high - to) else 0f
         val gap = DocLayout.MARGIN * scale
-        return ox + shift(r.x0 * scale + ox, r.x1 * scale + ox, 0f, width.toFloat()) to
-            oy + shift(r.y0 * scale + oy, r.y1 * scale + oy, topInset + gap, height - max(bottomInset, cover) - gap)
+        val low = topInset + gap
+        val high = height - max(bottomInset, cover) - gap
+        val box = layout.boxOf(page)
+        val r = box.toLayout(around).takeIf { it.height * scale <= high - low } ?: box.toLayout(target)
+        return ox + shift(r.x0 * scale + ox, r.x1 * scale + ox, 0f, width.toFloat()) to oy + shift(r.y0 * scale + oy, r.y1 * scale + oy, low, high)
     }
 
     fun isVisible(page: Int, target: PRect): Boolean {

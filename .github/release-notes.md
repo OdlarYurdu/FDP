@@ -1,46 +1,52 @@
-A free reader and editor of PDF and Word documents for Android 12 and newer. It reads PowerPoint presentations too.
+A free reader and editor of PDF, Word and PowerPoint documents for Android 12 and newer. No account, no ads, no tracking: documents stay on the phone.
 
 ## What's new
-Black pages with real pictures, text that makes room for itself, and presentations that become proper Word documents.
+FDP 2.0 finds and replaces, joins and splits, changes the text of slides, and scans with a camera that tells you what it needs.
 
-**OLED reading mode**
+**Search that says what it does**
 
-- Takes the place of Inverted. The page is truly black and the letters are white, but photos, logos and diagrams keep their own colours. It works in PDF, Word and PowerPoint files.
+- Two choices in plain sight: *Everywhere* finds "on" inside "operation" too, *Whole word* only where it stands alone. The rest is in a small menu, with an explanation.
+- Word documents can be searched as well.
+
+**Find and replace**
+
+- In PDF and in Word, one by one or all at once. One undo takes all of it back.
 
 **Editing a PDF**
 
-- When what you write needs more room, everything below moves down, and the page gets longer if it has to. Letters no longer run into each other, and a full paragraph no longer refuses new words.
+- A small panel instead of a large window, and the page shows every change while you write. Color, size, font and signs open only when you need them.
+- New words keep clear of neighbouring columns, pictures, charts, form fields and headings. When there is no room, what stands below moves down.
 
-**PowerPoint to Word**
+**PowerPoint**
 
-- Every slide becomes one page that looks like the slide: its background behind, its text on top and ready to be edited. No words are lost, doubled or thrown together.
+- Change the text of slides and save the file as PowerPoint. Pictures, design and animations stay as they are.
 
-**Look and movement**
+**Merge, split and shrink**
 
-- What you read last waits at the bottom of the home screen, near your thumb.
-- Themes are chosen by small pictures of them.
-- Screens, bars and cards move more smoothly, and the side panel can be pushed away with a finger.
-- On a phone held sideways the scanner, the picture list and the Word editor use the space better.
+- Join PDFs, Word documents, presentations and pictures into one PDF, in the order you choose.
+- Split a PDF by pages or chapters, or make a smaller copy of it, for sending.
+
+**Highlights and notes**
+
+- One list of all that you marked and wrote. Save it as a Word document or as text.
 
 **Scanner**
 
-- "Like Word" has its own AI now, trained for hours: coloured letters come out black, coloured bands leave fewer grey blotches, thin letters break less often, and pages with a dark ground stay dark.
-- Making a PDF of several scanned pages could fail now and then. It no longer does.
+- You see, hear and feel that a photo was taken.
+- When a photo is dark, blurred or has no whole page in it, a small moving hint shows how to do better. It can be closed, or switched off for good.
+- The camera, the page view and the order of pages have a new, calmer look.
 
 **Safety**
 
-- FDP asks for one permission less. What is left: internet and installing, only for updates, and the camera, only for scanning.
-- If saving a document fails, the old one is put back. If unsaved changes cannot be kept safe, FDP says so.
-- Damaged files, even those made to do harm, can no longer keep the app busy without end.
-- Bookmarks stay on their pages when these move, even if the system closes the app before you save.
-- Scanned pages that could not be put into the PDF stay in the scanner instead of getting lost.
+- A document is never lost while it is being saved, even if the storage is full or the phone turns off: the old contents are offered again.
+- Unsaved work in PDFs is kept safe while you read and write, not only when you leave the app.
+- Every APK is inspected before it is signed: right app, right version, no new permissions. FDP still has three: internet and installing, only for updates, and the camera, only for scanning.
 
 **Also better**
 
-- Undo draws only the pages that changed, and long documents open and search faster.
-- A form field that is on several pages changes on all of them.
-- In the Word editor a picture no longer disappears when an equation was touched before, and holding a word next to a tab selects only that word.
-- Screen readers can move pages and pictures and name every colour.
+- PDF to Word keeps the different headers of odd and even pages, pictures of recognized scans, and hyphens and turned text.
+- Word: tracked changes print as they are shown, and changes in footnotes are saved.
+- Slides that are hidden in a presentation are not shown.
 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone

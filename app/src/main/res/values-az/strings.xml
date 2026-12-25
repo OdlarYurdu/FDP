@@ -2,7 +2,7 @@
 <resources>
     <string name="about">Haqqında</string>
     <string name="about_app">FDP haqqında</string>
-    <string name="about_text">Pulsuz və açıq mənbəli PDF və Word oxuyucusu və redaktoru. Hər şey cihazınızda baş verir: hesab, reklam və izləmə yoxdur.</string>
+    <string name="about_text">PDF, Word və PowerPoint üçün pulsuz və açıq mənbəli oxuyucu və redaktor. Kağızı skan edir, şəkillərdən PDF düzəldir. Hər şey cihazınızda baş verir: hesab, reklam və izləmə yoxdur.</string>
     <string name="add_pages">Səhifə əlavə et</string>
     <string name="add_pages_at">Yeni səhifələr %1$d nömrəsindən başlayacaq.</string>
     <string name="add_pictures">Şəkil əlavə et</string>

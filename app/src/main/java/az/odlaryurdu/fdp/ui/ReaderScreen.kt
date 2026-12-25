@@ -134,6 +134,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import az.odlaryurdu.fdp.AppModel
 import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
 import az.odlaryurdu.fdp.engine.SearchOptions
@@ -452,7 +453,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     }
     model.areaCopy?.let { AreaDialog(app, it) { model.areaCopy = null } }
     openLink?.let { uri ->
-        ConfirmDialog(stringResource(R.string.open_link), uri, stringResource(R.string.open), { openLink = null }) {
+        ConfirmDialog(stringResource(R.string.open_link), Names.honest(uri), stringResource(R.string.open), { openLink = null }) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.onFailure { model.say(R.string.msg_no_app) }
         }
     }

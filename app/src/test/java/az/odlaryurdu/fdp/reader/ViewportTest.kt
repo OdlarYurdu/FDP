@@ -213,6 +213,11 @@ class ViewportTest {
             assertTrue("$continuous $mode", v.toScreen(box, last).let { it.y0 >= 100f && it.y1 <= 800f })
             // What is in sight already does not move.
             assertEquals(v.ox to v.oy, v.offsetToReveal(1, last))
+            // All of the paragraph comes along when there is room for it.
+            val paragraph = PRect(60f, 700f, 500f, 815f)
+            v.moveTo(v.ox, v.oy - 600f)
+            v.offsetToReveal(1, last, paragraph).let { v.moveTo(it.first, it.second) }
+            assertTrue("$continuous $mode", v.toScreen(v.visibleBoxes().single { it.page == 1 }, paragraph).let { it.y0 >= 100f && it.y1 <= 800f })
             v.coverBy(0f)
             assertEquals("$continuous $mode", y, v.oy, 0.5f)
         }

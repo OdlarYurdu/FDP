@@ -3,7 +3,7 @@
     <string name="app_name" translatable="false">FDP</string>
     <string name="about">About</string>
     <string name="about_app">About FDP</string>
-    <string name="about_text">A free and open reader and editor for PDF and Word. Everything happens on your device: no account, no ads, no tracking.</string>
+    <string name="about_text">A free and open reader and editor for PDF, Word and PowerPoint. It scans paper and turns pictures into PDF too. Everything happens on your device: no account, no ads, no tracking.</string>
     <string name="add_pages">Add pages</string>
     <string name="add_pages_at">New pages will start at number %1$d.</string>
     <string name="add_pictures">Add pictures</string>

@@ -321,9 +321,10 @@ class UiTest {
         onMain { app.settings.colorMode = ColorMode.NORMAL }
 
         press(R.string.search)
-        find(By.clazz("android.widget.EditText")).text = "qüvvə"
+        find(By.clazz("android.widget.EditText")).text = "sürət"
         until("search results") { model.search.hits.size > 10 && !model.search.running }
         shot("07-search")
+        // Alone it stands there ten times, and three times as often inside of longer words.
         val everywhere = onMain { model.search.hits.size }
         click(By.text(s(R.string.search_word)))
         until("whole words") { model.search.options.wholeWord && !model.search.running && model.search.hits.size in 1 until everywhere }

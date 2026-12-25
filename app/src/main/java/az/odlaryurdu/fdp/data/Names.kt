@@ -24,6 +24,9 @@ object Names {
     private val PATH = Regex("""(?i)^([a-z]:[\\/]|\\\\|file:|https?:|/[^/ ]+/)""")
     private val ENCODED = Regex("%[0-9A-Fa-f]{2}")
 
+    /** The text without such signs. */
+    fun honest(text: String) = text.replace(UNSEEN, "")
+
     fun extension(name: String): String? = name.substringAfterLast('.', "").lowercase().takeIf { it in KNOWN }
 
     fun withoutExtension(name: String) = if (extension(name) != null) name.substringBeforeLast('.') else name
@@ -33,7 +36,7 @@ object Names {
 
     /** The name in good order, with [extension] when it has none of its own. */
     fun tidy(name: String, extension: String?): String {
-        val clean = name.replace(UNSEEN, "").trim()
+        val clean = honest(name).trim()
         val own = extension(clean)
         val base = withoutExtension(clean).trimEnd(' ', '.').ifEmpty { "FDP" }
         return when {

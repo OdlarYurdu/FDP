@@ -99,6 +99,9 @@ jobs:
             cp "$RUNNER_TEMP/built/app-$abi-release.apk" "$RUNNER_TEMP/apk/FDP-$VERSION-$abi.apk"
           done
 
+      - name: Look at what was built
+        run: .github/inspect.sh "$VERSION" "$RUNNER_TEMP"/apk/*.apk
+
       - name: Get the signing key
         env:
           KEY: ${{ secrets.FDP_SIGNING_KEY }}

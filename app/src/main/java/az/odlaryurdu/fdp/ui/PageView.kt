@@ -167,7 +167,7 @@ fun PageView(
     LaunchedEffect(model) {
         // What is being written stays in sight above the keyboard.
         snapshotFlow { model.textEdit?.takeIf { vp.cover > 0f }?.let { Triple(it.target.page, it.caretArea, vp.cover) } }.filterNotNull().distinctUntilChanged()
-            .collectLatest { (page, area) -> if (vp.isReady && page < model.pageCount) motion.reveal(page, area) }
+            .collectLatest { (page, area) -> if (vp.isReady && page < model.pageCount) motion.reveal(page, area, model.textEdit?.area ?: area) }
     }
 
     val gestures = remember(model) {
@@ -366,8 +366,8 @@ private class Motion(
         }
     }
 
-    fun reveal(page: Int, target: PRect) {
-        val (x, y) = vp.offsetToReveal(page, target)
+    fun reveal(page: Int, target: PRect, around: PRect) {
+        val (x, y) = vp.offsetToReveal(page, target, around)
         val fromX = vp.ox
         val fromY = vp.oy
         if (abs(x - fromX) < 1f && abs(y - fromY) < 1f) return

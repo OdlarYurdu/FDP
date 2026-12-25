@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.engine
 
+import az.odlaryurdu.fdp.data.Names
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Context
 import com.artifex.mupdf.fitz.Cookie
@@ -429,7 +430,7 @@ class PdfSession private constructor(
 
     fun attachments(): List<AttachmentInfo> = attachmentObjects().mapIndexed { i, spec ->
         val params = pdf!!.getFilespecParams(spec)
-        AttachmentInfo(i, params.filename.orEmpty().ifBlank { "file-${i + 1}" }, params.size)
+        AttachmentInfo(i, Names.honest(params.filename.orEmpty()).ifBlank { "file-${i + 1}" }, params.size)
     }
 
     fun attachmentBytes(key: Int): ByteArray =

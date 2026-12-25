@@ -2,6 +2,8 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.ClipData
 import android.graphics.Bitmap
+import android.net.Uri
+import java.io.IOException
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
@@ -64,7 +66,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -362,26 +363,21 @@ fun pdfDate(raw: String): String {
 @Composable
 fun AreaDialog(app: AppModel, image: Bitmap, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
     suspend fun file() = withContext(Dispatchers.IO) {
-        app.files.shareFile("fdp-area.png").also { f -> f.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        app.files.shareFile("fdp-area.png").also { f -> f.outputStream().use { if (!image.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("Not written") } }
     }
+    // The app's scope tells the user when it goes wrong.
+    fun send(to: suspend (Uri) -> Unit) = app.scope.launch { try { to(app.files.shareUri(file())) } finally { onDismiss() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.tool_area)) },
         text = { Image(image.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 360.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant)) },
         confirmButton = {
-            TextButton({
-                scope.launch {
-                    val uri = app.files.shareUri(file())
-                    clipboard.setClipEntry(ClipEntry(ClipData.newUri(context.contentResolver, "FDP", uri)))
-                    onDismiss()
-                }
-            }) { Text(stringResource(R.string.copy)) }
+            TextButton({ send { clipboard.setClipEntry(ClipEntry(ClipData.newUri(context.contentResolver, "FDP", it))) } }) { Text(stringResource(R.string.copy)) }
         },
         dismissButton = {
-            TextButton({ scope.launch { share(context, app.files.shareUri(file()), "image/png"); onDismiss() } }) { Text(stringResource(R.string.share)) }
+            TextButton({ send { share(context, it, "image/png") } }) { Text(stringResource(R.string.share)) }
         },
     )
 }
