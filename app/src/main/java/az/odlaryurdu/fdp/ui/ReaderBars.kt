@@ -95,6 +95,7 @@ import az.odlaryurdu.fdp.engine.style
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
+import az.odlaryurdu.fdp.reader.Viewport
 import az.odlaryurdu.fdp.web.FormulaDraft
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -103,7 +104,7 @@ import kotlinx.coroutines.launch
 
 /** Places the actions above [target] (px on screen), or below it when there is no room. */
 @Composable
-private fun BoxScope.Floating(target: () -> PRect?, content: @Composable () -> Unit) {
+private fun BoxScope.Floating(vp: Viewport, target: () -> PRect?, content: @Composable () -> Unit) {
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 600f)) }
     Surface(
@@ -116,7 +117,7 @@ private fun BoxScope.Floating(target: () -> PRect?, content: @Composable () -> U
                 val x = (target.centerX - p.width / 2).roundToInt().coerceIn(0, (constraints.maxWidth - p.width).coerceAtLeast(0))
                 val above = target.y0.roundToInt() - p.height - gap
                 val below = target.y1.roundToInt() + gap + 24.dp.roundToPx()
-                val top = BAR_HEIGHT.roundToPx() + 32.dp.roundToPx()
+                val top = vp.topInset.roundToInt() + 8.dp.roundToPx()
                 val limit = constraints.maxHeight - p.height - BAR_HEIGHT.roundToPx() * 2
                 p.place(x, if (above >= top) above.coerceAtMost(limit) else below.coerceIn(top, limit.coerceAtLeast(top)))
             }
@@ -139,7 +140,7 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val area = remember(s) { s.quads.map { it.bounds }.reduce(PRect::union) }
-    Floating({ vp.visibleBoxes().firstOrNull { it.page == s.page }?.let { vp.toScreen(it, area) } }) {
+    Floating(vp, { vp.visibleBoxes().firstOrNull { it.page == s.page }?.let { vp.toScreen(it, area) } }) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             if (model.canCopy) IconAction(Icons.Rounded.ContentCopy, R.string.copy) {
                 scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, s.text))) }
@@ -171,7 +172,7 @@ fun BoxScope.AnnotationActions(model: ReaderModel) {
     var styling by remember(a.id) { mutableStateOf(false) }
     var writing by remember(a.id) { mutableStateOf(false) }
     val canStyle = (a.kind != AnnotKind.STAMP || a.formula != null) && a.kind != AnnotKind.REDACT && a.kind != AnnotKind.FILE
-    Floating({ if (model.carried != null) null else vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
+    Floating(vp, { if (model.carried != null) null else vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
         Column(Modifier.widthIn(max = 360.dp)) {
             if (a.contents.isNotBlank() && a.kind != AnnotKind.FREE_TEXT && a.formula == null) {
                 Text(a.contents, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 8)

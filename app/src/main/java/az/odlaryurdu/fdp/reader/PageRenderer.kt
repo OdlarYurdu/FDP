@@ -158,6 +158,18 @@ class PageRenderer(
         failed.clear()
     }
 
+    /** Another document is on the screen. Only what is needed to show this one again at once stays in the memory. */
+    fun rest() {
+        val visible = plan.visible.mapTo(HashSet()) { it.page }
+        plan = Plan()
+        abort()
+        base.keys.filter { it !in visible }.forEach(base::remove)
+        detail.clear()
+        thumbs.evictAll()
+        failed.clear()
+        scope.launch(Engine.dispatcher) { scratch = null }
+    }
+
     suspend fun thumbnail(page: Int, width: Int, oled: Boolean = isOled()): ImageBitmap? {
         thumbs[thumbKey(page, oled)]?.let { return it }
         val request = ThumbRequest(page, width, oled, CompletableDeferred())

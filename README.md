@@ -13,11 +13,12 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 | | Oxumaq | Redaktə | Saxlamaq |
 |---|---|---|---|
 | **PDF** | bəli | çap mətni, qeydlər, səhifələr, formalar, düsturlar | PDF, Word, mətn |
-| **Word** (DOCX) | bəli | Word kimi, tam | DOCX, PDF |
+| **Word** (DOCX, DOC) | bəli | Word kimi, tam | DOCX, PDF |
 | **PowerPoint** (PPTX, PPSX) | bəli | slaydların mətni | PPTX, Word, PDF |
 
 **Oxumaq**
 - Fasiləsiz sürüşdürmə və ya kitab kimi vərəqləmə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
+- Eyni anda 5-ə qədər sənəd: yuxarıdakı + ilə açılır, adına toxunub birindən o birinə keçilir; hər biri öz səhifəsini və saxlanmamış dəyişikliklərini saxlayır
 - Mündəricat, miniatürlər, qeydlər, əlfəcinlər, qatlar, əlavə fayllar
 - Bütün sənəddə axtarış: “Hər yerdə” (sözün içində də) və ya “Tək söz”; istəyə görə böyük/kiçik hərf və diakritiksiz
 - Vurğulanan yerlərin və qeydlərin bir siyahısı; Word və ya mətn faylı kimi çıxarılır
@@ -25,8 +26,9 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Səsli oxu, təqdimat rejimi (ekranda çəkməklə), çap
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
 
-**Word (DOCX)**
+**Word (DOCX, DOC)**
 - DOCX fayllar PDF kimi, səhifə-səhifə oxunur
+- Köhnə Word faylları (DOC, Word 97–2003) da açılır; redaktə edəndə yeni DOCX yaranır, köhnə fayl dəyişmir
 - Word kimi redaktə: stillər, şrift ölçüsü, rəng, düzləndirmə, siyahılar, cədvəllər, şəkillər, keçidlər, tap və əvəz et; DOCX və ya PDF kimi saxlamaq
 - DOCX-in özü redaktə olunur, PDF-dən yenidən düzəldilmir: kolontitullar, şəkillər və stillər yerində qalır
 - PDF → Word: abzaslar, başlıqlar, siyahılar, cədvəllər, sütunlar, kolontitullar və şəkillər; PDF-in özü dəyişmir
@@ -64,7 +66,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 ## Məhdudiyyətlər
 
 - PDF → Word mətnin rahat redaktəsi üçündür: sətir və səhifə sonları bir qədər sürüşə, mürəkkəb səhifə quruluşu sadələşə bilər. Diaqram və düsturlar şəkil kimi keçir. Skan olunmuş sənəddə əvvəlcə mətn tanınmalıdır.
-- Təqdimat oxunanda animasiya, keçid və video oynadılmır (videonun ilk şəkli görünür), amma faylda qalır. Redaktədə yalnız mətn dəyişir: yeni slayd və şəkil əlavə olunmur, diaqram və SmartArt-ın yazısı dəyişmir; telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .doc və .ppt açılmır.
+- Təqdimat oxunanda animasiya, keçid və video oynadılmır (videonun ilk şəkli görünür), amma faylda qalır. Redaktədə yalnız mətn dəyişir: yeni slayd və şəkil əlavə olunmur, diaqram və SmartArt-ın yazısı dəyişmir; telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .ppt, Word 97-dən əvvəlki və parollu .doc açılmır.
 - Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; tanınan mətn onları axtarılan edir. Əlyazma, ərəb və kiril yazısı tanınmır.
@@ -146,7 +148,8 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 FDP ("PDF" backwards) is a free reader and editor of PDF, Word and PowerPoint documents for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani.
 
 - **PDF**: edits printed text live on the page and moves what stands below out of the way; find and replace; annotations with a list of all highlights and notes that can be saved as Word or text; formulas (integrals, sums, matrices and the other elements of LibreOffice Math); pages, forms, drawn signatures, real redaction; merging, splitting and shrinking.
-- **Word (DOCX)**: opens like a PDF and is edited like in Word. A PDF can be turned into a Word document with real paragraphs, lists and tables.
+- **Several documents at once**: up to five, each with its own page and unsaved changes.
+- **Word (DOCX, and DOC of Word 97 to 2003)**: opens like a PDF and is edited like in Word. An old DOC is never written over: editing makes a new DOCX. A PDF can be turned into a Word document with real paragraphs, lists and tables.
 - **PowerPoint (PPTX)**: read like a PDF, one slide per page. The text of slides can be changed and saved as PowerPoint, with pictures, design and animations untouched, and a presentation can become a Word document.
 - **Scanner**: its own camera with live edges, photos taken by themselves, bent pages made flat, black letters on white paper, hints when a photo is bad, and offline text recognition in languages with Latin letters. Hundreds of pictures become one PDF.
 - **Reading at night**: black paper with pictures in their own colours.

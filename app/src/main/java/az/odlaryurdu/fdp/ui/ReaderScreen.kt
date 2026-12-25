@@ -67,6 +67,7 @@ import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -127,6 +128,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -198,6 +200,10 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val marker = remember { MarkerPlace() }
     var settleFirst by remember { mutableStateOf(false) }
     var openLink by remember { mutableStateOf<String?>(null) }
+    var opening by rememberSaveable { mutableStateOf(false) }
+    val pickFile = rememberFilePicker(app)
+    val several = app.readers.size > 1
+    val tabs = if (several) TABS_HEIGHT else 0.dp
 
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
         if (to != null) model.save(to, model.saveAsProtection, model.afterSaveAs)
@@ -246,7 +252,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     }
 
     fun leave() {
-        if (model.isDirty) leaving = true else app.closeReader()
+        if (model.isDirty) leaving = true else app.close(model)
     }
 
     fun endModes() {
@@ -276,7 +282,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val sides = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.desk).windowInsetsPadding(sides)) {
         val wide = maxWidth >= 840.dp
-        val top = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + BAR_HEIGHT.toPx() }
+        val top = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + (BAR_HEIGHT + tabs).toPx() }
         val bottom = with(density) { WindowInsets.navigationBarsIgnoringVisibility.getBottom(this) + BAR_HEIGHT.toPx() }
         Row {
             AnimatedVisibility(wide && panel) {
@@ -291,7 +297,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                     onTapEmpty = { if (!annotating && !searching) chrome = !chrome },
                     marker = marker, onMarker = { overlay = Overlay.GO_TO },
                 )
-                PageMarker(model, showChrome, marker) { overlay = Overlay.GO_TO }
+                PageMarker(model, showChrome, marker, tabs) { overlay = Overlay.GO_TO }
                 SelectionBar(model, app.speech, onSearch = {
                     replacing = false
                     searching = true
@@ -306,10 +312,11 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 }
                 androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically(BAR_MOVE) { -it } + fadeIn(), slideOutVertically(BAR_MOVE) { -it } + fadeOut()) {
                     Panel(Modifier.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 720.dp)) {
-                        Swap(searching) { search ->
+                        Column {
+                            Swap(searching) { search ->
                             if (search) SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
                             else TopBar(
-                            model, onBack = ::leave, onSearch = { replacing = false; searching = true }, onSave = { save() },
+                            model, onBack = ::leave, onOpen = { opening = true }.takeUnless { several }, onSearch = { replacing = false; searching = true }, onSave = { save() },
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
@@ -323,6 +330,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                 }
                             },
                         )
+                            }
+                            if (several) DocumentTabs(app, model, onClose = ::leave) { opening = true }
+                            if (app.opening) LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -472,16 +482,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         )
     }
     if (settleFirst) UnsavedDialog({ settleFirst = false }, onDiscard = { editOffice { then -> model.discardChanges(); then() } }) { editOffice(::save) }
-    if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeReader) { save(app::closeReader) }
-    app.openNext?.let { next ->
-        fun go() {
-            app.openNext = null
-            app.closeReader()
-            app.open(next)
-        }
-        // Only giving up the other document may delete its copy; after saving or discarding it is opened.
-        UnsavedDialog({ app.openNext = null }, onDiscard = ::go, onCancel = app::stay) { save(::go) }
-    }
+    if (leaving) UnsavedDialog({ leaving = false }, onDiscard = { app.close(model) }) { save { app.close(model) } }
+    if (opening) OpenSheet(app, { opening = false }, pickFile)
 }
 
 private class PdfSearching(private val model: ReaderModel) : Searching {
@@ -551,7 +553,7 @@ private val BAR_MOVE = tween<IntOffset>(260, easing = FastOutSlowInEasing)
 private enum class FileAction { SAVE_AS, SHARE, PRINT, WORD, TEXT, IMAGE, PASSWORD, INFO }
 
 @Composable
-private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit, onSave: () -> Unit, onMenu: (FileAction) -> Unit) {
+private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?, onSearch: () -> Unit, onSave: () -> Unit, onMenu: (FileAction) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.heightIn(min = PANEL_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
@@ -566,6 +568,9 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit,
         }
         if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
         IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
+        // With changes there are more buttons, and a small phone has no room for all of them.
+        val inMenu = onOpen != null && (model.isDirty || model.canUndo || model.canRedo) && LocalConfiguration.current.screenWidthDp < 380
+        if (onOpen != null && !inMenu) IconAction(Icons.Rounded.Add, R.string.open_another, onClick = onOpen)
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
             DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp)) {
@@ -573,6 +578,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onSearch: () -> Unit,
                 @Composable
                 fun item(label: Int, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
                     DropdownMenuItem({ Text(stringResource(label)) }, { menu = false; onClick() }, leadingIcon = { Icon(icon, null) }, enabled = enabled)
+                if (inMenu) item(R.string.open_another, Icons.Rounded.Add) { onOpen() }
                 item(if (marked) R.string.bookmark_remove else R.string.bookmark_add, if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder) { model.toggleBookmark(model.currentPage) }
                 HorizontalDivider()
                 if (model.isPdf) item(if (model.word != null) R.string.word_save_pdf else R.string.save_as, Icons.Rounded.SaveAs) { onMenu(FileAction.SAVE_AS) }
@@ -629,18 +635,18 @@ private fun ModeHint(tool: Tool, onDone: () -> Unit) {
 
 /** Page number that doubles as a handle for fast scrolling. */
 @Composable
-private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: MarkerPlace, onClick: () -> Unit) {
+private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: MarkerPlace, tabs: Dp, onClick: () -> Unit) {
     val vp = model.viewport
     if (model.pageCount < 2 || !vp.isReady) return
     val density = LocalDensity.current
     val name = stringResource(R.string.go_to)
-    val track = with(density) { vp.height - (BAR_HEIGHT * 2 + 130.dp).toPx() }
+    val track = with(density) { vp.height - (BAR_HEIGHT * 2 + tabs + 130.dp).toPx() }
     if (track <= 0) return
     AnimatedVisibility(visible, Modifier.align(Alignment.TopEnd), fadeIn(), fadeOut()) {
         DisposableEffect(place) { onDispose { place.bounds = null } }
         // Without a touch handler of its own: see MarkerPlace.
         Box(
-            Modifier.statusBarsPadding().padding(top = BAR_HEIGHT + 12.dp).offset { IntOffset(0, (track * vp.progress).toInt()) }
+            Modifier.statusBarsPadding().padding(top = BAR_HEIGHT + tabs + 12.dp).offset { IntOffset(0, (track * vp.progress).toInt()) }
                 .onGloballyPositioned {
                     place.bounds = it.boundsInRoot()
                     place.track = track

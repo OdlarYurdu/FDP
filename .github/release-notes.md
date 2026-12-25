@@ -1,6 +1,17 @@
 A free reader and editor of PDF, Word and PowerPoint documents for Android 12 and newer. No account, no ads, no tracking: documents stay on the phone.
 
 ## What's new
+**Several documents at once**
+
+- The + above the page opens another PDF, Word document or presentation from your list or from the phone, and a tap on its name goes there and back.
+- Up to five documents stay open, each with its own page and its own unsaved changes. A document from another app opens beside them.
+
+**Old Word documents**
+
+- Files of Word 97 to 2003 (.doc) open like any other document: text, tables, lists, headers, pictures, shapes and equations.
+- Editing one makes a new .docx; the old file stays as it is.
+- Drawings of Windows (WMF and EMF) in Word documents are shown with all their parts.
+
 **Changing the text of a PDF**
 
 - The frame goes around the whole paragraph, not only around the lines that were written anew.

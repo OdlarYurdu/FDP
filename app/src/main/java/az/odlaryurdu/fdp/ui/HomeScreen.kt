@@ -130,16 +130,23 @@ val OPEN_TYPES = arrayOf(
     "application/vnd.ms-xpsdocument", "application/x-fictionbook+xml", "application/x-mobipocket-ebook", "application/octet-stream",
 )
 
+/** Lets the user choose a file on the phone or in a cloud, which then opens. */
+@Composable
+fun rememberFilePicker(app: AppModel): () -> Unit {
+    val open = rememberLauncherForActivityResult(object : ActivityResultContracts.OpenDocument() {
+        override fun createIntent(context: android.content.Context, input: Array<String>) =
+            super.createIntent(context, input).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    }) { it?.let(app::open) }
+    return { open.launch(OPEN_TYPES) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(app: AppModel) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<LibraryEntry?>(null) }
-    val open = rememberLauncherForActivityResult(object : ActivityResultContracts.OpenDocument() {
-        override fun createIntent(context: android.content.Context, input: Array<String>) =
-            super.createIntent(context, input).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-    }) { it?.let(app::open) }
+    val open = rememberFilePicker(app)
     val newTitle = stringResource(R.string.new_document) + ".pdf"
     var adding by rememberSaveable { mutableStateOf(false) }
     val pictures = rememberPicturePickers(app::addPictures)
@@ -203,7 +210,7 @@ fun HomeScreen(app: AppModel) {
             }
         },
         floatingActionButton = {
-            if (!selecting) ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, { open.launch(OPEN_TYPES) }, expanded = atTop)
+            if (!selecting) ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, open, expanded = atTop)
         },
     ) { padding ->
         val whole: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
@@ -314,7 +321,7 @@ private fun Welcome() = Column(Modifier.fillMaxWidth().padding(top = 72.dp, star
 private val shownThumbs = LruCache<String, ImageBitmap>(40)
 
 @Composable
-private fun Thumbnail(app: AppModel, e: LibraryEntry, modifier: Modifier) {
+fun Thumbnail(app: AppModel, e: LibraryEntry, modifier: Modifier) {
     val shown = "${e.uri} ${e.openedAt}"
     // The first card of the list stays while its document changes, and must not go on showing the picture of the one before.
     val thumb by key(e.uri) {

@@ -6,8 +6,8 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Copies of unsaved work, for when the system ends the app. The document in the reader and the one in the Word
- * editor each have a place of their own, and what is found at the next start is moved out of the way of both: it
+ * Copies of unsaved work, for when the system ends the app. Every document in the reader and the one in the Word
+ * editor have a place of their own, and what is found at the next start is moved out of the way of all of them: it
  * stays until the user has decided about it.
  */
 class Recovery(private val folder: File) {
@@ -22,8 +22,8 @@ class Recovery(private val folder: File) {
     }
 
     /** The copy of the document that is open in one place. */
-    inner class Slot(extension: String) {
-        val file = File(folder, "document.$extension")
+    inner class Slot(name: String) {
+        val file = File(folder, name)
 
         /** Call before the copy is written: a copy without a description has lost its name and place. */
         fun describe(uri: String, title: String, protected: Boolean = false, bookmarks: List<Bookmark>? = null) {
@@ -64,9 +64,13 @@ class Recovery(private val folder: File) {
     }
 
     private val aside = File(folder, "found")
-    val reader = Slot("pdf")
-    val word = Slot(WORD)
-    val slides = Slot(SLIDES)
+    val reader = Slot("document.pdf")
+    val word = Slot("document.$WORD")
+    val slides = Slot("document.$SLIDES")
+
+    /** A place for one more document in the reader, beside those that are [taken]. */
+    fun place(taken: Collection<Slot>): Slot =
+        if (reader !in taken) reader else generateSequence(2) { it + 1 }.map { "document-$it.pdf" }.first { name -> taken.none { it.file.name == name } }.let(::Slot)
 
     init {
         folder.mkdirs()
@@ -82,7 +86,7 @@ class Recovery(private val folder: File) {
 
     /** What earlier runs left behind. Call once, before anything is opened. */
     fun find(): List<Found> {
-        for (slot in listOf(reader, word, slides)) runCatching { slot.release() }
+        for (file in folder.listFiles().orEmpty()) if (COPY.matches(file.name)) runCatching { Slot(file.name).release() }
         File(folder, "info.json").delete()
         // The editor opens on top of the reader, so its document comes last.
         return aside.listFiles().orEmpty().filter { it.extension in setOf("pdf", WORD, SLIDES) }.map(::read).sortedBy { it.isOffice }
@@ -114,5 +118,6 @@ class Recovery(private val folder: File) {
     private companion object {
         const val WORD = "docx"
         const val SLIDES = "pptx"
+        val COPY = Regex("""document(-\d+)?\.(pdf|docx|pptx)""")
     }
 }

@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -95,8 +96,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val fonts = BundledFonts(app)
 
     var screen by mutableStateOf(Screen.HOME)
+    /** All open documents, in the order of their names above the page. */
+    val readers = mutableStateListOf<ReaderModel>()
+    /** The one of them that is on the screen. */
     var reader by mutableStateOf<ReaderModel?>(null)
         private set
+    /** @property slot where its unsaved work is kept safe */
+    private class Place(val slot: Recovery.Slot) {
+        var shownAt = 0L
+        /** The editor has written the file anew since it was read. */
+        var isOutdated = false
+    }
+    private val places = HashMap<ReaderModel, Place>()
     /** The document in the Word editor. The one it was made from stays open behind it. */
     var word by mutableStateOf<WordModel?>(null)
         private set
@@ -109,7 +120,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
     /** Unsaved work from a run that the system ended, as soon as there is a place to open it. */
     val recovered: Recovery.Found?
-        get() = if (opening || editor != null) null else found.firstOrNull { it.isOffice || reader?.isDirty != true }
+        get() = if (opening || editor != null) null else found.firstOrNull { f -> f.isOffice || readers.none { it.isDirty && it.uri.toString() == f.uri } }
 
     val updates = Updates(app, scope, settings, messages) { storeUnsaved() }
 
@@ -129,7 +140,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Documents ----------------------------------------------------------------------------
 
-    /** Waits for the user to decide about unsaved changes in the current document. */
+    /** Waits for the user to decide about unsaved changes in the editor. */
     var openNext by mutableStateOf<Uri?>(null)
 
     /** Names that came along with documents, see [open]. */
@@ -142,7 +153,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var waiting: Job? = null
 
     /** Closing the document now would end work on it that takes long, like the recognition of its text. */
-    private fun isBusy() = reader?.busy != null || editor?.busy != null
+    private fun isBusy() = readers.any { it.busy != null } || editor?.busy != null
+
+    private fun readerOf(uri: Uri) = readers.firstOrNull { it.uri == uri }
 
     /** @param hint what the app that sends the document calls it, for when the document itself has no name */
     fun open(source: Uri, hint: String? = null) {
@@ -164,8 +177,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (hasUnsaved()) {
+        if (editor?.isDirty == true) {
             openNext = source
+            return
+        }
+        // Reading it anew would end the changes in it.
+        readerOf(source)?.takeIf { it.isDirty }?.let {
+            closeEditor(reopen = false)
+            return switchTo(it)
+        }
+        if (readerOf(source) == null && readers.size >= MOST_OPEN && leastUsed() == null) {
+            messages.trySend(Message(R.string.msg_too_many_open, MOST_OPEN))
             return
         }
         opening = true
@@ -178,9 +200,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // Getting and converting the file can take long, and meanwhile one can go on writing in the open one.
                 suspend fun later(): Boolean {
                     snapshotFlow { isBusy() }.first { !it }
-                    if (!hasUnsaved()) {
+                    if (editor?.isDirty != true) {
                         closeEditor(reopen = false)
-                        return false
+                        val changed = readerOf(opened.uri)?.takeIf { it.isDirty } ?: return false
+                        work.delete()
+                        switchTo(changed)
+                        return true
                     }
                     work.delete()
                     openNext = opened.uri
@@ -206,7 +231,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     // Only the editor can ask for the password of a Word document.
                     withContext(Dispatchers.IO) { WordFile.isEncrypted(work, opened.title) } -> {
                         if (later()) return@launch
-                        closeReader()
                         library.update(opened.uri.toString(), opened.title) { it.copy(openedAt = System.currentTimeMillis()) }
                         editWord(opened.uri, opened.title, work, unsaved = false, protected = true)
                     }
@@ -257,7 +281,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * in the app then; without one the number stays.
      */
     private suspend fun named(opened: DocumentFiles.Opened): DocumentFiles.Opened {
-        if (!files.isOwn(opened.uri) || reader?.uri == opened.uri || editor?.uri == opened.uri || library[opened.uri.toString()]?.named == true) return opened
+        if (!files.isOwn(opened.uri) || readerOf(opened.uri) != null || editor?.uri == opened.uri || library[opened.uri.toString()]?.named == true) return opened
         val kind = Names.extension(opened.title)
         val title = when {
             !opened.nameless || opened.better != null -> null
@@ -274,7 +298,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Gives a document that lives in the app another name. */
     fun rename(entry: LibraryEntry, name: String) {
         val uri = entry.uri.toUri()
-        if (opening || reader?.uri == uri || editor?.uri == uri) return
+        if (opening || readerOf(uri) != null || editor?.uri == uri) return
         scope.launch {
             val title = Names.tidy(name, null).let { if (Names.extension(it) == Names.extension(entry.title)) it else "$it.${entry.title.substringAfterLast('.')}" }
             val to = withContext(Dispatchers.IO) { files.rename(uri, title) }
@@ -291,34 +315,85 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         openNext = null
     }
 
-    /** Restored work whose password has not been given yet is not lost when something else opens. */
-    private fun hasUnsaved() = editor?.isDirty == true || reader?.let { it.isDirty && it.phase == ReaderModel.Phase.Ready } == true
-
+    /** Shows one more document. If it is open already, this takes the place of what was read before. */
     private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false, bookmarks: List<Bookmark>? = null) {
-        closeReader()
-        reader = ReaderModel(uri, title, work, word, isSlides, unsaved, bookmarks, scope, settings, library, files, fonts, messages, recovery.reader::forget)
-        screen = Screen.READER
-        val shown = reader
+        val old = readerOf(uri)
+        val at = if (old != null) readers.indexOf(old).also { end(old) } else {
+            while (readers.size >= MOST_OPEN) {
+                val one = leastUsed() ?: break
+                messages.trySend(Message(R.string.msg_closed_for_room, one.title, MOST_OPEN))
+                end(one)
+            }
+            readers.size
+        }
+        val place = Place(recovery.place(places.values.map { it.slot }))
+        val new = ReaderModel(uri, title, work, word, isSlides, unsaved, bookmarks, scope, settings, library, files, fonts, messages) { place.slot.forget(); overwritten(place) }
+        readers.add(at, new)
+        places[new] = place
+        bringUp(new)
         scope.launch {
             while (true) {
                 delay(5000)
-                if (shown == null || shown !== reader) break
-                if (shown.wantsKeeping()) withContext(NonCancellable) { storeReader() }
+                if (new !in readers) break
+                if (new.wantsKeeping()) withContext(NonCancellable) { storeReader(new) }
             }
         }
         // Documents that exist only in the app leave the list only when the user deletes them.
-        library.trim { files.isOwn(it.uri.toUri()) }.forEach { files.forget(it.uri.toUri()) }
+        library.trim { files.isOwn(it.uri.toUri()) || readerOf(it.uri.toUri()) != null }.forEach { files.forget(it.uri.toUri()) }
     }
 
+    /** The open document that has been out of sight longest and can be closed without asking anybody. */
+    private fun leastUsed() = readers.filter { it !== reader && !it.isDirty && it.busy == null }.minByOrNull { places.getValue(it).shownAt }
+
+    private fun bringUp(doc: ReaderModel) {
+        speech.stop()
+        reader?.takeIf { it !== doc }?.rest()
+        reader = doc
+        places.getValue(doc).shownAt = SystemClock.elapsedRealtime()
+        screen = Screen.READER
+        doc.wake()
+    }
+
+    /** Goes to another open document. */
+    fun switchTo(doc: ReaderModel) {
+        if (doc in readers && !(doc === reader && screen == Screen.READER) && !isBusy()) goTo(doc)
+    }
+
+    private fun goTo(doc: ReaderModel) {
+        bringUp(doc)
+        if (places.getValue(doc).isOutdated && !doc.isDirty) open(doc.uri)
+    }
+
+    /** Closes the document on the screen. The one beside it comes in its place. */
     fun closeReader() {
         val old = reader ?: return
+        val at = readers.indexOf(old)
         speech.stop()
+        end(old)
+        val next = readers.getOrNull(at) ?: readers.lastOrNull()
+        if (next != null && screen == Screen.READER) goTo(next) else {
+            reader = next
+            if (screen == Screen.READER) screen = Screen.HOME
+        }
+    }
+
+    /** Closes [doc], which may have left the screen while it was being saved. */
+    fun close(doc: ReaderModel) = if (doc === reader) closeReader() else if (doc in readers) end(doc) else Unit
+
+    /** The document of [by] has been saved. Where it went, another open document may have been. */
+    private fun overwritten(by: Place) {
+        val doc = readers.firstOrNull { places[it] === by } ?: return
+        readers.filter { it !== doc && it.uri == doc.uri && !it.isDirty }.forEach(::end)
+    }
+
+    private fun end(old: ReaderModel) {
         old.close()
-        reader = null
+        readers -= old
+        if (reader === old) reader = null
+        val slot = places.remove(old)?.slot ?: return
         // Restored work that could not be opened, like without its password, is offered again.
-        if (old.isDirty && old.phase != ReaderModel.Phase.Ready) recovery.reader.release()?.let(found::add) else recovery.reader.forget()
+        if (old.isDirty && old.phase != ReaderModel.Phase.Ready) slot.release()?.let(found::add) else slot.forget()
         if (!old.isDirty && old.phase != ReaderModel.Phase.Ready && isStray(old.uri)) files.forget(old.uri)
-        if (screen == Screen.READER) screen = Screen.HOME
     }
 
     // ---- Word documents -----------------------------------------------------------------------
@@ -400,8 +475,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         recovery.word.forget()
         recovery.slides.forget()
         screen = if (reader != null) Screen.READER else Screen.HOME
-        // Unsaved marks in the document behind would be lost; it then stays open instead.
-        if (reopen && saved != null && reader?.isDirty != true) open(saved)
+        if (saved == null) return
+        readerOf(saved)?.let { places.getValue(it).isOutdated = true }
+        // Marks that are not saved keep the document open that they are in.
+        if (reopen) open(saved)
     }
 
     fun createWord(title: String) {
@@ -496,7 +573,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // In the list from now on: closing it before it is on the screen must not take it for a leftover.
                 library.update(own.toUri().toString(), own.name)
                 // Something else may have been opened from another app meanwhile.
-                if (opening || hasUnsaved()) work?.delete() else show(own.toUri(), own.name, checkNotNull(work), unsaved = false)
+                if (opening || editor != null) work?.delete() else show(own.toUri(), own.name, checkNotNull(work), unsaved = false)
                 done()
                 if (placed.size < items.size) messages.trySend(Message(R.string.msg_pictures_left_out, items.size - placed.size))
             } catch (e: IOException) {
@@ -547,7 +624,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { file.copyTo(work) }
                 library.update(file.toUri().toString(), file.name)
                 own = null
-                if (opening || hasUnsaved()) work.delete() else show(file.toUri(), file.name, work, unsaved = false)
+                if (opening || editor != null) work.delete() else show(file.toUri(), file.name, work, unsaved = false)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 messages.trySend(Message.of(e))
@@ -584,12 +661,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Shows the list of pictures with [uris] added to it. */
     fun addPictures(uris: List<Uri>) {
         if (uris.isEmpty() || making != null || opening) return
-        if (hasUnsaved()) {
+        if (editor?.isDirty == true || readers.any { it.isDirty }) {
             messages.trySend(Message(R.string.msg_save_first))
             return
         }
         closeEditor(reopen = false)
-        closeReader()
+        speech.stop()
+        readers.toList().forEach(::end)
         val new = pictures.add(uris)
         screen = Screen.PICTURES
         scope.launch {
@@ -710,9 +788,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Returns false when unsaved work could not be kept. */
     private suspend fun storeUnsaved(): Boolean {
         reader?.remember()
-        // Marks on a PDF can wait behind its Word copy, so both are kept.
-        val kept = storeEditor()
-        return storeReader() && kept
+        // Marks on a PDF can wait behind its Word copy or another document, so all are kept.
+        var kept = storeEditor()
+        for (doc in readers.toList()) kept = storeReader(doc) && kept
+        return kept
     }
 
     /** The copies are written one after the other: two at once would write into the same file. */
@@ -726,22 +805,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         store(slot, { slot.describe(e.uri?.toString().orEmpty(), e.title, e.protected) }, e::snapshot) { e === editor && e.isDirty }
     }
 
-    private suspend fun storeReader(): Boolean = storing.withLock {
-        val doc = reader ?: return true
+    private suspend fun storeReader(doc: ReaderModel): Boolean = storing.withLock {
+        val slot = places[doc]?.slot ?: return true
         // Restored work that waits for its password still has its copy.
         if (doc.phase != ReaderModel.Phase.Ready) return true
         if (!doc.isDirty) {
             // Changes that have been undone must not be offered again.
-            recovery.reader.forget()
+            slot.forget()
             return true
         }
         // Marks on a Word document are kept in a PDF, which must never be written over it.
         val asPdf = doc.word != null
         store(
-            recovery.reader,
-            { if (asPdf) recovery.reader.describe("", doc.title.substringBeforeLast('.') + ".pdf") else recovery.reader.describe(doc.uri.toString(), doc.title, bookmarks = doc.movedBookmarks) },
+            slot,
+            { if (asPdf) slot.describe("", doc.title.substringBeforeLast('.') + ".pdf") else slot.describe(doc.uri.toString(), doc.title, bookmarks = doc.movedBookmarks) },
             doc::snapshot,
-        ) { doc === reader && doc.isDirty }
+        ) { doc in readers && doc.isDirty }
     }
 
     private suspend fun store(slot: Recovery.Slot, describe: () -> Unit, copy: suspend (File) -> Boolean, wanted: () -> Boolean): Boolean {
@@ -772,7 +851,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     recovery.slides.adopt(r)
                 } else if (uri != null) {
                     show(uri, r.title, work, unsaved = true, bookmarks = r.bookmarks)
-                    recovery.reader.adopt(r)
+                    val slot = places[reader]?.slot
+                    // A copy of another document that is still being written may have had this place before.
+                    storing.withLock { slot?.adopt(r) }
                 } else {
                     // Without a place of its own it gets one in the app.
                     val own = withContext(Dispatchers.IO) { files.newOwnFile(r.title).also { work.copyTo(it) } }
@@ -794,9 +875,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         editor?.close()
-        reader?.close()
+        readers.forEach(ReaderModel::close)
         speech.shutdown()
         updates.close()
+    }
+
+    companion object {
+        /** So many documents can be open at the same time: enough to compare, and few enough for the memory of small phones. */
+        const val MOST_OPEN = 5
     }
 }
 

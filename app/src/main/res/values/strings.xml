@@ -13,6 +13,7 @@
     <string name="align_right">Right</string>
     <string name="all_pages">All pages</string>
     <string name="allow_camera">Allow camera</string>
+    <string name="already_open">Already open</string>
     <string name="annotation">Annotation</string>
     <string name="appearance">Appearance</string>
     <string name="apply">Apply</string>
@@ -53,8 +54,11 @@
     <string name="camera_tips">Tips for better photos</string>
     <string name="camera_why">FDP needs the camera to scan. It is used only on this screen, and the pictures never leave your phone.</string>
     <string name="cancel">Cancel</string>
+    <string name="choose_file">Choose a file</string>
+    <string name="choose_file_hint">From the phone or the cloud</string>
     <string name="clear">Clear</string>
     <string name="close">Close</string>
+    <string name="close_document">Close %1$s</string>
     <string name="collapse">Collapse</string>
     <string name="color_black">Black</string>
     <string name="color_blue">Blue</string>
@@ -217,6 +221,7 @@
     <string name="msg_already_text">These pages already have text</string>
     <string name="msg_bad_image">This image cannot be read</string>
     <string name="msg_cannot_open">Cannot open the file: %1$s</string>
+    <string name="msg_closed_for_room">“%1$s” was closed: up to %2$d documents can be open</string>
     <string name="msg_failed">It did not work: %1$s</string>
     <string name="msg_flattened">Annotations are now part of the pages</string>
     <string name="msg_link_blocked">This link does not lead to the web, so it was not opened</string>
@@ -248,6 +253,7 @@
     <string name="msg_scan_needs_ocr">This page is a picture. Run “Recognize text” to search and copy it.</string>
     <string name="msg_small_already">This document is already as small as it can be</string>
     <string name="msg_too_large">This is too large for the memory of the phone</string>
+    <string name="msg_too_many_open">Up to %1$d documents can be open. Save and close one first.</string>
     <string name="msg_up_to_date">You have the latest version</string>
     <string name="msg_update_failed">The update failed: %1$s</string>
     <string name="msg_update_unreachable">Could not check for updates. Is there an internet connection?</string>
@@ -266,6 +272,7 @@
     <string name="ok">OK</string>
     <string name="opacity">Opacity</string>
     <string name="open">Open</string>
+    <string name="open_another">Open another document</string>
     <string name="open_file">Open</string>
     <string name="open_link">Open this link?</string>
     <string name="open_settings">Open settings</string>

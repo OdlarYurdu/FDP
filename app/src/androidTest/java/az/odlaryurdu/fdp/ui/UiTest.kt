@@ -61,6 +61,7 @@ import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.SlidesModel
 import az.odlaryurdu.fdp.word.WordFile
@@ -120,7 +121,7 @@ class UiTest {
     }
 
     @After fun discardAndLeave() {
-        if (::app.isInitialized) onMain { app.closeReader() }
+        if (::app.isInitialized) onMain { while (app.reader != null) app.closeReader() }
         leave()
     }
 
@@ -787,6 +788,66 @@ class UiTest {
         assertTrue(name != kept.list()!!.single())
         assertEquals(1, onMain { model.pageCount })
         assertNotNull(onMain { model.word })
+    }
+
+    /** What Word wrote before 2007 is read like any other document, and never written over. */
+    @Test fun readsOldWordDocuments() {
+        val old = demoFile("hesabat.doc")
+        open(old, "Köhnə.doc", OLD_WORD_TYPE)
+        shot("04-old-word")
+        assertTrue(onMain { model.title.startsWith("Köhnə") && model.title.endsWith(".doc") && model.pageCount > 1 })
+        assertTrue("Uçuş idarəetmə sistemləri" in runBlocking { model.plainText(0) })
+        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        assertTrue(shared.name.endsWith(".doc") && shared.readBytes().contentEquals(old.readBytes()))
+        tap(R.string.bar_edit_text)
+        until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        assertNull(onMain { app.word!!.uri })
+        assertTrue(onMain { app.word!!.title.endsWith(".docx") })
+        shot("04-old-word-edited")
+        onMain { app.closeEditor(reopen = false) }
+        until("reader") { app.screen == Screen.READER }
+    }
+
+    /** Several documents are open at once, and each keeps its place and its changes while another is read. */
+    @Test fun goesFromOneOpenDocumentToAnother() {
+        open(demoFile(), "Mühazirə.pdf")
+        goTo(4)
+        val first = onMain { model }
+        val second = store(demoFile("hesabat.docx"), "Hesabat işi.docx", DOCX_TYPE)
+        onMain { app.library.update(second.toString(), "Hesabat işi.docx") }
+        press(R.string.open_another)
+        shot("05-open-another")
+        click(By.text("Hesabat işi.docx"))
+        until("the second document", SLOW) { app.reader !== first && app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        assertEquals(2, onMain { app.readers.size })
+        note("İkinci")
+        shot("05-two-documents")
+        click(By.textStartsWith("Mühazirə"))
+        until("the first document") { app.reader === first }
+        until("its page") { first.viewport.isReady && first.currentPage == 4 && first.renderer.base[4] != null }
+        shot("05-first-again")
+        note("Birinci")
+        // The work on both is kept when the app is left.
+        onMain { app.onBackground() }
+        until("copies") { listOf("document.pdf", "document-2.pdf").all { File(target.filesDir, "recovery/$it").exists() } }
+        // Documents without changes make room for others, and only those.
+        for (n in 1..5) {
+            val next = store(demoFile("formula.pdf"), "Əlavə $n.pdf", "application/pdf")
+            onMain { app.open(next) }
+            until("document $n", SLOW) { app.reader?.let { it.uri == next && it.phase == ReaderModel.Phase.Ready } == true }
+        }
+        assertEquals(AppModel.MOST_OPEN, onMain { app.readers.size })
+        assertTrue(onMain { first in app.readers && app.readers.any { it.uri == second } && app.readers.none { it.title.startsWith("Əlavə 1") } })
+        shot("05-many-documents")
+        onMain { app.switchTo(first) }
+        click(By.descStartsWith(s(R.string.close_document, "Mühazirə")))
+        find(By.text(s(R.string.unsaved_title)))
+        tap(R.string.discard)
+        until("closed") { first !in app.readers && app.screen == Screen.READER }
+        assertEquals(1, runBlocking { app.readers.first { it.uri == second }.notesOf(0).size })
+        assertFalse(File(target.filesDir, "recovery/document.pdf").exists())
+        while (onMain { app.reader != null }) onMain { app.closeReader() }
+        assertEquals(Screen.HOME, onMain { app.screen })
     }
 
     /** Scrolling must never show empty paper, however fast it goes. */

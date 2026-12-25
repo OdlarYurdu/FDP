@@ -12,6 +12,7 @@
     <string name="align_right">Sağa</string>
     <string name="all_pages">Bütün səhifələr</string>
     <string name="allow_camera">Kameraya icazə ver</string>
+    <string name="already_open">Artıq açıqdır</string>
     <string name="annotation">Qeyd</string>
     <string name="appearance">Görünüş</string>
     <string name="apply">Tətbiq et</string>
@@ -52,8 +53,11 @@
     <string name="camera_tips">Yaxşı şəkil üçün məsləhətlər</string>
     <string name="camera_why">Skan üçün FDP-yə kamera lazımdır. Kamera yalnız bu ekranda işləyir, şəkillər telefonunuzdan çıxmır.</string>
     <string name="cancel">Ləğv et</string>
+    <string name="choose_file">Fayl seç</string>
+    <string name="choose_file_hint">Telefondan və ya buluddan</string>
     <string name="clear">Təmizlə</string>
     <string name="close">Bağla</string>
+    <string name="close_document">Bağla: %1$s</string>
     <string name="collapse">Yığ</string>
     <string name="color_black">Qara</string>
     <string name="color_blue">Mavi</string>
@@ -216,6 +220,7 @@
     <string name="msg_already_text">Bu səhifələrdə artıq mətn var</string>
     <string name="msg_bad_image">Bu şəkil oxunmur</string>
     <string name="msg_cannot_open">Fayl açılmadı: %1$s</string>
+    <string name="msg_closed_for_room">“%1$s” bağlandı: ən çoxu %2$d sənəd açıq qala bilər</string>
     <string name="msg_failed">Alınmadı: %1$s</string>
     <string name="msg_flattened">Qeydlər artıq səhifənin hissəsidir</string>
     <string name="msg_link_blocked">Bu keçid internet ünvanı deyil, ona görə açılmadı</string>
@@ -247,6 +252,7 @@
     <string name="msg_scan_needs_ocr">Bu səhifə şəkildir. Axtarış və kopyalama üçün “Mətni tanı” alətini işə salın.</string>
     <string name="msg_small_already">Bu sənəd onsuz da ən kiçik ölçüdədir</string>
     <string name="msg_too_large">Bu, telefonun yaddaşı üçün çox böyükdür</string>
+    <string name="msg_too_many_open">Ən çoxu %1$d sənəd açıq qala bilər. Əvvəlcə birini saxlayıb bağlayın.</string>
     <string name="msg_up_to_date">Sizdə ən son versiyadır</string>
     <string name="msg_update_failed">Yenilənmə alınmadı: %1$s</string>
     <string name="msg_update_unreachable">Yeni versiyanı yoxlamaq alınmadı. İnternet varmı?</string>
@@ -265,6 +271,7 @@
     <string name="ok">OK</string>
     <string name="opacity">Qeyri-şəffaflıq</string>
     <string name="open">Aç</string>
+    <string name="open_another">Başqa sənəd aç</string>
     <string name="open_file">Aç</string>
     <string name="open_link">Bu keçid açılsın?</string>
     <string name="open_settings">Ayarları aç</string>

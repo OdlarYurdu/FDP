@@ -452,6 +452,20 @@ class ReaderModel(
         }
     }
 
+    /** Another document takes the place of this one on the screen. */
+    fun rest() {
+        remember()
+        finishText()
+        choose(Tool.VIEW)
+        endSearch()
+        renderer.rest()
+    }
+
+    /** Back on the screen. How pages are laid out may have been changed in another document. */
+    fun wake() {
+        if (phase == Phase.Ready && arranged != null && arranged != arrangement()) relayout()
+    }
+
     fun close() {
         remember()
         renderer.clear()
@@ -507,8 +521,12 @@ class ReaderModel(
         if (page !in printed) printed[page] = engine { runCatching { contentBounds(page) }.getOrElse { sizes.getOrNull(page) } }
     }
 
+    private fun arrangement() = listOf(settings.flow, settings.rtl, settings.continuous, settings.trimMargins)
+    private var arranged: List<Any>? = null
+
     private fun arrange(newCrops: List<PRect>, at: ReadingPosition?) {
         crops = newCrops
+        arranged = arrangement()
         val layout = DocLayout(crops, settings.flow, settings.rtl)
         val same = viewport.isReady && viewport.layout.pageCount == layout.pageCount && viewport.continuous == settings.continuous
         if (at == null && same) viewport.refine(layout) else viewport.configure(layout, settings.continuous, at ?: viewport.position())

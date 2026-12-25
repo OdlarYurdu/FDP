@@ -57,6 +57,26 @@ class RecoveryTest {
         assertEquals("Dərs.ppsx", now.run { keep(File(folder.root, "old").apply { writeText("x") }, "Dərs.ppsx")!!; find().last().title })
     }
 
+    @Test fun everyOpenDocumentHasAPlaceOfItsOwn() {
+        now.run {
+            val slots = ArrayList<Recovery.Slot>()
+            for (name in listOf("A.pdf", "B.pdf", "C.pdf")) slots += place(slots).also {
+                it.file.writeText(name)
+                it.describe("content://$name", name)
+            }
+            assertEquals(3, slots.map { it.file }.toSet().size)
+            // A place that has become free is used again.
+            slots.removeAt(1).forget()
+            assertEquals("document-2.pdf", place(slots).file.name)
+            assertEquals("document.pdf", place(emptyList()).file.name)
+        }
+        val found = now.find()
+        assertEquals(listOf("A.pdf", "C.pdf"), found.map { it.title }.sorted())
+        assertTrue(found.all { it.file.readText() == it.title && it.uri == "content://${it.title}" })
+        found.forEach(now::discard)
+        assertFalse(folder.root.walk().any { it.isFile })
+    }
+
     @Test fun whatIsOpenAgainIsStillKept() {
         now.run { reader.file.writeText("marks"); reader.describe("content://b", "B.pdf") }
         now.run { reader.adopt(find().single()); assertTrue(reader.file.exists()) }
