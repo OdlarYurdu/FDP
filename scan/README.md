@@ -57,4 +57,6 @@ Alone it takes some shadows for grey print. `print` knows paper better, so the a
 | the same pages: white paper | 0.91 % | 0.73 % | 0.54 % |
 | 21 photos of real pages: plain paper left grey, share of the page | 0.48 % | 3.97 % | 0.70 % |
 
+`clean.onnx` is the state after 16000 of 23702 steps. The last one is no better: 16.0 % instead of 16.3 % for colours and half-tones, and 0.72 % instead of 0.70 % on real paper.
+
 What is left grey on real paper are mostly printed grey bands and the edges of sheets. Numbers do not tell everything: look at real photos in all filters before replacing one of the files.
