@@ -216,6 +216,7 @@
     <string name="msg_not_kept">Saxlanılmamış dəyişiklikləri qorumaq mümkün olmadı. Əmin olmaq üçün sənədi saxlayın.</string>
     <string name="msg_not_replaced">Bunu əvəz etmək olmur: ya yer çatmır, ya da bu, səhifənin öz mətni deyil</string>
     <string name="msg_not_shared">Artıq əlçatan olmayan fayllar göndərilmədi: %1$d</string>
+    <string name="msg_nothing_to_paste">Yerləşdirmək üçün mətn yoxdur</string>
     <string name="msg_ocr_done">Tanınan sözlər: %1$d. İndi mətni seçmək və axtarmaq olar.</string>
     <string name="msg_pages_added">Əlavə olunan səhifələr: %1$d</string>
     <string name="msg_pictures_left_out">Oxunmayan şəkillər buraxıldı: %1$d</string>
@@ -231,6 +232,7 @@
     <string name="msg_up_to_date">Sizdə ən son versiyadır</string>
     <string name="msg_update_failed">Yenilənmə alınmadı: %1$s</string>
     <string name="msg_update_unreachable">Yeni versiyanı yoxlamaq alınmadı. İnternet varmı?</string>
+    <string name="msg_word_locked">Müəllif bu sənədi dəyişikliklərdən qoruyub</string>
     <string name="n_of_m">%1$d / %2$d</string>
     <string name="new_document">Yeni sənəd</string>
     <string name="new_pdf">PDF</string>

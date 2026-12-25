@@ -177,6 +177,7 @@ class WordModel(
                 if (!state.selected) clipboardMenu = false
             }
             "found" -> (value as? JSONObject)?.let { search = search.copy(current = it.getInt("current"), running = false); found = it.getInt("count") }
+            "locked" -> say(R.string.msg_word_locked)
             "replaced" -> say(R.string.msg_replaced, value ?: 0)
             "password" -> phase = Phase.Password(wrong = value == "password-invalid")
             "keyboard" -> {
@@ -194,8 +195,8 @@ class WordModel(
             "error" -> if (phase != Phase.Ready) phase = Phase.Failed(value?.toString().orEmpty()) else say(R.string.msg_failed, value?.toString().orEmpty())
             "gone" -> {
                 saved?.completeExceptionally(IOException("The Word page stopped"))
-                // A web view that ends before the page has even appeared is too old for it.
-                if (phase == Phase.Loading) phase = Phase.Failed(context.getString(R.string.webview_old)) else resume()
+                // A web view that crashes before the page has even appeared is too old for it; else the memory was too short.
+                if (phase == Phase.Loading) phase = Phase.Failed(context.getString(if (value == true) R.string.webview_old else R.string.too_heavy)) else resume()
             }
         }
     }
@@ -282,15 +283,18 @@ class WordModel(
     fun redo() = run("redo")
     fun selectAll() = page.call("selectAll")
 
-    fun copy(cut: Boolean = false) = page.call(if (cut) "cut" else "copy") { answer ->
+    fun copy(cut: Boolean = false) = page.call("copy") { answer ->
         val o = answer as? JSONObject ?: return@call
         val clip = ClipData.newHtmlText(title, o.optString("text"), o.optString("html"))
-        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.onFailure { messages.trySend(Message.of(it)) }
+        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
+            .onSuccess { if (cut) page.call("removeCopied") }.onFailure { messages.trySend(Message.of(it)) }
     }
 
     fun paste() {
         val item = context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return
-        page.call("paste", item.htmlText, item.coerceToText(context).toString())
+        // A copied file has only an address, and that is no text.
+        val text = item.text?.toString() ?: item.htmlText?.let { item.coerceToText(context).toString() }
+        if (text == null) say(R.string.msg_nothing_to_paste) else page.call("paste", item.htmlText, text)
     }
 
     fun addImage(bytes: ByteArray, type: String) = page.call("addImage", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), type)

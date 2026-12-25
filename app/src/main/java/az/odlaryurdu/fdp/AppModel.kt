@@ -56,7 +56,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -113,10 +112,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Names that came along with documents, see [open]. */
     private val hints = HashMap<Uri, String>()
 
+    /** Came from another app while a document was being opened. */
+    private var next: Uri? = null
+
     /** @param hint what the app that sends the document calls it, for when the document itself has no name */
     fun open(source: Uri, hint: String? = null) {
-        if (opening) return
         if (hint != null) hints[source] = hint
+        if (opening) {
+            next = source
+            return
+        }
         if (hasUnsaved()) {
             openNext = source
             return
@@ -170,9 +175,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // A document that is too large for the memory is one that cannot be opened.
                 if (e !is Exception && e !is OutOfMemoryError) throw e
                 messages.trySend(Message.of(e, R.string.msg_cannot_open))
-                // The file is gone or access was withdrawn: such an entry is only in the way.
-                // A full storage also reads as "file not found", so a file of our own that is there is not gone.
-                val gone = (e is FileNotFoundException || e.cause is SecurityException) && !(source.scheme == "file" && source.toFile().exists())
+                // Access was withdrawn or the copy in the app is gone: such an entry is only in the way. Any other document
+                // may be on a card or in a cloud that cannot be reached at the moment.
+                val gone = if (source.scheme == "file") !source.toFile().exists() else e.cause is SecurityException
                 val entry = library[source.toString()]
                 // What the user has pinned or marked stays until the user removes it.
                 if (gone && entry != null && !entry.pinned && entry.bookmarks.isEmpty()) {
@@ -183,6 +188,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 made?.takeIf(::isStray)?.let(files::forget)
             } finally {
                 opening = false
+                next?.let { next = null; if (it != source) open(it) }
             }
         }
     }

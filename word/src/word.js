@@ -168,6 +168,21 @@ const loadMath = () => (math ??= new Promise((done, fail) => {
   document.head.append(script);
 }));
 
+function changed() {
+  if (!ready || printing) return;
+  post('changed', ++changes);
+  finder?.changed();
+}
+
+/** Footnotes, headers and footers have editors of their own, whose changes SuperDoc does not tell. */
+let asides = new WeakSet();
+function watchAside() {
+  const { editor } = touch ?? {};
+  if (!editor || editor === doc.activeEditor || asides.has(editor)) return;
+  asides.add(editor);
+  editor.on('update', ({ transaction } = {}) => { if (transaction?.docChanged !== false) changed(); });
+}
+
 async function open(password) {
   try {
     if (await (await fetch('has-math')).text() === '1') await loadMath();
@@ -195,12 +210,14 @@ async function open(password) {
           tables ??= guardDeleting(touch.editor);
           equations ??= guardEquations(touch.editor, editFormula);
           finder ??= installFind({ touch, post });
-          toolbar.subscribe(postState);
+          toolbar.subscribe(() => { watchAside(); postState(); });
           postState();
           fitText();
           post('styles', (touch.editor.helpers.linkedStyles?.getStyles() ?? []).map((s) => s.id).filter((id) => STYLES.includes(id)));
         }
         post('ready', pages);
+        // Its author allows no changes, and what is typed would simply not appear.
+        if (!printing && touch.editor?.isEditable === false) post('locked');
       },
       onPaginationUpdate: ({ totalPages }) => {
         pages = totalPages;
@@ -210,11 +227,7 @@ async function open(password) {
         clearTimeout(settle);
         settle = setTimeout(preparePrint, 400);
       },
-      onEditorUpdate: () => {
-        if (!ready || printing) return;
-        post('changed', ++changes);
-        finder?.changed();
-      },
+      onEditorUpdate: ({ editor } = {}) => { if (!asides.has(editor)) changed(); },
       onException: (e) => {
         const locked = PASSWORD[e.code ?? e.error?.code];
         if (saving) failure = e.error;
@@ -354,14 +367,13 @@ window.fdp = {
     const whole = clipboardData.getData('text/html');
     // The clipboard of the phone takes no more than this. Within the document nothing is lost all the same.
     const html = [whole, dom.innerHTML].find((h) => h && h.length < 200_000) ?? '';
-    copied = { html, text, slice: clipboardData.getData(SLICE), media: clipboardData.getData(MEDIA) };
+    copied = { from: view.state.doc, html, text, slice: clipboardData.getData(SLICE), media: clipboardData.getData(MEDIA) };
     return { html, text };
   },
-  cut() {
-    const copied = this.copy();
+  /** Takes away what was copied, once the clipboard has it. */
+  removeCopied() {
     const { view } = touch.editor;
-    view.dispatch(deleting(view.state));
-    return copied;
+    if (copied?.from === view.state.doc) view.dispatch(deleting(view.state));
   },
   paste(html, text) {
     const { view } = touch.editor;

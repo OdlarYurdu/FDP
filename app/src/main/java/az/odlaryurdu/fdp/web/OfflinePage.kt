@@ -140,7 +140,7 @@ abstract class OfflinePage(
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             // Mostly too little memory. The app itself goes on.
-            if (!closed) on("gone", null)
+            if (!closed) on("gone", detail.didCrash())
             return true
         }
     }

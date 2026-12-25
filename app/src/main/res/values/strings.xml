@@ -217,6 +217,7 @@
     <string name="msg_not_kept">Unsaved changes could not be kept safe. Save the document to be sure.</string>
     <string name="msg_not_replaced">This one cannot be replaced: there is no room, or it is not text of the page</string>
     <string name="msg_not_shared">Files that can no longer be reached are left out: %1$d</string>
+    <string name="msg_nothing_to_paste">There is no text to paste</string>
     <string name="msg_ocr_done">Recognized words: %1$d. The text can now be selected and searched.</string>
     <string name="msg_pages_added">Pages added: %1$d</string>
     <string name="msg_pictures_left_out">Pictures that cannot be read were left out: %1$d</string>
@@ -232,6 +233,7 @@
     <string name="msg_up_to_date">You have the latest version</string>
     <string name="msg_update_failed">The update failed: %1$s</string>
     <string name="msg_update_unreachable">Could not check for updates. Is there an internet connection?</string>
+    <string name="msg_word_locked">The author has protected this document against changes</string>
     <string name="n_of_m">%1$d of %2$d</string>
     <string name="new_document">New document</string>
     <string name="new_pdf">PDF</string>

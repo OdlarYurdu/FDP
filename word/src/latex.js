@@ -177,7 +177,10 @@ export function toLatex(omml, toMathml) {
         if (c === '⏟' || c === '⏞') return `\\${c === '⏟' ? 'under' : 'over'}brace{${arg(e, 'e')}}`;
         return top ? `\\overset{${letters(c, '')}}{${arg(e, 'e')}}` : `\\underset{${letters(c, '')}}{${arg(e, 'e')}}`;
       }
-      case 'm:oMathPara': return kids(e).filter((c) => c.name === 'm:oMath').map(all).join('\\quad ');
+      case 'm:oMathPara': {
+        const each = kids(e).filter((c) => c.name === 'm:oMath').map(all);
+        return each.length > 1 ? `\\begin{aligned}${each.join('\\\\')}\\end{aligned}` : each.join('');
+      }
       default: return /Pr$/.test(e.name) ? '' : all(e);
     }
   }

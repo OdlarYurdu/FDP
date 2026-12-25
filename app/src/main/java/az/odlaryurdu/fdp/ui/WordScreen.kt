@@ -294,8 +294,9 @@ private fun Tools(model: WordModel, onImage: () -> Unit, onLink: () -> Unit, onF
     val s = model.state
     val ready = model.phase == WordModel.Phase.Ready
     Row(Modifier.navigationBarsPadding().height(BAR_HEIGHT).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
-        val normal = STYLE_NAMES[s.style] ?: R.string.style_normal
-        Choose(stringResource(normal), R.string.word_style, ready && model.styles.isNotEmpty(), 116) { close ->
+        // A style of the document itself has only a name like "ListParagraph".
+        val style = STYLE_NAMES[s.style ?: "Normal"]?.let { stringResource(it) } ?: s.style.orEmpty().replace(Regex("(?<=\\p{Ll})(?=[\\p{Lu}\\d])"), " ")
+        Choose(style, R.string.word_style, ready && model.styles.isNotEmpty(), 116) { close ->
             model.styles.sortedBy { STYLE_NAMES.keys.indexOf(it) }.forEach { id -> DropdownMenuItem({ Text(stringResource(STYLE_NAMES.getValue(id))) }, { close(); model.setStyle(id) }) }
         }
         Choose(s.size?.let(::points).orEmpty(), R.string.word_size, ready, 44) { close ->
