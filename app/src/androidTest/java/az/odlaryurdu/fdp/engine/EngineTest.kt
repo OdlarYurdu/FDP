@@ -1661,6 +1661,32 @@ class EngineTest {
         assertTrue("print ${at(200, 103).toString(16)}", OledColors.luminance(at(200, 103)) > 0.9f)
     }
 
+    /** The words of a scan are written anew in Word; a photograph between them goes along as a picture. */
+    @Test fun aPhotographOnAScanReachesWord() {
+        val scan = Pixmap(ColorSpace.DeviceRGB, 0, 0, 1190, 1684, false).apply { clear(248) }
+        val draw = com.artifex.mupdf.fitz.DrawDevice(scan)
+        fun fill(gray: Float, build: com.artifex.mupdf.fitz.Path.() -> Unit) = draw.fillPath(com.artifex.mupdf.fitz.Path().apply(build), false, com.artifex.mupdf.fitz.Matrix(), ColorSpace.DeviceGray, floatArrayOf(gray), 1f, 0)
+        fill(0.1f) { for (y in 200..600 step 40) for (x in 120..1000 step 24) rect(x, y, x + 14, y + 14) }
+        for (i in 0 until 40) for (k in 0 until 60) fill((i * 37 + k * 53 + i * k) % 17 / 22f) { rect(300 + k * 10, 800 + i * 10, 310 + k * 10, 810 + i * 10) }
+        draw.close()
+        val pdf = PDFDocument()
+        val res = pdf.newDictionary().apply {
+            put("XObject", pdf.newDictionary().apply { put("Im0", pdf.addImage(com.artifex.mupdf.fitz.Image(scan))) })
+            put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) })
+        }
+        pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), 0, res, "q 595 0 0 842 0 0 cm /Im0 Do Q BT 3 Tr /F1 12 Tf 60 730 Td (Words that were read from the picture of this page) Tj ET"))
+        val s = session(File(dir, "photo.pdf").also { pdf.save(it.path, ""); pdf.destroy() })
+        val docx = java.io.ByteArrayOutputStream()
+        WordExport(File(dir, "photo")).use { it.add(s, 0); it.write(docx) }
+        val parts = java.util.zip.ZipInputStream(docx.toByteArray().inputStream()).use { zip -> generateSequence { zip.nextEntry }.associate { it.name to zip.readBytes() } }
+        assertTrue("Words that were read" in parts.getValue("word/document.xml").decodeToString())
+        val extent = Regex("""<wp:extent cx="(\d+)" cy="(\d+)"""").findAll(parts.getValue("word/document.xml").decodeToString()).single()
+        // 300 x 200 points, with the edge of the cells it is looked for in.
+        assertEquals(300f, extent.groupValues[1].toInt() / 12700f, 25f)
+        assertEquals(200f, extent.groupValues[2].toInt() / 12700f, 25f)
+        assertEquals(1, parts.keys.count { it.startsWith("word/media/") })
+    }
+
     /** On black paper a picture that is dragged over a scan keeps its colours, although the scan itself turns. */
     @Test fun aPictureOverAScanKeepsItsColours() {
         val print = Pixmap(ColorSpace.DeviceRGB, 0, 0, 595, 842, false).apply { clear(250) }

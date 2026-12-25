@@ -314,7 +314,7 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
                 synchronized(steady) { steady.forget() }
                 photo.delete()
                 // Leaving the screen ends what is on its way, and that is no failure.
-                if (e.imageCaptureError != ImageCapture.ERROR_CAMERA_CLOSED) app.messages.trySend(Message(R.string.msg_failed, e.message.orEmpty()))
+                if (e.imageCaptureError != ImageCapture.ERROR_CAMERA_CLOSED) app.messages.trySend(Message.of(e))
                 if (leaving) onDone()
             }
         })

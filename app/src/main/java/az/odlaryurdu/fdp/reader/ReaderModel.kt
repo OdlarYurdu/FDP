@@ -62,6 +62,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -69,12 +70,26 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.hypot
 
-class Message(@param:StringRes val text: Int, vararg val args: Any)
+class Message(@param:StringRes val text: Int, vararg val args: Any) {
+    companion object {
+        /** What went wrong, in words that help. Only what nobody could foresee is told as the system calls it. */
+        fun of(e: Throwable, @StringRes other: Int = R.string.msg_failed): Message {
+            val causes = generateSequence(e) { it.cause }.take(8).toList()
+            return when {
+                causes.any { c -> c.message.orEmpty().let { "ENOSPC" in it || "No space left" in it } } -> Message(R.string.msg_no_space)
+                causes.any { it is OutOfMemoryError } -> Message(R.string.msg_too_large)
+                causes.any { it is FileNotFoundException || it is SecurityException } -> Message(R.string.msg_no_access)
+                else -> Message(other, e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
+            }
+        }
+    }
+}
 
 data class Selection(val page: Int, val from: PPoint, val to: PPoint, val quads: List<PQuad>, val text: String)
 
@@ -547,7 +562,7 @@ class ReaderModel(
             when (e) {
                 is UnsupportedGlyphException -> Message(R.string.msg_no_glyph, e.characters)
                 is NoRoomException -> Message(R.string.msg_no_room)
-                else -> Message(R.string.msg_failed, e.message ?: e.javaClass.simpleName)
+                else -> Message.of(e)
             },
         )
         null
@@ -1450,7 +1465,10 @@ class ReaderModel(
     }
 
     /** A copy with all changes that other apps can read, or null when it failed. */
-    suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
+    suspend fun sharedCopy(withoutPassword: Boolean = false): File? = scope.async { copyToShare(withoutPassword) }.await()
+
+    /** Not in the screen, which goes when the phone is turned: a protected document goes on with the file written here. */
+    private suspend fun copyToShare(withoutPassword: Boolean): File? = attempt {
         val source = word
         if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) { source.copyTo(files.shareFile(title)) }
         // What is printed goes to no other app, so a copy without its password is gone at the next start at the latest.
@@ -1460,6 +1478,21 @@ class ReaderModel(
 
     /** The session and its state that the last snapshot has. */
     private var kept: Pair<PdfSession, Long>? = null
+
+    private var keptAt = SystemClock.elapsedRealtime()
+    private var seen: Long? = null
+
+    /** Whether now is a moment to keep unsaved work safe without anybody noticing. Asked every few seconds. */
+    suspend fun wantsKeeping(): Boolean {
+        if (!isDirty || !isPdf || phase != Phase.Ready || busy != null || textEdit != null || workFile.length() > KEEP_UP_TO) return false
+        // Where writing ends the history, only leaving the app is worth that.
+        val now = engine { if (saver.keepsHistory) this to saver.state else null } ?: return false
+        val rests = now.second == seen
+        seen = now.second
+        if (!rests || now == kept || SystemClock.elapsedRealtime() - keptAt < KEEP_EVERY) return false
+        keptAt = SystemClock.elapsedRealtime()
+        return true
+    }
 
     /** Keeps unsaved work safe when the system ends the app in the background. */
     suspend fun snapshot(file: File): Boolean {
@@ -1527,6 +1560,9 @@ class ReaderModel(
     }
 
     private companion object {
+        /** Unsaved work is kept safe at most this often, in milliseconds, and by itself only up to this many bytes. */
+        const val KEEP_EVERY = 45_000L
+        const val KEEP_UP_TO = 30L * 1024 * 1024
         /** Milliseconds from the last letter until the page shows it. */
         const val SHORT_PAUSE = 200L
         const val LONG_PAUSE = 900L

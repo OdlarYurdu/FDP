@@ -285,7 +285,7 @@ class WordModel(
     fun copy(cut: Boolean = false) = page.call(if (cut) "cut" else "copy") { answer ->
         val o = answer as? JSONObject ?: return@call
         val clip = ClipData.newHtmlText(title, o.optString("text"), o.optString("html"))
-        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.onFailure { say(R.string.msg_failed, it.message.orEmpty()) }
+        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.onFailure { messages.trySend(Message.of(it)) }
     }
 
     fun paste() {
@@ -352,9 +352,9 @@ class WordModel(
                 block()
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                say(R.string.msg_failed, e.message.orEmpty())
+                messages.trySend(Message.of(e))
             } catch (e: Exception) {
-                say(R.string.msg_failed, e.message.orEmpty())
+                messages.trySend(Message.of(e))
             } finally {
                 busy = null
             }

@@ -931,7 +931,7 @@ class UiTest {
         assertTrue("$caret of $place", caret in place..place + 17)
         onMain { model.textEdit!!.insert(" QWZ ") }
         until("shown") { "QWZ" in words() }
-        assertTrue(onMain { model.textEdit != null && model.isDirty })
+        until("a change") { model.textEdit != null && model.isDirty }
         press(R.string.edit_color)
         shot("21-edit-color")
         press(R.string.text_size)
@@ -998,7 +998,9 @@ class UiTest {
         press(R.string.done)
         until("new text") { model.textEdit == null && model.isDirty }
         shot("20-edited-with-integral")
-        device.click(p.x, p.y)
+        // The panel has moved the page up, and there it stays.
+        val q = at("müstəqil mənbədən", 1)
+        device.click(q.x, q.y)
         until("the same text") { model.textEdit != null }
         val latex = onMain { model.textEdit!!.formulas.single().second }
         assertTrue(latex, Regex("\\\\int_\\{?0\\}?\\^\\{?7\\}?x").matches(latex.replace(" ", "")))

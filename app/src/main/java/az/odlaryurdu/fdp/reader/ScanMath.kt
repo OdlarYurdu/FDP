@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.reader
 
 import az.odlaryurdu.fdp.engine.PPoint
+import az.odlaryurdu.fdp.engine.PRect
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -383,6 +384,47 @@ object ScanMath {
     // ---- Cleaning up --------------------------------------------------------------------------
 
     /** How bright the paper is all over the picture: on a coarse grid, read with linear interpolation. */
+    /**
+     * Photographs and drawings on a scanned page, as fractions of it: areas that are neither paper nor text.
+     * A narrow strip is the shadow at the edge of the sheet and none of them.
+     */
+    fun photos(page: Pixels): List<PRect> {
+        val map = PaperMap.of(page)
+        val done = BooleanArray(map.isPaper.size)
+        val found = ArrayList<PRect>()
+        for (start in done.indices) {
+            if (done[start] || map.isPaper[start]) continue
+            val area = ArrayDeque(listOf(start))
+            done[start] = true
+            var x0 = map.gw
+            var y0 = map.gh
+            var x1 = 0
+            var y1 = 0
+            var cells = 0
+            while (area.isNotEmpty()) {
+                val at = area.removeFirst()
+                val x = at % map.gw
+                val y = at / map.gw
+                cells++
+                x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    val next = ny * map.gw + nx
+                    if (nx in 0 until map.gw && ny in 0 until map.gh && !done[next] && !map.isPaper[next]) {
+                        done[next] = true
+                        area += next
+                    }
+                }
+            }
+            val w = x1 - x0 + 1
+            val h = y1 - y0 + 1
+            if (min(w, h) < 4 || w * h < done.size * 0.012f || cells < w * h * 0.45f || w * h > done.size * 0.9f) continue
+            found += PRect(x0 * map.cell / page.w.toFloat(), y0 * map.cell / page.h.toFloat(), min(1f, (x1 + 1) * map.cell / page.w.toFloat()), min(1f, (y1 + 1) * map.cell / page.h.toFloat()))
+        }
+        return found
+    }
+
     class PaperMap private constructor(
         val cell: Int, val gw: Int, val gh: Int,
         /** Cells that show plain or printed paper and not, say, a photograph. */

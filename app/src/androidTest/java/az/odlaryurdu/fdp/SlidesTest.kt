@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
+import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.reader.Engine
@@ -103,7 +104,7 @@ class SlidesTest {
 
     /** What WhatsApp sends has a number for a name and no extension, and cannot be read again later. */
     @Test fun aDocumentWithoutANameGetsAGoodOne() {
-        val files = DocumentFiles(context) { _, _ -> }
+        val files = DocumentFiles(context, Recovery(File(context.cacheDir, "recovery")))
         val sent = File(context.cacheDir, "share/test").apply { mkdirs() }
         val made = ArrayList<File>()
         try {

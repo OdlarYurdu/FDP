@@ -12,7 +12,11 @@ internal class Section(
 internal data class Margins(val left: Float, val top: Float, val right: Float, val bottom: Float)
 internal data class ColumnShape(val width: Float, val space: Float)
 
-internal class Running(val header: List<Block>, val footer: List<Block>, val onFirstPage: Boolean, val firstNumber: Int?)
+/** Headers and footers. Those of the pages with even numbers are null when all pages have the same. */
+internal class Running(
+    val header: List<Block>, val footer: List<Block>, val onFirstPage: Boolean, val firstNumber: Int?,
+    val evenHeader: List<Block>? = null, val evenFooter: List<Block>? = null,
+)
 
 internal class WordContent(val sections: List<Section>, val running: Running, val body: RunLook, val headings: Map<Int, RunLook>, val hyphenate: Boolean = false)
 
@@ -20,7 +24,8 @@ internal class WordContent(val sections: List<Section>, val running: Running, va
 internal class WordDocument(private val pages: List<PageItems>) {
 
     fun build(): WordContent {
-        val repeated = repeated()
+        val edges = edges()
+        val repeated = edges.taken
         val bodies = pages.mapIndexed { i, p -> p.items.filter { it !in repeated[i] } }
         val margins = margins(bodies, repeated)
         val laidOut = pages.mapIndexed { i, p ->
@@ -34,8 +39,8 @@ internal class WordDocument(private val pages: List<PageItems>) {
         val headings = markHeadings(all, body)
         val paper = pages.groupingBy { it.paper }.eachCount().maxByOrNull { it.value }?.takeIf { it.value > pages.size * 0.6f }?.key
         val sections = sections(laidOut, bodies, margins, paper)
-        val running = running(repeated, margins, paper)
-        val hyphens = joinWords(sections.flatMap { it.blocks } + running.header + running.footer)
+        val running = running(edges, margins, paper)
+        val hyphens = joinWords(sections.flatMap { it.blocks } + running.header + running.footer + running.evenHeader.orEmpty() + running.evenFooter.orEmpty())
         return WordContent(sections, running, body, headings, hyphens)
     }
 
@@ -98,25 +103,63 @@ internal class WordDocument(private val pages: List<PageItems>) {
         }
     }
 
-    private fun running(repeated: List<Set<Item>>, margins: Map<Pair<Int, Int>, Margins>, paper: Int?): Running {
-        val back = paper?.let { listOf(ParagraphBlock(listOf(paperOf(pages[0], it)), size = 1f)) }.orEmpty()
-        val withItems = pages.indices.filter { repeated[it].isNotEmpty() }
-        if (withItems.isEmpty()) return Running(back, emptyList(), true, null)
+    /** Lines of [page] that stand for those of all pages like it. */
+    private class Chosen(val page: Int, val lines: List<Line>)
+
+    /**
+     * What is written as header and footer. Books have one on the left pages and another on the right ones.
+     * @property even null when all pages have the same
+     * @property taken for every page the items that these stand for; everything else remains in the text
+     */
+    private class Edges(val main: Chosen?, val even: Chosen?, val offset: Int?, val taken: List<Set<Item>>)
+
+    private fun edges(): Edges {
+        val repeated = repeated()
+        val lines = pages.indices.map { i -> if (repeated[i].isEmpty()) emptyList() else edgeLines(i).filter { l -> l.items.any { it in repeated[i] } } }
+        if (lines.all { it.isEmpty() }) return Edges(null, null, null, repeated)
         // The page number is the number that grows with the pages.
-        val lines = pages.indices.map { i -> edgeLines(i).filter { l -> l.items.any { it in repeated[i] } } }
         val offsets = lines.flatMapIndexed { i, page -> page.flatMap { l -> l.numbers.distinct().filter { it < 100_000 }.map { it.toInt() - i } } }.groupingBy { it }.eachCount()
-        val offset = offsets.maxByOrNull { it.value }?.takeIf { it.value >= max(2, (withItems.size * 0.5f).toInt()) }?.key
-        // The fullest of the later pages stands for all.
-        val sample = withItems.filter { it > 0 || withItems.size == 1 }.maxBy { repeated[it].size * 1000 - it }
-        val p = pages[sample]
-        val m = margins.getValue(sizeOf(p))
-        fun part(top: Boolean): List<Block> {
-            val items = repeated[sample].filter { (it.box.centerY < p.height / 2) == top }.sortedBy { it.box.y0 }
+        val offset = offsets.maxByOrNull { it.value }?.takeIf { it.value >= max(2, (lines.count { it.isNotEmpty() } * 0.5f).toInt()) }?.key
+        // The fullest of the later pages stands for the others, with what at least half of them have.
+        fun choose(which: List<Int>): Chosen? {
+            val later = which.filter { it > 0 }.ifEmpty { which }
+            val sample = later.maxByOrNull { lines[it].sumOf { l -> l.items.size } * 1000 - it } ?: return null
+            return Chosen(sample, lines[sample].filter { l -> later.count { i -> lines[i].any { near(it, l) } } * 2 >= later.size }).takeIf { it.lines.isNotEmpty() }
+        }
+        val (left, right) = pages.indices.partition { (it + (offset ?: 1)) % 2 == 0 }
+        var main = choose(pages.indices.toList())
+        var even: Chosen? = null
+        if (pages.size >= 4) {
+            val a = choose(right)
+            val b = choose(left)
+            fun Chosen?.texts() = this?.lines?.mapTo(HashSet()) { it.key }.orEmpty()
+            if (a.texts() != b.texts() && a.texts().size + b.texts().size > main.texts().size * 2) {
+                main = a
+                even = b ?: Chosen(left.first(), emptyList())
+            }
+        }
+        val taken = pages.indices.map { i ->
+            val by = if (even != null && i in left) even else main
+            lines[i].filter { l -> by?.lines.orEmpty().any { near(it, l) } }.flatMap { it.items }.toSet()
+        }
+        return Edges(main, even, offset, taken)
+    }
+
+    private fun running(edges: Edges, margins: Map<Pair<Int, Int>, Margins>, paper: Int?): Running {
+        val back = paper?.let { listOf(ParagraphBlock(listOf(paperOf(pages[0], it)), size = 1f)) }.orEmpty()
+        fun part(of: Chosen?, top: Boolean): List<Block> {
+            val p = pages[of?.page ?: return emptyList()]
+            val m = margins.getValue(sizeOf(p))
+            val items = of.lines.flatMap { it.items }.filter { (it.box.centerY < p.height / 2) == top }.sortedBy { it.box.y0 }
             if (items.isEmpty()) return emptyList()
             val blocks = BlockBuilder(p).blocks(items, m.left, p.width - m.right)
-            return if (offset == null) blocks else blocks.map { withNumber(it, sample + offset) }
+            return if (edges.offset == null) blocks else blocks.map { withNumber(it, of.page + edges.offset) }
         }
-        return Running(back + part(true), part(false), 0 in withItems || paper != null, offset)
+        if (edges.taken.all { it.isEmpty() }) return Running(back, emptyList(), true, null)
+        return Running(
+            back + part(edges.main, true), part(edges.main, false), edges.taken[0].isNotEmpty() || paper != null, edges.offset,
+            edges.even?.let { back + part(it, true) }, edges.even?.let { part(it, false) },
+        )
     }
 
     private fun paperOf(p: PageItems, color: Int) = PictureRun(solid(color), p.width, p.height, Float2(0f, 0f, behind = true, page = true))

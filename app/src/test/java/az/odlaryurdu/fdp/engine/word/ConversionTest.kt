@@ -212,6 +212,33 @@ class ConversionTest {
         assertTrue(footer, "Səhifə" in footer && " PAGE " in footer)
     }
 
+    /** Left and right pages of a book have different headers, and what only some pages have at their edge is text. */
+    @Test fun noHeaderIsLost() {
+        val word = convert(*Array(12) { n ->
+            paper {
+                line(if (n % 2 == 0) "Uçuş mexanikası" else "Avionika kitabı", if (n % 2 == 0) 400f else 57f, 40f, 9f)
+                if (n in 4..6) line("Fəsil barədə qeyd", 250f, 60f, 9f)
+                paragraph(if (n % 2 == 0) first else second, 57f, 120f)
+                line("${n + 1}", if (n % 2 == 0) 520f else 57f, 810f, 9f)
+            }
+        })
+        fun part(name: String) = word.parts.getValue("word/$name.xml").decodeToString()
+        assertTrue(part("header1"), "Uçuş mexanikası" in part("header1") && "Avionika" !in part("header1"))
+        assertTrue(part("header2"), "Avionika kitabı" in part("header2") && "Uçuş" !in part("header2"))
+        assertTrue("PAGE" in part("footer1") && "PAGE" in part("footer2"))
+        assertTrue("evenAndOddHeaders" in part("settings"))
+        assertEquals(1, word.all("w:headerReference").count { it.getAttribute("w:type") == "even" })
+        val body = word.paragraphs.joinToString(" ")
+        assertEquals(body, 3, Regex("Fəsil barədə qeyd").findAll(body).count())
+        assertFalse(body, "Avionika kitabı" in body || "Uçuş mexanikası" in body)
+    }
+
+    @Test fun aHyphenAtTheEndOfALineTakesNoSpace() {
+        val word = convert(paper { line("Bu layihə üzərində birlikdə işləyən tərəflər Azərbaycan-", 57f, 100f); line("Türkiyə universitetləridir, sınaqlar isə ən böyük Falcon-", 57f, 114f); line("9 raketi ilə aparılıb və uğurla başa çatıb.", 57f, 128f) })
+        val text = word.paragraphs.joinToString(" ")
+        assertTrue(text, "Azərbaycan-Türkiyə" in text && "Falcon-9" in text)
+    }
+
     @Test fun pageNumbersMayBeginWithAZero() {
         val word = convert(*Array(4) { n -> paper { paragraph(if (n % 2 == 0) first else second, 57f, 100f); line("0${n + 1}", 520f, 810f, 9f) } })
         val footer = word.parts.filterKeys { "footer" in it && it.endsWith(".xml") }.values.joinToString { it.decodeToString() }

@@ -75,6 +75,8 @@ class SourcePage(
     val turned: List<PRect> = emptyList(),
     /** The text is an invisible layer over a scan. */
     val scanned: Boolean = false,
+    /** Where a scan shows something that is no text, such as a photograph. */
+    val photos: () -> List<PRect> = { emptyList() },
     /** Draws a part of the page as a picture. */
     val render: (PRect) -> Picture? = { null },
     /** The same without the text. */

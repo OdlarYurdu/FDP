@@ -14,6 +14,8 @@ import az.odlaryurdu.fdp.engine.word.SourcePage
 import az.odlaryurdu.fdp.engine.word.SourceVector
 import az.odlaryurdu.fdp.engine.word.WordDocument
 import az.odlaryurdu.fdp.engine.word.Written
+import az.odlaryurdu.fdp.reader.Pixels
+import az.odlaryurdu.fdp.reader.ScanMath
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.DrawDevice
 import com.artifex.mupdf.fitz.Font
@@ -75,7 +77,7 @@ class WordExport(private val folder: File, private val slides: Boolean = false) 
                     if (seen == null) SourceImage(box) { load(image, matrix) } else if (seen.width < 1 || seen.height < 1) null else SourceImage(seen) { null }
                 },
                 page.links.orEmpty().mapNotNull { l -> l.uri?.takeIf { l.isExternal }?.let { SourceLink(l.bounds.toPRect(), it) } },
-                walker.turned, scanned = walker.hidden > walker.shown, render = { render(page, it) }, picture = { render(page, it) { to -> SlideDevice(to, 1f, emptyList(), emptyList()) } }, ground = { box -> draw(page, box, min(1f, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), { GroundDevice(it, box.width * box.height * 0.3f) }, ::encode) },
+                walker.turned, scanned = walker.hidden > walker.shown, photos = { photos(page) }, render = { render(page, it) }, picture = { render(page, it) { to -> SlideDevice(to, 1f, emptyList(), emptyList()) } }, ground = { box -> draw(page, box, min(1f, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), { GroundDevice(it, box.width * box.height * 0.3f) }, ::encode) },
                 backdrop = if (lines.size < MOST_LINES && (slides || isSlide(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0) && walker.hidden <= walker.shown)) { keep, tables -> backdrop(page, keep, tables) } else null,
             )
             letters += walker.lines.sumOf { l -> l.count { it.c > 32 } }
@@ -224,6 +226,15 @@ class WordExport(private val folder: File, private val slides: Boolean = false) 
     }
 
     /** Drawings stay exact; photos would be far too large that way. */
+    private fun photos(page: Page): List<PRect> {
+        val box = page.bounds.toPRect()
+        return draw(page, box, LOOK / max(box.width, box.height)) { pix ->
+            val s = pix.samples
+            val pixels = Pixels(pix.width, pix.height, IntArray(pix.width * pix.height) { ((s[it * 3].toInt() and 255) shl 16) or ((s[it * 3 + 1].toInt() and 255) shl 8) or (s[it * 3 + 2].toInt() and 255) })
+            ScanMath.photos(pixels).map { PRect(it.x0 * box.width, it.y0 * box.height, it.x1 * box.width, it.y1 * box.height) }
+        }.orEmpty()
+    }
+
     private fun encode(pix: Pixmap): Picture {
         val png = pix.asPNG().let { b -> b.asByteArray().also { _ -> b.destroy() } }
         if (png.size < 150_000) return keep(png, "png")
@@ -308,5 +319,7 @@ class WordExport(private val folder: File, private val slides: Boolean = false) 
         const val MOST_LINES = 1500
         /** The longer side of the picture of a slide. */
         const val SLIDE = 1920f
+        /** The longer side of the picture in which photographs are looked for. */
+        const val LOOK = 900f
     }
 }

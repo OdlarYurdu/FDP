@@ -29,10 +29,13 @@ internal class DocxWriter(private val content: WordContent, private val title: S
 
     fun write(out: OutputStream) {
         val document = Part("document")
-        val header = content.running.header.takeIf { it.isNotEmpty() }?.let { story("header1", "hdr", it) }
-        val footer = content.running.footer.takeIf { it.isNotEmpty() }?.let { story("footer1", "ftr", it) }
+        val running = content.running
+        val stories = listOf(
+            Triple("header1", "default", running.header), Triple("footer1", "default", running.footer),
+            Triple("header2", "even", running.evenHeader.orEmpty()), Triple("footer2", "even", running.evenFooter.orEmpty()),
+        ).filter { it.third.isNotEmpty() }.map { (name, pages, blocks) -> story(name, if (name.startsWith("header")) "hdr" else "ftr", blocks) to pages }
         part = document
-        body(document, header, footer)
+        body(document, stories)
         ZipOutputStream(out).use { zip ->
             fun put(name: String, bytes: ByteArray, stored: Boolean = false) {
                 val e = ZipEntry(name)
@@ -47,18 +50,18 @@ internal class DocxWriter(private val content: WordContent, private val title: S
                 zip.closeEntry()
             }
             fun put(name: String, xml: String) = put(name, (HEAD + xml).toByteArray())
-            put("[Content_Types].xml", contentTypes(header != null, footer != null))
+            put("[Content_Types].xml", contentTypes(stories.map { it.first.name }))
             put("_rels/.rels", """<Relationships xmlns="$PACKAGE/relationships"><Relationship Id="rId1" Type="$OFFICE/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="$PACKAGE/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>""")
             put("docProps/core.xml", """<cp:coreProperties xmlns:cp="$PACKAGE/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${escape(title)}</dc:title><dc:creator></dc:creator></cp:coreProperties>""")
             put("word/document.xml", document.xml.toString())
             put("word/styles.xml", styles())
-            put("word/settings.xml", """<w:settings $NAMESPACES><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/>${if (content.hyphenate) "<w:autoHyphenation/>" else ""}<w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""")
+            put("word/settings.xml", """<w:settings $NAMESPACES><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/>${if (content.hyphenate) "<w:autoHyphenation/>" else ""}${if (running.evenHeader != null) "<w:evenAndOddHeaders/>" else ""}<w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""")
             put("word/numbering.xml", """<w:numbering $NAMESPACES>$lists$instances</w:numbering>""")
             val fixed = StringBuilder()
             listOf("styles", "settings", "numbering").forEach { fixed.append("""<Relationship Id="r_$it" Type="$OFFICE/relationships/$it" Target="$it.xml"/>""") }
-            listOfNotNull(header, footer).forEach { fixed.append("""<Relationship Id="r_${it.name}" Type="$OFFICE/relationships/${it.name.dropLast(1)}" Target="${it.name}.xml"/>""") }
+            stories.map { it.first }.forEach { fixed.append("""<Relationship Id="r_${it.name}" Type="$OFFICE/relationships/${it.name.dropLast(1)}" Target="${it.name}.xml"/>""") }
             put("word/_rels/document.xml.rels", """<Relationships xmlns="$PACKAGE/relationships">$fixed${document.relations}</Relationships>""")
-            for (p in listOfNotNull(header, footer)) {
+            for ((p, _) in stories) {
                 put("word/${p.name}.xml", p.xml.toString())
                 put("word/_rels/${p.name}.xml.rels", """<Relationships xmlns="$PACKAGE/relationships">${p.relations}</Relationships>""")
             }
@@ -77,20 +80,20 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         return p
     }
 
-    private fun body(p: Part, header: Part?, footer: Part?) {
+    private fun body(p: Part, stories: List<Pair<Part, String>>) {
         p.xml.append("<w:document $NAMESPACES><w:body>")
         content.sections.forEachIndexed { i, s ->
             val last = i == content.sections.lastIndex
-            blocks(s.blocks, end = true, properties = if (last) null else properties(s, i, header, footer))
-            if (last) p.xml.append(properties(s, i, header, footer))
+            blocks(s.blocks, end = true, properties = if (last) null else properties(s, i, stories))
+            if (last) p.xml.append(properties(s, i, stories))
         }
         p.xml.append("</w:body></w:document>")
     }
 
-    private fun properties(s: Section, index: Int, header: Part?, footer: Part?) = buildString {
+    /** @param stories headers and footers, and which pages they are for */
+    private fun properties(s: Section, index: Int, stories: List<Pair<Part, String>>) = buildString {
         append("<w:sectPr>")
-        header?.let { append("""<w:headerReference w:type="default" r:id="r_${it.name}"/>""") }
-        footer?.let { append("""<w:footerReference w:type="default" r:id="r_${it.name}"/>""") }
+        for ((p, pages) in stories) append("""<w:${p.name.dropLast(1)}Reference w:type="$pages" r:id="r_${p.name}"/>""")
         append("""<w:type w:val="${if (s.newPage) "nextPage" else "continuous"}"/>""")
         append("""<w:pgSz w:w="${twips(s.width)}" w:h="${twips(s.height)}"${if (s.width > s.height) " w:orient=\"landscape\"" else ""}/>""")
         val m = s.margins
@@ -327,12 +330,11 @@ internal class DocxWriter(private val content: WordContent, private val title: S
         append("</w:styles>")
     }
 
-    private fun contentTypes(header: Boolean, footer: Boolean) = buildString {
+    private fun contentTypes(stories: List<String>) = buildString {
         append("""<Types xmlns="$PACKAGE/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>""")
         append("""<Override PartName="/word/document.xml" ContentType="$TYPE.document.main+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>""")
         listOf("styles", "settings", "numbering").forEach { append("""<Override PartName="/word/$it.xml" ContentType="$TYPE.$it+xml"/>""") }
-        if (header) append("""<Override PartName="/word/header1.xml" ContentType="$TYPE.header+xml"/>""")
-        if (footer) append("""<Override PartName="/word/footer1.xml" ContentType="$TYPE.footer+xml"/>""")
+        stories.forEach { append("""<Override PartName="/word/$it.xml" ContentType="$TYPE.${it.dropLast(1)}+xml"/>""") }
         append("</Types>")
     }
 

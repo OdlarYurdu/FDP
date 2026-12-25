@@ -33,6 +33,17 @@ class RecoveryTest {
         assertEquals(listOf("B.pdf", "A.docx"), now.find().map { it.title })
     }
 
+    /** While a document is written, its old contents wait: they are gone when all went well, and offered when the app ended. */
+    @Test fun oldContentsWaitUntilTheNewOnesAreWritten() {
+        fun old() = File(folder.root, "old").apply { writeText("old contents") }
+        now.run { drop(keep(old(), "Hesabat.pdf")!!) }
+        assertTrue(now.find().isEmpty())
+        now.run { keep(old(), "Hesabat.pdf") }
+        val found = now.find().single()
+        assertEquals(listOf("", "Hesabat.pdf", "old contents"), listOf(found.uri, found.title, found.file.readText()))
+        assertEquals(null, now.keep(old(), "notes.txt"))
+    }
+
     @Test fun whatIsOpenAgainIsStillKept() {
         now.run { reader.file.writeText("marks"); reader.describe("content://b", "B.pdf") }
         now.run { reader.adopt(find().single()); assertTrue(reader.file.exists()) }

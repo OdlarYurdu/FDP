@@ -72,8 +72,17 @@ internal object PageReader {
             val over = remaining.filter { box.contains(it.box.centerX, it.box.centerY) }
             val letters = over.sumOf { it.visible.size }
             val background = box.width * box.height > area * 0.45f && letters > 20
-            // The picture of a scanned page would only repeat the recognized text.
-            if (background && page.scanned) continue
+            // The picture of a scanned page would only repeat the recognized text. What is no text on it is taken alone.
+            if (background && page.scanned) {
+                for (photo in page.photos().filter { it.intersects(box) }) {
+                    val inside = remaining.filter { photo.contains(it.box.centerX, it.box.centerY) }
+                    // Many words: a coloured part of the page and no photograph.
+                    if (inside.sumOf { it.visible.size } > 60) continue
+                    pictures += PictureItem(photo, page.picture(photo) ?: continue)
+                    remaining = remaining - inside.toSet()
+                }
+                continue
+            }
             val drawnOver = !background && letters in 1..250
             val picture = (if (group.size == 1 && !drawnOver && box == group[0].box) group[0].load() else null) ?: (if (background || letters > 0 && !drawnOver) page.picture(box) else page.render(box)) ?: continue
             if (drawnOver) remaining = remaining - over.toSet()

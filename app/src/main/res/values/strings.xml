@@ -206,6 +206,7 @@
     <string name="msg_failed">It did not work: %1$s</string>
     <string name="msg_flattened">Annotations are now part of the pages</string>
     <string name="msg_link_blocked">This link does not lead to the web, so it was not opened</string>
+    <string name="msg_no_access">FDP cannot get at this file. It may have been moved or deleted, or its app does not allow it.</string>
     <string name="msg_no_app">No app can do this</string>
     <string name="msg_no_glyph">No available font has these characters: %1$s</string>
     <string name="msg_no_room">There is no room for that much text here. Shorten it or choose a smaller size.</string>
@@ -227,6 +228,7 @@
     <string name="msg_saved">Saved</string>
     <string name="msg_saved_older">Saved, but without the latest changes: the editor had stopped</string>
     <string name="msg_scan_needs_ocr">This page is a picture. Run “Recognize text” to search and copy it.</string>
+    <string name="msg_too_large">This is too large for the memory of the phone</string>
     <string name="msg_up_to_date">You have the latest version</string>
     <string name="msg_update_failed">The update failed: %1$s</string>
     <string name="msg_update_unreachable">Could not check for updates. Is there an internet connection?</string>

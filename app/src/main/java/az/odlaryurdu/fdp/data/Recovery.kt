@@ -81,13 +81,20 @@ class Recovery(private val folder: File) {
         return aside.listFiles().orEmpty().filter { it.extension == "pdf" || it.extension == WORD }.map(::read).sortedBy { it.isWord }
     }
 
-    /** Offers a copy of [file] at the next start, as a document without a place. */
-    fun keep(file: File, title: String) {
+    /** Moves [file] to where the next start finds it and offers it as a document without a place, unless it is [drop]ped before. */
+    fun keep(file: File, title: String): File? {
         val extension = title.substringAfterLast('.').lowercase()
-        if (extension != "pdf" && extension != WORD) return
+        if (extension != "pdf" && extension != WORD) return null
         val to = free(extension)
         infoOf(to).writeText(JSONObject().put("title", title).toString())
-        file.copyTo(to)
+        // Moving takes no space, and there may be none.
+        if (!file.renameTo(to)) runCatching { file.copyTo(to) }.onFailure { drop(to) }.getOrThrow()
+        return to
+    }
+
+    fun drop(kept: File) {
+        kept.delete()
+        infoOf(kept).delete()
     }
 
     private fun free(extension: String): File {
@@ -95,10 +102,7 @@ class Recovery(private val folder: File) {
         return generateSequence(1) { it + 1 }.map { File(aside, "$it.$extension") }.first { !it.exists() }
     }
 
-    fun discard(found: Found) {
-        found.file.delete()
-        infoOf(found.file).delete()
-    }
+    fun discard(found: Found) = drop(found.file)
 
     private companion object {
         const val WORD = "docx"

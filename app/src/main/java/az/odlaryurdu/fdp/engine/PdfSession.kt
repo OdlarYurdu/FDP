@@ -438,8 +438,10 @@ class PdfSession private constructor(
     private fun attachmentObjects(): List<PDFObject> {
         val pdf = pdf ?: return emptyList()
         val result = ArrayList<PDFObject>()
+        // A damaged tree may lead back to itself.
+        var left = 10_000
         fun walk(node: PDFObject, depth: Int) {
-            if (depth > 16 || !node.isDictionary) return
+            if (depth > 16 || !node.isDictionary || left-- <= 0) return
             val names = node.get("Names")
             if (names.isArray) for (i in 1 until names.size() step 2) {
                 val spec = names.get(i)

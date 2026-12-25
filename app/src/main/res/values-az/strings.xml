@@ -205,6 +205,7 @@
     <string name="msg_failed">Alınmadı: %1$s</string>
     <string name="msg_flattened">Qeydlər artıq səhifənin hissəsidir</string>
     <string name="msg_link_blocked">Bu keçid internet ünvanı deyil, ona görə açılmadı</string>
+    <string name="msg_no_access">FDP bu fayla çata bilmir. Fayl köçürülüb və ya silinib, ya da onun proqramı icazə vermir.</string>
     <string name="msg_no_app">Bunu edə bilən tətbiq yoxdur</string>
     <string name="msg_no_glyph">Heç bir şriftdə bu simvollar yoxdur: %1$s</string>
     <string name="msg_no_room">Burada bu qədər mətnə yer yoxdur. Mətni qısaldın və ya daha kiçik ölçü seçin.</string>
@@ -226,6 +227,7 @@
     <string name="msg_saved">Saxlanıldı</string>
     <string name="msg_saved_older">Saxlanıldı, lakin son dəyişikliklər yoxdur: redaktor dayanmışdı</string>
     <string name="msg_scan_needs_ocr">Bu səhifə şəkildir. Axtarış və kopyalama üçün “Mətni tanı” alətini işə salın.</string>
+    <string name="msg_too_large">Bu, telefonun yaddaşı üçün çox böyükdür</string>
     <string name="msg_up_to_date">Sizdə ən son versiyadır</string>
     <string name="msg_update_failed">Yenilənmə alınmadı: %1$s</string>
     <string name="msg_update_unreachable">Yeni versiyanı yoxlamaq alınmadı. İnternet varmı?</string>

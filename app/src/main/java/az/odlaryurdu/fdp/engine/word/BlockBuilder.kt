@@ -606,6 +606,8 @@ internal class BlockBuilder(private val page: PageItems) {
                 val before = chars.getOrNull(chars.size - 2)
                 if (last != null && last.c == 0xAD) chars.removeAt(chars.lastIndex)
                 else if (last != null && last.c == '-'.code && before != null && Character.isLetter(before.c) && Character.isLowerCase(next.c)) chars[chars.lastIndex] = SourceChar(HYPHEN.code, last.x0, last.x1, last.base, last.size, last.look, last.underline, last.strike)
+                // "A-1" and names with a hyphen have no space behind it.
+                else if (last != null && last.c == '-'.code && before != null && Character.isLetterOrDigit(before.c) && Character.isLetterOrDigit(next.c)) Unit
                 // A dash between two names has no space after it, wherever the line ends.
                 else if (last != null && last.c == 0x2013 && before != null && Character.isLetter(before.c)) Unit
                 else if (last != null && !isCjk(last.c, next.c)) chars += SourceChar(32, last.x1, last.x1, last.base, last.size, last.look, last.underline && next.underline, false)

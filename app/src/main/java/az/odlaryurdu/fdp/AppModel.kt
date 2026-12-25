@@ -71,14 +71,13 @@ class Making(val total: Int, val cancel: () -> Unit) {
 class AppModel(app: Application) : AndroidViewModel(app) {
     val messages = Channel<Message>(Channel.UNLIMITED)
     /** For all work of the app. What goes wrong unexpectedly, as with a full storage, is told and does not end the app. */
-    val scope = CoroutineScope(viewModelScope.coroutineContext + CoroutineExceptionHandler { _, e -> messages.trySend(Message(R.string.msg_failed, e.message ?: e.javaClass.simpleName)) })
+    val scope = CoroutineScope(viewModelScope.coroutineContext + CoroutineExceptionHandler { _, e -> messages.trySend(Message.of(e)) })
     val settings = Settings(app)
     private val recovery = Recovery(File(app.filesDir, "recovery"))
-    val files = DocumentFiles(app, recovery::keep)
-    private val writer = Mutex()
-    val library = Library(File(app.filesDir, "library.json")) { work ->
-        scope.launch(Dispatchers.IO + NonCancellable) { writer.withLock { work() } }
-    }
+    val files = DocumentFiles(app, recovery)
+    /** Writes one after the other, so that the latest state is what stays. */
+    private val writer = Dispatchers.IO.limitedParallelism(1)
+    val library = Library(File(app.filesDir, "library.json")) { work -> scope.launch(writer + NonCancellable) { work() } }
     val ocr = Ocr(app)
     val speech = Speech(app, scope)
     private val fonts = BundledFonts(app)
@@ -170,7 +169,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Throwable) {
                 // A document that is too large for the memory is one that cannot be opened.
                 if (e !is Exception && e !is OutOfMemoryError) throw e
-                messages.trySend(Message(R.string.msg_cannot_open, e.message.orEmpty()))
+                messages.trySend(Message.of(e, R.string.msg_cannot_open))
                 // The file is gone or access was withdrawn: such an entry is only in the way.
                 // A full storage also reads as "file not found", so a file of our own that is there is not gone.
                 val gone = (e is FileNotFoundException || e.cause is SecurityException) && !(source.scheme == "file" && source.toFile().exists())
@@ -234,6 +233,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         closeReader()
         reader = ReaderModel(uri, title, work, word, isSlides, unsaved, bookmarks, scope, settings, library, files, fonts, messages, recovery.reader::forget)
         screen = Screen.READER
+        val shown = reader
+        scope.launch {
+            while (true) {
+                delay(5000)
+                if (shown == null || shown !== reader) break
+                if (shown.wantsKeeping()) withContext(NonCancellable) { storeReader() }
+            }
+        }
         // Documents that exist only in the app leave the list only when the user deletes them.
         library.trim { files.isOwn(it.uri.toUri()) }.forEach { files.forget(it.uri.toUri()) }
     }
@@ -330,10 +337,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 withContext(Engine.dispatcher) { build(file) }
                 val work = files.newWorkFile(file.name)
                 withContext(Dispatchers.IO) { file.copyTo(work) }
+                // In the list from now on: closing it before it is on the screen must not take it for a leftover.
+                library.update(file.toUri().toString(), file.name)
                 show(file.toUri(), file.name, work, unsaved = false)
                 done()
             } catch (e: Exception) {
-                messages.trySend(Message(R.string.msg_failed, e.message.orEmpty()))
+                messages.trySend(Message.of(e))
             } finally {
                 opening = false
             }
@@ -389,16 +398,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     work = files.newWorkFile(own.name).also { own.copyTo(it) }
                 }
                 made = true
+                // In the list from now on: closing it before it is on the screen must not take it for a leftover.
+                library.update(own.toUri().toString(), own.name)
                 // Something else may have been opened from another app meanwhile.
-                if (opening || hasUnsaved()) {
-                    library.update(own.toUri().toString(), own.name)
-                    work?.delete()
-                } else show(own.toUri(), own.name, checkNotNull(work), unsaved = false)
+                if (opening || hasUnsaved()) work?.delete() else show(own.toUri(), own.name, checkNotNull(work), unsaved = false)
                 done()
                 if (placed.size < items.size) messages.trySend(Message(R.string.msg_pictures_left_out, items.size - placed.size))
             } catch (e: IOException) {
                 val full = e is NoSpace || files.freeSpace() < 16L * 1024 * 1024
-                messages.trySend(if (full) Message(R.string.msg_no_space) else Message(R.string.msg_failed, e.message.orEmpty()))
+                messages.trySend(if (full) Message(R.string.msg_no_space) else Message.of(e))
             } finally {
                 making = null
                 // Half a document is of no use to anyone and could not be found either.
@@ -414,7 +422,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private class NoSpace : IOException()
 
     val pictures = PictureList(File(app.filesDir, "pictures.json")) { work ->
-        scope.launch(Dispatchers.IO + NonCancellable) { writer.withLock { work() } }
+        scope.launch(writer + NonCancellable) { work() }
     }
 
     /** Shows the list of pictures with [uris] added to it. */
@@ -599,7 +607,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: IOException) {
                 // The copy stays where it is and is offered again at the next start.
-                messages.trySend(Message(R.string.msg_failed, e.message.orEmpty()))
+                messages.trySend(Message.of(e))
             }
         }
     }

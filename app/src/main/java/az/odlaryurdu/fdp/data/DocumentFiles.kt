@@ -26,9 +26,11 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
-/** Moves documents between the user's storage and the private files the engine works on. */
-/** @param keep gets the old content of a document that could neither be written nor put back */
-class DocumentFiles(private val context: Context, private val keep: (File, title: String) -> Unit) {
+/**
+ * Moves documents between the user's storage and the private files the engine works on.
+ * @param recovery has the old content of a document as long as the new one is not there
+ */
+class DocumentFiles(private val context: Context, private val recovery: Recovery) {
     private val resolver: ContentResolver = context.contentResolver
 
     /** Documents that live in the app: scans, new files and ones received without lasting access. */
@@ -217,15 +219,25 @@ class DocumentFiles(private val context: Context, private val keep: (File, title
         }
         // Writing empties the document first, so what was in it is put back when writing fails.
         val before = newWorkFile("x.old")
-        val saved = runCatching { copy(to, before) }.isSuccess
+        try {
+            copy(to, before)
+        } catch (e: IOException) {
+            // Without that a full storage would cost the document. A new one is empty, and some cannot be read then.
+            if (sizeOf(to) > 0) throw e
+        }
+        // Until the new contents are there the old ones are found again even if the app ends now.
+        val name = displayName(to)
+        val kept = if (before.length() > 0) runCatching { recovery.keep(before, name) }.getOrNull() else null
+        val old = kept ?: before
         try {
             pour(from, to)
         } catch (e: Throwable) {
-            if (saved) runCatching { pour(before, to) }.onFailure { runCatching { keep(before, displayName(to)) } }
+            if (old.length() > 0 && runCatching { pour(old, to) }.isSuccess) kept?.let(recovery::drop)
             throw e
         } finally {
             before.delete()
         }
+        kept?.let(recovery::drop)
         keepAccess(to)
     }
 
@@ -237,6 +249,11 @@ class DocumentFiles(private val context: Context, private val keep: (File, title
             throw IOException(e)
         }
     }
+
+    /** 0 when it is empty or nobody knows. */
+    private fun sizeOf(uri: Uri): Long = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L }
+    }.getOrNull() ?: 0L
 
     fun readBytes(uri: Uri): ByteArray = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Cannot read $uri")
 
