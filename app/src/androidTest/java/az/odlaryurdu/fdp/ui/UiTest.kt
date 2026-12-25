@@ -18,10 +18,14 @@ import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inspector.WindowInspector
+import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.net.toUri
@@ -197,6 +201,23 @@ class UiTest {
     private fun tap(id: Int) = click(By.text(s(id)))
     private fun press(id: Int) = click(By.desc(s(id)))
 
+    /** The middle of a key on the screen as the web page itself has it, or null when it has no such key. */
+    private fun placeOfKey(label: String): Point? {
+        fun View.pages(): List<WebView> = if (this is WebView) listOf(this) else if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).pages() } else emptyList()
+        val script = """(() => { const key = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === ${org.json.JSONObject.quote(label)} && b.offsetWidth);
+            if (!key) return null; const r = key.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].map((v) => v * devicePixelRatio) })()"""
+        for (page in onMain { WindowInspector.getGlobalWindowViews().flatMap { it.pages() }.filter { it.isShown } }) {
+            var answer: String? = null
+            onMain { page.evaluateJavascript(script) { answer = it } }
+            until("an answer") { answer != null }
+            if (answer == "null") continue
+            val at = org.json.JSONArray(answer)
+            val corner = onMain { IntArray(2).also(page::getLocationOnScreen) }
+            return Point(corner[0] + at.getDouble(0).toInt(), corner[1] + at.getDouble(1).toInt())
+        }
+        return null
+    }
+
     /** A key of the formula editor. Web views name their buttons in the text or in the description. */
     private fun webKey(label: String, press: Boolean = true) {
         val end = System.currentTimeMillis() + SLOW
@@ -210,7 +231,7 @@ class UiTest {
                 val at = settled(key).visibleBounds
                 Thread.sleep(400)
                 val again = look()
-                if (again?.visibleBounds == at) return again.click()
+                if (again?.visibleBounds == at) return placeOfKey(label)?.let { device.click(it.x, it.y); Unit } ?: again.click()
             } catch (_: StaleObjectException) {
                 // The page was drawn anew in the meantime: the key is looked for again.
             }
