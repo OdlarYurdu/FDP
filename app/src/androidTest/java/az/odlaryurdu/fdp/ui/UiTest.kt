@@ -822,7 +822,10 @@ class UiTest {
         assertEquals(2, onMain { app.readers.size })
         note("İkinci")
         shot("05-two-documents")
-        click(By.textStartsWith("Mühazirə"))
+        val other = onMain { model }
+        // A document that the app knows already keeps the name that it has there.
+        val name = onMain { first.title }
+        click(By.text(name))
         until("the first document") { app.reader === first }
         until("its page") { first.viewport.isReady && first.currentPage == 4 && first.renderer.base[4] != null }
         shot("05-first-again")
@@ -832,19 +835,21 @@ class UiTest {
         until("copies") { listOf("document.pdf", "document-2.pdf").all { File(target.filesDir, "recovery/$it").exists() } }
         // Documents without changes make room for others, and only those.
         for (n in 1..5) {
-            val next = store(demoFile("formula.pdf"), "Əlavə $n.pdf", "application/pdf")
+            // The same contents would be the same document.
+            val file = demoFile("formula.pdf").apply { appendText("\n%$n\n") }
+            val next = store(file, "Əlavə $n.pdf", "application/pdf")
             onMain { app.open(next) }
-            until("document $n", SLOW) { app.reader?.let { it.uri == next && it.phase == ReaderModel.Phase.Ready } == true }
+            until("document $n", SLOW) { app.reader?.let { it.title.startsWith("Əlavə $n") && it.phase == ReaderModel.Phase.Ready } == true }
         }
         assertEquals(AppModel.MOST_OPEN, onMain { app.readers.size })
-        assertTrue(onMain { first in app.readers && app.readers.any { it.uri == second } && app.readers.none { it.title.startsWith("Əlavə 1") } })
+        assertTrue(onMain { first in app.readers && other in app.readers && app.readers.none { it.title.startsWith("Əlavə 1") } })
         shot("05-many-documents")
         onMain { app.switchTo(first) }
-        click(By.descStartsWith(s(R.string.close_document, "Mühazirə")))
+        click(By.descStartsWith(s(R.string.close_document, name)))
         find(By.text(s(R.string.unsaved_title)))
         tap(R.string.discard)
         until("closed") { first !in app.readers && app.screen == Screen.READER }
-        assertEquals(1, runBlocking { app.readers.first { it.uri == second }.notesOf(0).size })
+        assertEquals(1, runBlocking { other.notesOf(0).size })
         assertFalse(File(target.filesDir, "recovery/document.pdf").exists())
         while (onMain { app.reader != null }) onMain { app.closeReader() }
         assertEquals(Screen.HOME, onMain { app.screen })

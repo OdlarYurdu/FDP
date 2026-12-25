@@ -57,7 +57,10 @@ internal class OldWordWriter(private val doc: OldDocument) {
 
     private val text = doc.text
     private val pictures = ArrayList<OldPicture>()
-    private val ids = doc.styles.map { s -> if (s == null || s.kind !in 1..2) null else if (s.number == 0) "Normal" else if (s.name.startsWith("heading ")) "Heading" + s.name.substring(8) else "S${s.number}" }
+    private val ids = HashSet<String>().let { taken -> doc.styles.map { s -> if (s == null || s.kind !in 1..2) null else idOf(s).takeIf { taken.add(it.lowercase()) } ?: "S${s.number}".also { taken += it.lowercase() } } }
+
+    /** Like Word makes them: "List Paragraph" is "ListParagraph". Editors show these where they do not know the name. */
+    private fun idOf(s: OldDocument.Style) = if (s.number == 0) "Normal" else s.name.split(' ').joinToString("") { w -> w.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }.replaceFirstChar(Char::uppercaseChar) }.ifEmpty { "S${s.number}" }
     private val sections = doc.sections()
     private val sectionEnds = sections.associate { it }
     private val uses = doc.usedLists()?.let { it.i32(0).coerceIn(0, 2046) } ?: 0

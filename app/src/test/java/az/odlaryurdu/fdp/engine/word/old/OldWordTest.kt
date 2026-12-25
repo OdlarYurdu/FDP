@@ -30,6 +30,10 @@ class OldWordTest {
         OldWord.convert(old, made)
         assertEquals(words(new), words(made))
         val document = parts(made).getValue("word/document.xml").decodeToString()
+        val styles = parts(made).getValue("word/styles.xml").decodeToString()
+        val ids = Regex("""w:styleId="([^"]*)"""").findAll(styles).map { it.groupValues[1] }.toList()
+        assertEquals(ids.size, ids.map(String::lowercase).toSet().size)
+        assertTrue("$ids", ids.containsAll(listOf("Normal", "Heading1", "Title")))
         for (part in listOf("<w:tbl>", "<w:b/>", "<w:sectPr")) assertTrue(part, part in document)
         for ((name, bytes) in parts(made)) if (name.endsWith(".xml") || name.endsWith(".rels")) DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(bytes.inputStream())
     }
