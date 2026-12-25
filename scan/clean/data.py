@@ -51,6 +51,14 @@ def clean(n,r,rng):
         for _ in range(r.randint(1,8)):
             y=r.randint(0,n); t.line([(0,y),(n,y)],col(),ink,width=r.choice([1,1,2,3]))
         for _ in range(r.randint(0,4)): x=r.randint(0,n); t.line([(x,0),(x,n)],col(),ink,width=r.choice([1,1,2]))
+    if not dark and r.random()<.22:      # a printed band or box of plain grey or colour: a ground, not ink, so it becomes white
+        g=r.randint(118,205); f=(g,g,g) if r.random()<.6 else tuple(min(235,max(90,g+r.randint(-45,45))) for _ in range(3))
+        if r.random()<.6: w=r.randint(n//6,n); x0=r.choice([-10,-10,r.randint(0,n-20),n-w]); q=[x0,r.choice([-10,-10,r.randint(0,n//2)]),x0+w,n+10] if r.random()<.6 else [-10,x0,n+10,x0+w]
+        else: x0,y0=r.randint(-60,n-60),r.randint(-60,n-60); q=[x0,y0,x0+r.randint(60,n),y0+r.randint(40,n)]
+        t.box(q,f,None,255,None,1)
+        if r.random()<.5:                # printed with dots
+            c=np.asarray(t.a).astype(np.float32); m=(np.abs(c-np.array(f)).max(-1)<2)[...,None]; yy,xx=np.mgrid[0:n,0:n]; k=r.uniform(.6,2.4); u=r.uniform(0,1.5)
+            c=c+m*r.uniform(6,40)*(np.sin((xx*np.cos(u)+yy*np.sin(u))*k)*np.sin((yy*np.cos(u)-xx*np.sin(u))*k))[...,None]; t.a=Image.fromarray(np.clip(c,0,255).astype(np.uint8)); t.d=ImageDraw.Draw(t.a)
     y=r.randint(-30,20)
     if r.random()<.93:
         base=int(np.exp(r.uniform(math.log(13),math.log(44)))); f=r.choice(FONTS); c=col(); x0=r.choice([-60,-60,r.randint(0,n//2)])

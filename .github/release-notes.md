@@ -22,6 +22,10 @@ Black pages with real pictures, text that makes room for itself, and presentatio
 - Screens, bars and cards move more smoothly, and the side panel can be pushed away with a finger.
 - On a phone held sideways the scanner, the picture list and the Word editor use the space better.
 
+**Scanner**
+
+- The AI that turns a photo into black letters on white paper was trained much longer. Coloured letters come out black, coloured bands leave fewer grey blotches, thin letters break less often, and pages with a dark ground stay dark.
+
 **Safety**
 
 - FDP asks for one permission less. What is left: internet and installing, only for updates, and the camera, only for scanning.
