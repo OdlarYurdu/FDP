@@ -187,6 +187,13 @@ class UiTest {
         return settled(field)
     }
 
+    /** The button of a sheet that is named like the sheet itself, whose title stands above. */
+    private fun confirm(id: Int) {
+        find(By.text(s(id)))
+        for (i in 1..50) if (device.findObjects(By.text(s(id))).size > 1) break else Thread.sleep(100)
+        settled(device.findObjects(By.text(s(id))).maxBy { it.visibleBounds.top }).click()
+    }
+
     private fun tap(id: Int) = click(By.text(s(id)))
     private fun press(id: Int) = click(By.desc(s(id)))
 
@@ -921,7 +928,7 @@ class UiTest {
         tap(R.string.split_pages)
         find(By.res("split-field")).text = "1, 2-$count"
         shot("16-split-pages")
-        click(By.text(s(R.string.split)).clickable(true))
+        confirm(R.string.split)
         until("two documents", SLOW) { model.made?.files?.size == 2 }
         shot("16-split-done")
         val parts = onMain { model.made!!.files }
@@ -957,7 +964,7 @@ class UiTest {
         click(By.text("İkinci.docx"))
         press(R.string.merge)
         shot("17-merge")
-        click(By.text(s(R.string.merge)).clickable(true))
+        confirm(R.string.merge)
         until("joined", 3 * SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
         shot("17-merged")
         val alone = runBlocking(Engine.dispatcher) { PdfSession.open(demoFile(), fonts = BundledFonts(target)).run { pageCount.also { close() } } }
@@ -1356,8 +1363,10 @@ class UiTest {
             assertTrue("Yeni başlıq</a:t>" in new.getValue("ppt/slides/slide1.xml").toByteArray().decodeToString())
         }
         copy.delete()
+        // What was open before stays in sight until the new document has been read.
+        val before = onMain { app.reader }
         press(R.string.back)
-        until("read again", SLOW) { app.screen == Screen.READER && app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        until("read again", SLOW) { app.screen == Screen.READER && app.reader?.takeIf { it !== before }?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
         assertTrue(runBlocking { model.plainText(0) }.orEmpty().contains("Yeni başlıq"))
         shot("49-slides-changed")
     }
