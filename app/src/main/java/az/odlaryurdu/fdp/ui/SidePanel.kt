@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,19 +30,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,6 +64,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,18 +77,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.Bookmark
-import az.odlaryurdu.fdp.engine.AnnotInfo
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AttachmentInfo
+import az.odlaryurdu.fdp.engine.Note
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.SignatureState
+import az.odlaryurdu.fdp.engine.word.NotesDocument
 import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.word.DOCX_TYPE
 
 enum class PanelTab(val icon: ImageVector, val label: Int) {
     CONTENTS(Icons.AutoMirrored.Rounded.Toc, R.string.panel_contents),
@@ -131,7 +143,7 @@ fun SidePanel(
 }
 
 @Composable
-private fun Entry(title: String, detail: String?, selected: Boolean = false, onClick: () -> Unit, trailing: @Composable () -> Unit = {}) {
+private fun Entry(title: String, detail: String?, selected: Boolean = false, note: String? = null, onClick: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Row(
         Modifier.padding(horizontal = 8.dp).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
             .clickable(onClick = onClick).padding(start = 12.dp, end = 4.dp),
@@ -139,6 +151,7 @@ private fun Entry(title: String, detail: String?, selected: Boolean = false, onC
     ) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(title, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            if (!note.isNullOrEmpty()) Text(note, Modifier.padding(vertical = 2.dp), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic)
             if (!detail.isNullOrEmpty()) {
                 Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -258,17 +271,21 @@ fun AnnotKind.label(): Int = when (this) {
     AnnotKind.CARET, AnnotKind.OTHER -> R.string.annotation
 }
 
+/** Which of the annotations are listed. */
+private enum class Shown(val label: Int) { ALL(R.string.notes_all), MARKED(R.string.notes_marked), WRITTEN(R.string.notes_written) }
+
 @Composable
 private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
     var reading by remember { mutableStateOf(true) }
-    val list = remember { mutableStateListOf<AnnotInfo>() }
+    val list = remember { mutableStateListOf<Note>() }
     // What was read of a page holds until its next change.
-    val known = remember(model) { HashMap<Int, Pair<Int, List<AnnotInfo>>>() }
+    val known = remember(model) { HashMap<Int, Pair<Int, List<Note>>>() }
+    var shown by rememberSaveable { mutableStateOf(Shown.ALL) }
     LaunchedEffect(model, model.changes) {
-        val fresh = ArrayList<AnnotInfo>()
+        val fresh = ArrayList<Note>()
         for (p in 0 until model.pageCount) {
             val revision = model.revision(p)
-            val page = known[p]?.takeIf { it.first == revision } ?: (revision to model.annotationsOf(p).filter { it.kind != AnnotKind.OTHER }).also { known[p] = it }
+            val page = known[p]?.takeIf { it.first == revision } ?: (revision to model.notesOf(p)).also { known[p] = it }
             fresh += page.second
             // The first reading fills the list as it goes; later ones replace it at once.
             if (reading && fresh.size > list.size) {
@@ -282,22 +299,33 @@ private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
     }
     if (reading) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (list.isEmpty() && !reading) return Empty(R.string.empty_annotations)
+    val marked = list.filter { it.marked.isNotEmpty() }
+    val written = list.filter { it.comment.isNotEmpty() }
+    val these = when (shown) { Shown.ALL -> list; Shown.MARKED -> marked; Shown.WRITTEN -> written }
+    val useful = these.filter { it.marked.isNotEmpty() || it.comment.isNotEmpty() }
+    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Segments(Shown.entries.map { it to it.label }, shown, Modifier.weight(1f)) { shown = it }
+        ExportNotes(model, useful, !reading)
+    }
+    if (these.isEmpty() && !reading) return Empty(R.string.empty_annotations)
     LazyColumn {
-        itemsIndexed(list, key = { _, a -> "${a.id}" }) { i, a ->
-            if (i == 0 || list[i - 1].id.page != a.id.page) {
+        itemsIndexed(these, key = { _, n -> "${n.annot.id}" }) { i, n ->
+            val a = n.annot
+            if (i == 0 || these[i - 1].annot.id.page != a.id.page) {
                 Text(
                     stringResource(R.string.page_n, a.id.page + 1), Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp),
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 )
             }
+            val kind = stringResource(a.kind.label())
+            val title = n.marked.ifBlank { n.comment }.ifBlank { kind }
             val date = if (a.modifiedAt > 0) timeAgo(a.modifiedAt) else ""
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.padding(start = 16.dp).size(12.dp).clip(CircleShape).background(a.color?.let { Color(it or 0xFF000000.toInt()) } ?: MaterialTheme.colorScheme.outline))
                 Box(Modifier.weight(1f)) {
                     Entry(
-                        a.contents.ifBlank { stringResource(a.kind.label()) },
-                        listOf(if (a.contents.isBlank()) "" else stringResource(a.kind.label()), a.author, date).filter { it.isNotBlank() }.joinToString(" · "),
-                        selected = model.selectedAnnot?.id == a.id,
+                        title, listOf(if (title == kind) "" else kind, a.author, date).filter { it.isNotBlank() }.joinToString(" · "),
+                        selected = model.selectedAnnot?.id == a.id, note = n.comment.takeIf { n.marked.isNotBlank() },
                         onClick = {
                             model.goTo(a.id.page, a.rect)
                             model.select(a.id)
@@ -308,6 +336,28 @@ private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Takes the listed notes out of the document. */
+@Composable
+private fun ExportNotes(model: ReaderModel, notes: List<Note>, ready: Boolean) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val name = model.title.substringBeforeLast('.')
+    val file = "$name (${stringResource(R.string.panel_annotations).lowercase()})"
+    val document = NotesDocument(name, notes, { context.getString(R.string.page_n, it + 1) }, { context.getString(it.label()) })
+    val word = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { it?.let { to -> model.exportNotes(document, true, to) } }
+    val text = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let { to -> model.exportNotes(document, false, to) } }
+    Box {
+        IconAction(Icons.Rounded.IosShare, R.string.notes_export, ready && notes.isNotEmpty()) { open = true }
+        DropdownMenu(open, { open = false }) {
+            @Composable
+            fun item(label: Int, icon: ImageVector, action: () -> Unit) = DropdownMenuItem({ Text(stringResource(label)) }, { open = false; runCatching(action).onFailure { model.say(R.string.msg_no_app) } }, leadingIcon = { Icon(icon, null) })
+            item(R.string.notes_word, Icons.Rounded.Description) { word.launch("$file.docx") }
+            item(R.string.notes_text, Icons.AutoMirrored.Rounded.Notes) { text.launch("$file.txt") }
+            item(R.string.share, Icons.Rounded.Share) { shareText(context, document.text()) }
         }
     }
 }

@@ -342,6 +342,12 @@
     <string name="search_diacritics_hint">“e” also finds “é”</string>
     <string name="search_everywhere">Everywhere</string>
     <string name="no_files_found">No files found</string>
+    <string name="notes_all">All</string>
+    <string name="notes_export">Export notes</string>
+    <string name="notes_marked">Marked</string>
+    <string name="notes_text">Save as text</string>
+    <string name="notes_word">Save as Word</string>
+    <string name="notes_written">Notes</string>
     <string name="search_files">Search recent files</string>
     <string name="search_hint">Search in document</string>
     <string name="search_list">List</string>

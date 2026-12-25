@@ -33,5 +33,5 @@ object PageParts {
     /** What the name of a part ends with. */
     fun name(part: IntRange) = if (part.first == part.last) "${part.first + 1}" else "${part.first + 1}-${part.last + 1}"
 
-    private val PART = Regex("""(\d+)\s*([-–—]?)\s*(\d*)""")
+    private val PART = Regex("""(\d+)(?:\s*([-–—])\s*(\d*))?""")
 }

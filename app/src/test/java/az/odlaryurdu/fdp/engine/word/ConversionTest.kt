@@ -1,5 +1,9 @@
 package az.odlaryurdu.fdp.engine.word
 
+import az.odlaryurdu.fdp.engine.AnnotId
+import az.odlaryurdu.fdp.engine.AnnotInfo
+import az.odlaryurdu.fdp.engine.AnnotKind
+import az.odlaryurdu.fdp.engine.Note
 import az.odlaryurdu.fdp.engine.PRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +14,7 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -60,8 +65,7 @@ class ConversionTest {
     private fun convert(vararg pages: Paper): Word {
         val out = ByteArrayOutputStream()
         DocxWriter(WordDocument(pages.map { PageReader.read(it.page()) }).build(), "Sınaq <1> & \"2\"").write(out)
-        val parts = LinkedHashMap<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip -> while (true) parts[(zip.nextEntry ?: break).name] = zip.readBytes() }
+        val parts = unpack(out.toByteArray())
         val word = Word(parts)
         // Word refuses a file with a single broken part.
         parts.keys.filter { it.endsWith(".xml") || it.endsWith(".rels") }.forEach { assertNotNull(it, word.xml(it).documentElement) }
@@ -353,6 +357,26 @@ class ConversionTest {
         val out = ByteArrayOutputStream()
         DocxWriter(WordDocument.blank()).write(out)
         assertTrue(out.size() > 1000)
+    }
+
+    @Test fun notesBecomeADocumentOfTheirOwn() {
+        fun note(page: Int, kind: AnnotKind, marked: String, comment: String, author: String = "") =
+            Note(AnnotInfo(AnnotId(page, 1, 0), kind, PRect(0f, 0f, 1f, 1f), comment, author, 0xFFFF00, null, 1f, null, null, 0, false), marked)
+        val notes = NotesDocument("Radar <1>", listOf(
+            note(0, AnnotKind.HIGHLIGHT, "impuls & tezlik", "Bir\nİki", "Əli"), note(2, AnnotKind.STRIKEOUT, "köhnə", ""), note(2, AnnotKind.TEXT, "", "Qeyd"),
+        ), { "Səhifə ${it + 1}" }, { it.name })
+        assertEquals(
+            "Radar <1>\n\nSəhifə 1\n\n“impuls & tezlik”\n→ Bir\nİki\n(Əli)\n\nSəhifə 3\n\n“köhnə”\n(STRIKEOUT)\n\nQeyd\n(TEXT)\n", notes.text(),
+        )
+        val file = File.createTempFile("notes", ".docx").apply { deleteOnExit() }
+        notes.writeWord(file)
+        val word = Word(unpack(file.readBytes()))
+        assertEquals(listOf("Radar <1>", "Səhifə 1", "impuls & tezlik", "Bir", "İki", "Əli", "Səhifə 3", "köhnə", "STRIKEOUT", "Qeyd", "TEXT"), word.paragraphs)
+        assertEquals(1, word.all("w:strike").size)
+    }
+
+    private fun unpack(file: ByteArray) = LinkedHashMap<String, ByteArray>().also { parts ->
+        ZipInputStream(ByteArrayInputStream(file)).use { zip -> while (true) parts[(zip.nextEntry ?: break).name] = zip.readBytes() }
     }
 
     private companion object {

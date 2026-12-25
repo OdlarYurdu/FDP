@@ -44,7 +44,9 @@ import az.odlaryurdu.fdp.engine.OutlineNode
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
+import az.odlaryurdu.fdp.engine.Note
 import az.odlaryurdu.fdp.engine.PageLink
+import az.odlaryurdu.fdp.engine.word.NotesDocument
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.PicturePdf
@@ -863,7 +865,21 @@ class ReaderModel(
         edit(id.page) { annotations.delete(id) }
     }
 
-    suspend fun annotationsOf(page: Int): List<AnnotInfo> = engine { runCatching { annotations.list(page) }.getOrDefault(emptyList()) }.orEmpty()
+    suspend fun notesOf(page: Int): List<Note> = engine { runCatching { annotations.notes(page) }.getOrDefault(emptyList()) }.orEmpty()
+
+    /** Writes what was marked and written into a document of its own. */
+    fun exportNotes(notes: NotesDocument, asWord: Boolean, to: Uri) = longTask(R.string.busy_saving) {
+        val file = files.newWorkFile("notes")
+        try {
+            withContext(Dispatchers.IO) {
+                if (asWord) notes.writeWord(file) else file.writeText(notes.text())
+                files.write(file, to)
+            }
+            say(R.string.msg_saved)
+        } finally {
+            file.delete()
+        }
+    }
 
     fun applyRedactions() = edit(after = { n: Int -> say(if (n > 0) R.string.msg_redacted else R.string.msg_no_redactions) }) {
         annotations.applyRedactions()

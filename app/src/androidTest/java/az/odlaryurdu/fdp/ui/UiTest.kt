@@ -293,7 +293,7 @@ class UiTest {
         device.waitForIdle(1500)
     }
 
-    private fun annotations(page: Int) = runBlocking { model.annotationsOf(page) }
+    private fun annotations(page: Int) = runBlocking { model.notesOf(page).map { it.annot } }
 
     // ---- Tests --------------------------------------------------------------------------------
 
@@ -850,7 +850,7 @@ class UiTest {
         press(R.string.tool_rectangle)
         val b = at("Ölçülər", 1)
         device.drag(b.x + 60, b.y - 50, b.x + 500, b.y + 60, 20)
-        until("three annotations") { runBlocking { model.annotationsOf(1) }.size == 3 }
+        until("three annotations") { annotations(1).size == 3 }
         press(R.string.tool_arrow)
         device.drag(b.x + 700, b.y + 200, b.x + 520, b.y + 40, 20)
         shot("11-annotation-bar")
@@ -860,15 +860,15 @@ class UiTest {
         find(By.clazz("android.widget.EditText")).text = "Yoxlanıldı: Əli"
         shot("12-text-dialog")
         tap(R.string.ok)
-        until("text box") { runBlocking { model.annotationsOf(1) }.any { it.kind == AnnotKind.FREE_TEXT && it.contents == "Yoxlanıldı: Əli" } }
+        until("text box") { annotations(1).any { it.kind == AnnotKind.FREE_TEXT && it.contents == "Yoxlanıldı: Əli" } }
         press(R.string.done)
         shot("13-annotated")
         assertEquals(setOf(AnnotKind.HIGHLIGHT, AnnotKind.INK, AnnotKind.SQUARE, AnnotKind.LINE, AnnotKind.FREE_TEXT), annotations(1).map { it.kind }.toSet())
 
         press(R.string.undo)
-        until("undo") { runBlocking { model.annotationsOf(1) }.none { it.kind == AnnotKind.FREE_TEXT } }
+        until("undo") { annotations(1).none { it.kind == AnnotKind.FREE_TEXT } }
         press(R.string.redo)
-        until("redo") { runBlocking { model.annotationsOf(1) }.any { it.kind == AnnotKind.FREE_TEXT } }
+        until("redo") { annotations(1).any { it.kind == AnnotKind.FREE_TEXT } }
 
         device.click(word.x, word.y)
         click(By.desc(s(R.string.style)))
@@ -880,7 +880,73 @@ class UiTest {
         tap(R.string.bar_contents)
         press(R.string.panel_annotations)
         shot("15-annotation-list")
+        // The text box and the note say something; a drawing alone does not.
+        tap(R.string.notes_written)
+        find(By.text("Yoxlanıldı: Əli"))
+        press(R.string.notes_export)
+        find(By.text(s(R.string.notes_word)))
+        shot("15-notes-export")
         device.pressBack()
+        device.pressBack()
+    }
+
+    @Test fun splitsAndShrinksADocument() {
+        open(demoFile(), "Bölünən.pdf")
+        val count = onMain { model.pageCount }
+        val before = onMain { app.library.entries.size }
+        tap(R.string.bar_tools)
+        tap(R.string.split)
+        shot("16-split")
+        tap(R.string.split_pages)
+        find(By.res("split-field")).text = "1, 2-$count"
+        shot("16-split-pages")
+        click(By.text(s(R.string.split)).clickable(true))
+        until("two documents", SLOW) { model.made?.files?.size == 2 }
+        shot("16-split-done")
+        val parts = onMain { model.made!!.files }
+        val pages = runBlocking(Engine.dispatcher) { parts.map { f -> PdfSession.open(f).run { pageCount.also { close() } } } }
+        assertEquals(listOf(1, count - 1), pages)
+        assertEquals(before + 2, onMain { app.library.entries.size })
+        tap(R.string.close)
+
+        tap(R.string.bar_tools)
+        tap(R.string.shrink)
+        shot("16-shrink")
+        tap(R.string.shrink_strong)
+        // The document has hardly any pictures, so there may be nothing to gain: then no file is left behind.
+        until("shrunk", SLOW) { model.busy == null }
+        shot("16-shrink-done")
+        val made = onMain { model.made }
+        assertEquals(before + if (made == null) 2 else 3, onMain { app.library.entries.size })
+        if (made != null) assertTrue("${made.before} -> ${made.after}", made.after < made.before)
+        onMain {
+            model.made = null
+            app.remove(app.library.entries.filter { e -> (parts + made?.files.orEmpty()).any { Uri.fromFile(it).toString() == e.uri } })
+        }
+        assertFalse(onMain { model.isDirty })
+    }
+
+    @Test fun joinsDocuments() {
+        val first = store(demoFile(), "Birinci.pdf", "application/pdf")
+        val second = store(demoFile("hesabat.docx"), "İkinci.docx", DOCX_TYPE)
+        start(Intent(Intent.ACTION_MAIN))
+        until("home") { app.screen == Screen.HOME }
+        onMain { listOf(second to "İkinci.docx", first to "Birinci.pdf").forEach { (uri, name) -> app.library.update(uri.toString(), name) } }
+        settled(find(By.text("Birinci.pdf"))).longClick()
+        click(By.text("İkinci.docx"))
+        press(R.string.merge)
+        shot("17-merge")
+        click(By.text(s(R.string.merge)).clickable(true))
+        until("joined", 3 * SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true }
+        shot("17-merged")
+        val alone = runBlocking(Engine.dispatcher) { PdfSession.open(demoFile()).run { pageCount.also { close() } } }
+        assertTrue(onMain { model.pageCount } > alone)
+        val made = onMain { app.library.entries.first() }
+        assertEquals("Birinci +1.pdf", made.title)
+        onMain {
+            app.closeReader()
+            app.remove(app.library.entries.filter { it.uri in listOf(first.toString(), second.toString(), made.uri) })
+        }
     }
 
     @Test fun editsPrintedText() {
@@ -1166,10 +1232,10 @@ class UiTest {
 
         // One step back brings it home.
         press(R.string.undo)
-        until("undone") { runBlocking { model.annotationsOf(0) }.any { it.kind == AnnotKind.STAMP } }
+        until("undone") { annotations(0).any { it.kind == AnnotKind.STAMP } }
         assertEquals(listOf(0), pages())
         press(R.string.redo)
-        until("done again") { runBlocking { model.annotationsOf(there) }.any { it.kind == AnnotKind.STAMP } }
+        until("done again") { annotations(there).any { it.kind == AnnotKind.STAMP } }
 
         // In the book the sheet is turned at its side.
         try {
@@ -1262,7 +1328,7 @@ class UiTest {
         device.swipe(arrayOf(p(.2f, .6f), p(.3f, .2f), p(.35f, .7f), p(.45f, .4f), p(.55f, .65f), p(.7f, .35f), p(.85f, .6f)), 8)
         shot("40-signature")
         tap(R.string.place)
-        until("signature") { runBlocking { model.annotationsOf(0) }.any { it.kind == AnnotKind.STAMP } }
+        until("signature") { annotations(0).any { it.kind == AnnotKind.STAMP } }
         shot("41-signature-placed")
 
         // A page that is only a picture.

@@ -341,6 +341,12 @@
     <string name="search_diacritics_hint">“o” yazanda “ö” də tapılır</string>
     <string name="search_everywhere">Hər yerdə</string>
     <string name="no_files_found">Fayl tapılmadı</string>
+    <string name="notes_all">Hamısı</string>
+    <string name="notes_export">Qeydləri ixrac et</string>
+    <string name="notes_marked">İşarələnən</string>
+    <string name="notes_text">Mətn kimi saxla</string>
+    <string name="notes_word">Word kimi saxla</string>
+    <string name="notes_written">Qeydlər</string>
     <string name="search_files">Son fayllarda axtar</string>
     <string name="search_hint">Sənəddə axtar</string>
     <string name="search_list">Siyahı</string>

@@ -132,6 +132,16 @@ class EngineTest {
 
     // ---- Annotations --------------------------------------------------------------------------
 
+    @Test fun notesTellWhatIsMarked() {
+        val s = session(textPdf(listOf("Birinci setir burada", "ikinci setir de var")))
+        s.annotations.addNote(0, PPoint(300f, 700f), "Aşağıda", style)
+        s.annotations.addMarkup(0, AnnotKind.UNDERLINE, s.search(0, "ikinci setir", SearchOptions()).single().quads, style)
+        val id = s.annotations.addMarkup(0, AnnotKind.HIGHLIGHT, s.search(0, "setir burada", SearchOptions()).single().quads, style)
+        s.annotations.setContents(id, "Buna bax")
+        assertEquals(listOf("setir burada" to "Buna bax", "ikinci setir" to "", "" to "Aşağıda"), s.annotations.notes(0).map { it.marked to it.comment })
+        s.close()
+    }
+
     @Test fun annotationsSurviveSaveAndUndo() {
         val s = session(textPdf(listOf("Salam dunya")))
         val quads = s.search(0, "Salam", SearchOptions()).single().quads

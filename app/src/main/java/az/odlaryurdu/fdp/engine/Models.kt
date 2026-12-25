@@ -96,6 +96,11 @@ class Formula(val latex: String, val x: Float, val bottom: Float, val width: Flo
 }
 
 /** Colours are ARGB ints; opacity is separate because PDF stores it separately. */
+/** What was marked or written on a page. [marked] is the text of the page below the mark. */
+class Note(val annot: AnnotInfo, val marked: String) {
+    val comment get() = annot.contents.trim()
+}
+
 data class AnnotStyle(
     val color: Int = 0xFFE53935.toInt(),
     val fillColor: Int? = null,

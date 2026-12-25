@@ -28,6 +28,29 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
 
     fun get(id: AnnotId): AnnotInfo? = list(id.page).firstOrNull { it.id.matches(id) }
 
+    /** The annotations with the text that is marked by them, from the top of the page to its bottom. */
+    fun notes(page: Int): List<Note> {
+        val all = list(page).filter { it.kind != AnnotKind.OTHER }.sortedWith(compareBy({ it.rect.y0 }, { it.rect.x0 }))
+        if (all.none { it.kind.isTextMarkup }) return all.map { Note(it, "") }
+        val annotations = session.pdfPage(page).annotations.orEmpty()
+        val lines = session.structuredText(page).blocks.orEmpty().flatMap { b -> b.lines.orEmpty().map { l -> l.chars.orEmpty().map { Char(it.c) to it.quad.toPQuad().bounds } } }
+        return all.map { info ->
+            val a = annotations[info.id.index]
+            if (!info.kind.isTextMarkup || a.quadPointCount == 0) return@map Note(info, "")
+            val areas = a.quadPoints.map { it.toPQuad().bounds }
+            val words = lines.mapNotNull { line ->
+                line.filter { (_, r) -> areas.any { it.contains(PPoint(r.centerX, r.centerY)) } }.joinToString("") { it.first.text }.trim().ifEmpty { null }
+            }
+            val text = words.fold("") { before, next ->
+                if (before.length > 1 && before.last() in "-\u00AD\u2010" && before[before.length - 2].isLetter() && next.first().isLowerCase()) before.dropLast(1) + next
+                else if (before.isEmpty()) next else "$before $next"
+            }
+            Note(info, TextFormula.without(text).trim())
+        }
+    }
+
+    private class Char(c: Int) { val text = if (c in 1..0x10FFFF) String(Character.toChars(c)) else "" }
+
     /** Topmost annotation at [at]; [slop] widens thin targets such as lines. */
     fun hitTest(page: Int, at: PPoint, slop: Float): AnnotInfo? = list(page).lastOrNull { info ->
         when (info.kind) {
