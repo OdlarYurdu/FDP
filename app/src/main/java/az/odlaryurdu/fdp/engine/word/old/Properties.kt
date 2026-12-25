@@ -74,6 +74,9 @@ internal class Border(val kind: String, val width: Int, val color: String?, val 
             22 to "dashSmallGap", 23 to "dashDotStroked", 24 to "threeDEmboss", 25 to "threeDEngrave", 26 to "outset", 27 to "inset",
         )
 
+        /** Says that a cell has no line here, whatever its table says. */
+        val NONE = Border("nil", 0, null, 0)
+
         private fun of(kind: Int, width: Int, color: String?, space: Int) =
             if (kind == 0 || kind == 0xFF) null else Border(KINDS[kind] ?: "single", width.coerceIn(2, 96), color, space)
 
@@ -406,7 +409,7 @@ internal class RowProperties {
                     later += { for (i in 0 until (v.size - 1) / 10) cells.getOrNull(from + i)?.shade = shade(v, 1 + 10 * i) }
                 }
                 0xD620, 0xD62F -> if (v.size >= 8) {
-                    val line = if (code == 0xD620) Border.old(v, 4) else if (v.size >= 12) Border.of(v, 4) else null
+                    val line = if (code == 0xD620) cellLine(v, 4, old = true) else if (v.size >= 12) cellLine(v, 4, old = false) else null
                     val (from, to, sides) = Triple(v.u8(1), v.u8(2), v.u8(3))
                     later += { for (i in from until to) cells.getOrNull(i)?.let { c -> for (s in 0 until 4) if (sides shr s and 1 != 0) c.borders[s] = line } }
                 }
@@ -423,17 +426,21 @@ internal class RowProperties {
         val at = 3 + 2 * (n + 1)
         cells = List(n) { i ->
             val c = at + 20 * i
-            if (c + 20 <= v.size) CellProperties(v.u16(c), Array(4) { Border.old(v, c + 4 + 4 * it) }) else CellProperties(0, arrayOfNulls(4))
+            if (c + 20 <= v.size) CellProperties(v.u16(c), Array(4) { cellLine(v, c + 4 + 4 * it, old = true) }) else CellProperties(0, arrayOfNulls(4))
         }
     }
 
+    /** What a cell says about a line of its own; null when it says nothing. */
+    private fun cellLine(v: Bytes, at: Int, old: Boolean) =
+        if (v.i32(if (old) at else at + 4) == -1) Border.NONE else if (old) Border.old(v, at) else Border.of(v, at)
+
     /** The line on a side of a cell: its own one, or the one of the table. */
-    fun border(cell: Int, last: Int, side: Int, isTop: Boolean, isBottom: Boolean): Border? = cells[cell].borders[side] ?: when (side) {
+    fun border(cell: Int, last: Int, side: Int, isTop: Boolean, isBottom: Boolean): Border? = (cells[cell].borders[side] ?: when (side) {
         0 -> borders[if (isTop) 0 else 4]
         1 -> borders[if (cell == 0) 1 else 5]
         2 -> borders[if (isBottom) 2 else 4]
         else -> borders[if (last == cells.lastIndex) 3 else 5]
-    }
+    }).takeIf { it !== Border.NONE }
 }
 
 /** The paper of a part of the document. */

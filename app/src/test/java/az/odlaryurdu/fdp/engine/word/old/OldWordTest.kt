@@ -38,6 +38,28 @@ class OldWordTest {
         for ((name, bytes) in parts(made)) if (name.endsWith(".xml") || name.endsWith(".rels")) DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(bytes.inputStream())
     }
 
+    /** The cells of a page of titles often hide the lines that their table has. */
+    @Test fun cellsMayHideTheLinesOfTheirTable() {
+        fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val line = "04010000"
+        // The lines of a table, and three cells: one without lines, one that says nothing, one with a line of its own.
+        val table = "05D618" + line.repeat(6)
+        val cells = listOf("FFFFFFFF".repeat(4), "00000000".repeat(4), "0C010000".repeat(4)).joinToString("") { "00000000$it" }
+        val sizes = "03" + "0000" + "E803" + "D007" + "B80B"
+        val length = 1 + (sizes.length + cells.length) / 2
+        val row = RowProperties().apply { apply(Bytes(bytes(table + "08D6%02X00".format(length) + sizes + cells))) }
+        for (side in 0 until 4) assertEquals(listOf(null, 4, 12), List(3) { row.border(it, it, side, isTop = true, isBottom = true)?.width })
+    }
+
+    /** Word cuts a text wherever it was changed once, which tears words apart at the end of a line. */
+    @Test fun textThatLooksTheSameIsInOnePiece() {
+        val made = folder.newFile("b.docx")
+        OldWord.convert(old, made)
+        val pieces = Regex("""<w:r>(<w:rPr>(?:(?!</w:rPr>).)*</w:rPr>)?<w:t xml:space="preserve">[^<]*</w:t></w:r>(?=<w:r>(<w:rPr>(?:(?!</w:rPr>).)*</w:rPr>)?<w:t )""")
+            .findAll(parts(made).getValue("word/document.xml").decodeToString()).toList()
+        for (piece in pieces) assertFalse(piece.value, piece.groupValues[1] == piece.groupValues[2])
+    }
+
     @Test fun knowsWhatIsNoOldDocument() {
         assertFalse(OldWord.isOldWord(new))
         // Protected with a password, a DOCX is in the same kind of file.

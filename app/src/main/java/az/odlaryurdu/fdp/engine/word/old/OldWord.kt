@@ -37,6 +37,8 @@ internal class OldWordWriter(private val doc: OldDocument) {
         val xml = StringBuilder()
         val links = StringBuilder()
         var count = 0
+        /** The look of the text that was written last, and where it ends. */
+        var last: Pair<String, Int>? = null
     }
 
     private class Paragraph(val from: Int, val mark: Int, val look: ParagraphProperties) {
@@ -323,6 +325,7 @@ internal class OldWordWriter(private val doc: OldDocument) {
         runs(p.from, p.mark, p.look.style)
         closeLink()
         x.append("</w:p>")
+        part.last = null
         if (nesting == 0) {
             x.insert(start, above).append(below)
             above.setLength(0)
@@ -344,7 +347,13 @@ internal class OldWordWriter(private val doc: OldDocument) {
             if (link != null) part.xml.append("""<w:hyperlink r:id="$link">""")
             openLink = link
         }
-        part.xml.append("<w:r>").append(look).append(inside).append("</w:r>")
+        // Word cuts a text wherever it was changed once. Pieces that look the same become one again.
+        if (part.last == look to part.xml.length && inside.startsWith(TEXT)) {
+            part.xml.setLength(part.xml.length - "</w:t></w:r>".length)
+            part.xml.append(inside, TEXT.length, inside.length)
+        } else part.xml.append("<w:r>").append(look).append(inside)
+        part.xml.append("</w:r>")
+        part.last = if (inside.endsWith("</w:t>") && inside.lastIndexOf("<w:t") == inside.lastIndexOf(TEXT)) look to part.xml.length else null
     }
 
     private fun runs(from: Int, to: Int, style: Int?) {
@@ -359,7 +368,7 @@ internal class OldWordWriter(private val doc: OldDocument) {
             val inside = StringBuilder()
             val letters = StringBuilder()
             fun settle() {
-                if (letters.isNotEmpty()) inside.append("<w:t xml:space=\"preserve\">").append(escape(letters.toString())).append("</w:t>")
+                if (letters.isNotEmpty()) inside.append(TEXT).append(escape(letters.toString())).append("</w:t>")
                 letters.clear()
             }
             fun flush() {
@@ -743,7 +752,7 @@ internal class OldWordWriter(private val doc: OldDocument) {
         if (doc.twoSided) append("<w:evenAndOddHeaders/>")
         append("<w:characterSpacingControl w:val=\"doNotCompress\"/>")
         for ((name, has) in listOf("footnote" to footnotes, "endnote" to endnotes)) if (has) append("""<w:${name}Pr><w:$name w:id="0"/><w:$name w:id="1"/></w:${name}Pr>""")
-        append("""<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>""")
+        append("""<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat></w:settings>""")
     }
 
     private fun types(headers: List<Part>, extra: List<Part>) = buildString {
@@ -755,6 +764,7 @@ internal class OldWordWriter(private val doc: OldDocument) {
     }
 
     private companion object {
+        const val TEXT = "<w:t xml:space=\"preserve\">"
         const val CELL = '\u0007'
         const val PAGE = '\u000C'
         const val FIELD_BEGIN = '\u0013'
