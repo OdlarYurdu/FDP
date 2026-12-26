@@ -6,6 +6,7 @@ import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.PDFPage
 import java.math.BigDecimal
 import java.math.RoundingMode
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -203,8 +204,11 @@ internal class PageContent(page: PDFPage) {
 
     // ---- Changing -----------------------------------------------------------------------------
 
-    /** What happens to a piece: everything below [top] moves down by [down] when [grows] is false, else it gets longer by that. */
-    data class Change(val down: Float, val top: Float = 0f, val height: Float = 0f) {
+    /**
+     * What happens to a piece: it moves down by [down] when [grows] is false, else it gets longer by that. A path with a [cut] gets
+     * longer there: what it has above that stays as it is, and what it has below goes down.
+     */
+    data class Change(val down: Float, val top: Float = 0f, val height: Float = 0f, val cut: Float? = null) {
         val grows get() = height > 0f
         /** The same in page space. */
         val matrix get() = if (grows) ((height + down) / height).let { k -> Affine(1f, 0f, 0f, k, 0f, top - top * k) } else Affine(1f, 0f, 0f, 1f, 0f, down)
@@ -260,7 +264,8 @@ internal class PageContent(page: PDFPage) {
                     val pattern = part.pattern?.let { stream.resources?.get("Pattern")?.get(it) }?.takeIf { it.isDictionary && change != null }
                     if (change?.grows == true || pattern != null) {
                         copyTo(part.from)
-                        put("q " + turn(part.ctm, move(now), change!!.matrix))
+                        val path = change!!.cut?.let { longer(stream.bytes, part, it, change.down - now, -now) }
+                        put("q " + if (path == null) turn(part.ctm, move(now), change.matrix) else "\n")
                         if (pattern != null) {
                             val all = patterns ?: pdf.copy(stream.resources!!.get("Pattern")).also { patterns = it }
                             val name = unused(all, "FDPp")
@@ -268,7 +273,7 @@ internal class PageContent(page: PDFPage) {
                             all.put(name, moved(pdf, pattern, shift))
                             put("/Pattern cs /$name scn\n")
                         }
-                        copyTo(part.to)
+                        if (path == null) copyTo(part.to) else { put(path); copied = part.to }
                         put("Q\n")
                         continue
                     }
@@ -296,6 +301,68 @@ internal class PageContent(page: PDFPage) {
         return out.toByteArray() to pdf.copy(stream.resources!!).also { own ->
             drawings?.let { own.put("XObject", it) }
             patterns?.let { own.put("Pattern", it) }
+        }
+    }
+
+    /**
+     * The path of [piece] with new points: those below [cut] go down by [below] and the others by [above]. So a frame gets longer
+     * while its lines stay as thick and its corners as round as they are. Null when there is something in it that is not part of a path.
+     */
+    private fun longer(bytes: ByteArray, piece: Piece, cut: Float, below: Float, above: Float): String? {
+        val own = piece.ctm.then(toPage)
+        val back = own.inverted()
+        val result = StringBuilder()
+        val figure = ArrayList<Pair<String, List<PPoint>>>()
+        fun finish() {
+            val points = figure.flatMap { it.second }
+            // A level line goes down as a whole.
+            val line = if (points.isEmpty()) null else PRect.bounding(points).takeIf { it.height < THIN }?.centerY
+            fun down(p: PPoint) = if ((line ?: p.y) > cut) below else above
+            fun put(name: String, all: List<PPoint>, by: (PPoint) -> Float) {
+                for (p in all) back.apply(PPoint(p.x, p.y + by(p))).let { result.append(number(it.x)).append(' ').append(number(it.y)).append(' ') }
+                result.append(name).append('\n')
+            }
+            var at: PPoint? = null
+            for ((name, all) in figure) {
+                val from = at
+                val end = all.lastOrNull() ?: from
+                val whole = if (from == null || name == "l" || name == "h") null else {
+                    // Where a corner goes over into an upright side, that side can get longer, and the corner stays round.
+                    val (upper, lower) = listOf(from to all[0], end!! to all[all.size - 2]).sortedBy { it.first.y }
+                    fun isUpright(side: Pair<PPoint, PPoint>) = abs(side.first.x - side.second.x) < 0.01f && abs(side.first.y - side.second.y) > 0.01f
+                    if (down(upper.first) == down(lower.first)) null else if (isUpright(upper)) below else if (isUpright(lower)) above else null
+                }
+                if (whole == null) put(name, all, ::down) else {
+                    if (whole != down(from!!)) put("l", listOf(from)) { whole }
+                    put(name, all) { whole }
+                    if (whole != down(end!!)) put("l", listOf(end), ::down)
+                }
+                at = end
+            }
+            figure.clear()
+        }
+        val reader = OperatorReader(bytes.copyOfRange(piece.from, piece.to))
+        val numbers = ArrayList<Float>()
+        while (true) {
+            reader.skipSpace()
+            val token = reader.next() ?: return result.toString()
+            if (token is Float) { numbers += token; continue }
+            val name = (token as? OperatorReader.Operator)?.name
+            if (numbers.size != when (name) { "m", "l" -> 2; "v", "y", "re" -> 4; "c" -> 6; "h", "f", "F", "f*", "S", "s", "B", "B*", "b", "b*" -> 0; else -> return null }) return null
+            val points = numbers.chunked(2) { (x, y) -> own.apply(PPoint(x, y)) }
+            when (name) {
+                "m" -> { finish(); figure += name to points }
+                "l", "c", "v", "y", "h" -> figure += name to points
+                "re" -> {
+                    finish()
+                    val (x, y, w, h) = numbers
+                    listOf(PPoint(x, y), PPoint(x + w, y), PPoint(x + w, y + h), PPoint(x, y + h)).forEachIndexed { i, p -> figure += (if (i == 0) "m" else "l") to listOf(own.apply(p)) }
+                    figure += "h" to emptyList()
+                    finish()
+                }
+                else -> { finish(); result.append(name).append('\n') }
+            }
+            numbers.clear()
         }
     }
 
@@ -330,11 +397,13 @@ internal class PageContent(page: PDFPage) {
 
     private fun number(v: Float): String = BigDecimal(v.toDouble()).setScale(6, RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()
 
-    private companion object {
-        val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
-        val EVERYWHERE = PRect(-1e6f, -1e6f, 1e6f, 1e6f)
-        val NOWHERE = PRect(0f, 0f, -1f, -1f)
-        const val DEEPEST = 4
-        const val MOST_DRAWINGS = 400
+    companion object {
+        /** What is lower than this is a line and no frame. */
+        const val THIN = 2.5f
+        private val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
+        private val EVERYWHERE = PRect(-1e6f, -1e6f, 1e6f, 1e6f)
+        private val NOWHERE = PRect(0f, 0f, -1f, -1f)
+        private const val DEEPEST = 4
+        private const val MOST_DRAWINGS = 400
     }
 }

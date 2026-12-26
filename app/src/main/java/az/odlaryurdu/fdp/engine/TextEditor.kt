@@ -785,11 +785,12 @@ class TextEditor internal constructor(private val session: PdfSession) {
             // The cells of a table can be in the middle by chance, but they are not alone at their height.
             val alone = lines.none { it !== first && it.rect.y0 < first.baseline && it.rect.y1 > first.baseline - first.size * 0.5f }
             val centered = alone && abs((first.left + own) - (left + right)) < first.size && first.left - left > first.size * 2
-            // Numbers under each other that end together, but do not begin together.
-            val under = lines.filter { it !== first && it.left < own && it.right > first.left && abs(it.size - first.size) < first.size * 0.06f }
+            val beside = lines.filter { it !== first && it.right <= first.left && it.rect.y0 < first.baseline && it.rect.y1 > first.baseline - first.size * 0.5f }.maxByOrNull { it.right }
+            // Numbers under each other that end together, but do not begin together. A line that comes from the column beside them can end there by chance.
+            val under = lines.filter { it !== first && it.left < own && it.right > first.left && abs(it.size - first.size) < first.size * 0.06f && (beside == null || it.left > beside.left + first.size) && !isParted(first, it.left, first.left) }
             if (!centered && under.count { abs(it.right - own) < 0.5f } >= 2 && under.none { abs(it.left - first.left) < 0.5f && abs(it.right - own) >= 0.5f } && under.any { abs(it.right - own) < 0.5f && abs(it.left - first.left) > first.size * 0.3f }) {
-                val beside = lines.filter { it !== first && it.right <= first.left && it.rect.y0 < first.baseline && it.rect.y1 > first.baseline - first.size * 0.5f }.maxOfOrNull { it.right + first.size * 0.5f }
-                return Column(minOf(first.left, maxOf(left, beside ?: left)), own, Align.RIGHT)
+                val cell = uprights.filter { it.x1 < first.left && it.y0 < first.baseline - first.size * 0.6f && it.y1 > first.baseline }.maxOfOrNull { it.x1 + first.size * 0.4f }
+                return Column(minOf(first.left, maxOf(left, beside?.let { it.right + first.size * 0.5f } ?: left, cell ?: left)), own, Align.RIGHT)
             }
             return if (centered) Column(left, right, Align.CENTER) else Column(first.left, maxOf(own, right, session.pageSize(page).run { x1 - (left - x0) }), Align.LEFT)
         }
@@ -803,16 +804,17 @@ class TextEditor internal constructor(private val session: PdfSession) {
     // ---- Reading ------------------------------------------------------------------------------
 
     private var read: Pair<StructuredText, List<List<Line>>>? = null
-    /** The upright lines on the page that was [read], as between the cells of a table. */
+    /** The upright lines on the page that was [read], as between the cells of a table, and the upright sides of frames. */
     private var uprights = emptyList<PRect>()
     /** The level lines there. */
     private var levels = emptyList<PRect>()
 
-    /** Whether an upright line stands between [left] and [right], as high as [line]. */
-    private fun isParted(line: Line, left: Float, right: Float): Boolean {
+    /** The upright lines between [left] and [right] that are as high as [line]. */
+    private fun parting(line: Line, left: Float, right: Float): List<PRect> {
         val slack = line.size * 0.2f
-        return uprights.any { it.x0 > left - slack && it.x1 < right + slack && it.y0 < line.baseline - line.size * 0.6f && it.y1 > line.baseline }
+        return uprights.filter { it.x0 > left - slack && it.x1 < right + slack && it.y0 < line.baseline - line.size * 0.6f && it.y1 > line.baseline }
     }
+    private fun isParted(line: Line, left: Float, right: Float) = parting(line, left, right).isNotEmpty()
     private val shapes = PrintedInk.Shapes()
 
     private fun blocks(page: Int): List<List<Line>> {
@@ -869,8 +871,30 @@ class TextEditor internal constructor(private val session: PdfSession) {
             override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
         })
         uprights = printed.uprights
-        levels = printed.rules
-        return withRules(withTitles(woven(blocks)), printed)
+        levels = printed.rules + printed.sides
+        return withRules(withTitles(woven(blocks.map { it.flatMap(::cells) })), printed)
+    }
+
+    /** Parts a line that is made of the texts of several cells, which stand so close to each other that they look like one. */
+    private fun cells(line: Line): List<Line> {
+        if (!line.isHorizontal || uprights.none { it.x0 > line.left && it.x1 < line.right && it.y0 < line.baseline && it.y1 > line.baseline }) return listOf(line)
+        /** Whether the lines between two cells meet there. The frame around a word has lines on one side only. */
+        fun isWall(wall: PRect): Boolean {
+            val ends = levels.filter { it.y1 > wall.y0 - 1.5f && it.y0 < wall.y1 + 1.5f && it.x0 < wall.x1 + 1.5f && it.x1 > wall.x0 - 1.5f }
+            return ends.any { it.x0 < wall.x0 - line.size } && ends.any { it.x1 > wall.x1 + line.size }
+        }
+        val parts = arrayListOf(ArrayList<Glyph>())
+        for (g in line.glyphs) {
+            val own = parts.last()
+            // Between the words of one text there is a blank, and nothing more. What is behind them may well be a line.
+            val end = own.lastOrNull { it.isReal && !it.isMark }?.quad?.ur?.x
+            if (g.c > 32 && !g.isMark && end != null && g.origin.x - end > line.size * 0.36f && parting(line, end, g.origin.x).any(::isWall)) {
+                while (!own.last().isReal) own.removeAt(own.lastIndex)
+                parts += ArrayList<Glyph>()
+            }
+            parts.last().add(g)
+        }
+        return if (parts.size == 1) listOf(line) else parts.map { Line(line.direction, line.vertical, it) }
     }
 
     /** Joins the parts of a line with a wide gap in it, as in "**Method.** We take…", when the paragraph goes on below all of them. */

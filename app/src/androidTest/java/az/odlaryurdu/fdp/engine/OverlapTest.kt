@@ -423,6 +423,102 @@ class OverlapTest {
         }
     }
 
+    /** The text of a cell stays between the lines of the table, on whichever side it stands. */
+    @Test fun theTextOfACellStaysBetweenItsLines() {
+        val rows = listOf(700, 684, 668, 652)
+        val lines = (listOf(712) + rows.map { it - 4 }).joinToString("\n") { "54 $it 306 0.5 re f" } + "\n" + listOf(54, 160, 260, 360).joinToString("\n") { "$it 648 0.5 64 re f" }
+        // Helvetica: a digit is 6.67 wide. The last line ends where the first column of signs does, by chance.
+        val s = page(rows.mapIndexed { i, y -> text(60, y, "Row $i") + "\n" + text(166, y, "$") + "\n" + "BT /F1 12 Tf ${"%.2f".format(java.util.Locale.ROOT, 354 - 6.674f * (i + 1))} $y Td (${"1234".take(i + 1)}) Tj ET" }.joinToString("\n") + "\n" + lines + "\n" +
+            "BT /F1 12 Tf ${"%.2f".format(java.util.Locale.ROOT, 172.674f - 54.696f)} 600 Td (by chance) Tj ET")
+        val chance = s.lineOf("by chance")
+        val sign = s.text.lines(0).first { it.text.trim() == "$" }
+        assertEquals(sign.rect.x1, chance.rect.x1, 0.2f)
+        assertTrue(s.write(sign, "$ that are many more than anybody has ever seen in one place"))
+        val number = s.text.lines(0).first { it.text.trim() == "123" }
+        assertTrue(s.write(number, "123 and many more that nobody has ever seen in one place"))
+        for (l in s.letters()) for (x in listOf(54f, 160f, 260f, 360f)) if (l.box.y0 < 842f - 648f) assertFalse("${String(Character.toChars(l.c))} ${l.box}", l.box.x0 < x - 0.3f && l.box.x1 > x + 0.8f)
+        // The signs begin at the left and the numbers end at the right.
+        assertEquals(166f, s.letters().first { it.c == '$'.code }.box.x0, 1f)
+        assertEquals(0, s.collisions())
+    }
+
+    /** The place of every point of the paths of a page, and how thick they are drawn. */
+    private fun PdfSession.strokes(): List<Pair<Float, List<Float>>> {
+        val all = ArrayList<Pair<Float, List<Float>>>()
+        val device = object : QuietDevice() {
+            override fun strokePath(path: com.artifex.mupdf.fitz.Path, stroke: com.artifex.mupdf.fitz.StrokeState, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
+                val rows = ArrayList<Float>()
+                fun add(x: Float, y: Float) { rows += x * ctm.b + y * ctm.d + ctm.f }
+                path.walk(object : com.artifex.mupdf.fitz.PathWalker {
+                    override fun moveTo(x: Float, y: Float) = add(x, y)
+                    override fun lineTo(x: Float, y: Float) = add(x, y)
+                    override fun curveTo(cx1: Float, cy1: Float, cx2: Float, cy2: Float, ex: Float, ey: Float) { add(cx1, cy1); add(cx2, cy2); add(ex, ey) }
+                    override fun closePath() = Unit
+                })
+                all += stroke.lineWidth * kotlin.math.hypot(ctm.c, ctm.d) to rows.sorted()
+            }
+        }
+        page(0).runPageContents(device, Matrix(), null)
+        device.close()
+        device.destroy()
+        return all
+    }
+
+    /** Cells drawn as frames, with sharp and with round corners, on pages of every kind: they get longer, but their lines no thicker. */
+    @Test fun theLinesOfFramesStayThin() {
+        // The round corners at the lower end begin beside the letters.
+        val round = "56 730 m 56 733.3 58.7 736 62 736 c 454 736 l 457.3 736 460 733.3 460 730 c 460 722 l 460 718.7 457.3 716 454 716 c 62 716 l 58.7 716 56 718.7 56 722 c h"
+        val cells = listOf(56 to 676, 206 to 676, 356 to 676, 56 to 656, 206 to 656, 356 to 656).joinToString("\n") { (x, y) -> "$x $y 150 20 re S" }
+        for (paint in listOf("S", "B", "b*")) for (turn in listOf("1 0 0 1 0 0", "0.5 0 0 0.5 0 0", "1 0 0 -1 0 842")) {
+            val size = turn.substringBefore(' ').toFloat()
+            // The same places, whatever the numbers are counted in.
+            fun placed(path: String) = Regex("(-?[\\d.]+) (-?[\\d.]+)(?= )").replace(path) { m ->
+                val (x, y) = m.destructured
+                "${x.toFloat() / size} ${if ("-1" in turn) 842 - y.toFloat() else y.toFloat() / size}"
+            }
+            val boxes = cells.lines().joinToString("\n") { row -> val (x, y, w, h) = row.split(" ").take(4).map { it.toFloat() }; "${x / size} ${if ("-1" in turn) 842 - y else y / size} ${w / size} ${if ("-1" in turn) -h else h / size} re S" }
+            val s = page("q $turn cm 1 1 0.8 rg ${1 / size} w ${placed(round)} $paint\n$boxes Q\n" + text(66, 722, "A round frame", size = 10) + "\n" +
+                listOf("One" to 60, "Two" to 210, "Three" to 360).joinToString("\n") { (t, x) -> text(x, 682, t, size = 10) + "\n" + text(x, 662, "Below $t", size = 10) } + "\n" + text(60, 600, "The end", size = 10))
+            for (word in listOf("A round frame", "Two")) {
+                val before = s.strokes()
+                assertEquals(7, before.size)
+                val line = s.text.lines(0).first { it.text.trim() == word }
+                assertTrue(s.write(line, "$word and many more words than there were. ".repeat(9)))
+                val after = s.strokes()
+                before.zip(after) { (old, a), (new, b) ->
+                    assertEquals("$word $paint $turn", 1f, old, 0.01f)
+                    assertEquals("$word $paint $turn", 1f, new, 0.01f)
+                    // The points of a corner stay as they are to each other.
+                    for (i in 1 until a.size / 2) { assertEquals(a[i] - a[0], b[i] - b[0], 0.02f); assertEquals(a[a.lastIndex] - a[a.lastIndex - i], b[b.lastIndex] - b[b.lastIndex - i], 0.02f) }
+                }
+                val grown = before.zip(after).count { (a, b) -> b.second.last() - b.second.first() > a.second.last() - a.second.first() + 20f }
+                assertEquals("$word $paint $turn", if (word == "Two") 3 else 1, grown)
+                assertEquals(0, s.collisions())
+                for (l in s.letters()) assertTrue("${String(Character.toChars(l.c))} ${l.box}", after.none { (_, rows) -> listOf(rows.first(), rows.last()).any { y -> y > l.box.y0 + 3f && y < l.box.y1 - 4f } })
+            }
+        }
+    }
+
+    /** Two cells can stand so close to each other that their texts look like one line, with lines or with frames around them. */
+    @Test fun everyCellIsATextOfItsOwn() {
+        val lines = "56 700 200 0.5 re f 56 684 200 0.5 re f 56 684 0.5 16 re f 117.5 684 0.5 16 re f 256 684 0.5 16 re f"
+        val frames = "56 684 61.5 16 re S 117.5 684 138.5 16 re S"
+        for (drawn in listOf(lines, frames)) {
+            // Helvetica: the first word ends at 115.3.
+            val s = page(drawn + "\n" + text(60, 688, "November") + "\n" + text(120, 688, "December") + "\n" + text(60, 640, "Press") + "\n" + text(97, 640, "OK") + "\n95 637 21 13 re S\n" + text(119, 640, "to go on") +
+                "\n108.6 540 0.5 120 re f q 1 g 56 580 200 20 re B Q\n" + text(60, 586, "This box hides a line"))
+            val all = s.text.lines(0).map { it.text.trim() }
+            assertTrue("$all", "November" in all && "December" in all)
+            // A frame around a word in a sentence is no cell, and neither is what a line behind the text parts.
+            assertTrue("$all", "Press OK to go on" in all)
+            assertTrue("$all", "This box hides a line" in all)
+            assertTrue(s.write(s.lineOf("November"), "November and all the others"))
+            assertTrue(s.letters().filter { it.box.x0 < 117f && it.box.y0 < 190f }.all { it.box.x1 < 118f })
+            assertEquals(0, s.collisions())
+            assertTrue("December" in s.text.lines(0).map { it.text.trim() })
+        }
+    }
+
     /** What limits a drawing goes down with it, with the lines right at its edge, and what it cuts off stays out of sight. */
     @Test fun whatACutDrawingHidesStaysHidden() {
         val s = page(text(60, 760, "The first paragraph is the one that grows") + "\nq 90 600.3 300.1 100.7 re W n 0.7 w 90 701.0001 m 391 701.0001 l S 90 650 m 391 650 l S 90 600.2999 m 391 600.2999 l S 100 560 80 30 re f 100 720 80 30 re f Q\n" +

@@ -323,7 +323,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
             // What was cut off below the page stays out of sight.
             for (p in pieces) if ((p.start?.y ?: p.box.y0) >= bounds.y1 - 1f) changes[p] = PageContent.Change(taller)
             // What lies behind the whole page gets as long as the page.
-            for (p in pieces) if (p !in changes && p.box.y0 <= cut && p.box.y1 >= bounds.y1 - 1f && p.kind != PageContent.Kind.TEXT && p.box.height > 0f) changes[p] = PageContent.Change(taller + (p.box.y1 - bounds.y1).coerceIn(-1f, 0f), p.box.y0, p.box.height)
+            for (p in pieces) if (p !in changes && p.box.y0 <= cut && p.box.y1 >= bounds.y1 - 1f && p.kind != PageContent.Kind.TEXT && p.box.height > 0f) changes[p] = PageContent.Change(taller + (p.box.y1 - bounds.y1).coerceIn(-1f, 0f), p.box.y0, p.box.height, cut.takeIf { p.isPlain })
         }
         for (g in moving) {
             g.units.forEach { byUnit[it] = g.down }
@@ -331,7 +331,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         }
         for ((p, line) in homes) if (p !in changes) byUnit[line.unit]?.let { changes[p] = PageContent.Change(it) }
         // A line gets no thicker, it moves.
-        for (f in frames) if (f.down > 0.05f && f.piece.box.height > 0f) changes[f.piece] = if (f.piece.box.height < THIN) PageContent.Change(f.down) else PageContent.Change(f.down, f.piece.box.y0, f.piece.box.height)
+        for (f in frames) if (f.down > 0.05f && f.piece.box.height > 0f) changes[f.piece] = if (f.piece.box.height < PageContent.THIN) PageContent.Change(f.down) else PageContent.Change(f.down, f.piece.box.y0, f.piece.box.height, cut)
         if (changes.keys.any { (it as PageContent.Piece).isBound && !it.box.isGround }) return null
         if (!clip(changes)) return null
         val notes = groups.flatMap { g -> g.notes.map { it to g.down } }.filter { it.second > 0.05f }.toMap(HashMap())
@@ -412,8 +412,6 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         const val EDGE = 0.09f
         /** Things that are not further apart than this touch each other. */
         const val TOUCH = 1.2f
-        /** What is lower than this is a line and no frame. */
-        const val THIN = 2.5f
         /** How much of the gaps stays, in lines of text: as much as possible first. */
         val KEEPS = listOf(2f, 0.8f, 0.3f)
         /** How much longer a page may get, as a share of its height. */

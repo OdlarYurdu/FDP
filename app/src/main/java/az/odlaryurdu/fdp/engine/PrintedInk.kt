@@ -5,6 +5,7 @@ import com.artifex.mupdf.fitz.DrawDevice
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.Path
+import com.artifex.mupdf.fitz.PathWalker
 import com.artifex.mupdf.fitz.Pixmap
 import com.artifex.mupdf.fitz.StrokeState
 import com.artifex.mupdf.fitz.Text
@@ -147,8 +148,11 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
 
     /** Thin level lines. */
     val rules = ArrayList<PRect>()
-    /** Thin upright lines. */
+    /** Thin upright lines and the upright sides of frames. */
     val uprights = ArrayList<PRect>()
+    /** The level sides of frames. */
+    val sides = ArrayList<PRect>()
+    private var walked = 0
     /** A width of nothing would count as one point. */
     private val hair = StrokeState(StrokeState.LINE_CAP_BUTT, StrokeState.LINE_JOIN_MITER, 0.001f, 1f)
 
@@ -163,7 +167,22 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
     override fun strokePath(path: Path, stroke: StrokeState, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
         if (!withRules) return
         val half = stroke.lineWidth * sizeOf(ctm) / 2
-        rule(path.getBounds(hair, ctm)?.toPRect()?.let { if (it.width < it.height) PRect(it.x0 - half, it.y0, it.x1 + half, it.y1) else PRect(it.x0, it.y0 - half, it.x1, it.y1 + half) })
+        val box = path.getBounds(hair, ctm)?.toPRect() ?: return
+        rule(if (box.width < box.height) PRect(box.x0 - half, box.y0, box.x1 + half, box.y1) else PRect(box.x0, box.y0 - half, box.x1, box.y1 + half))
+        if (box.width > 4f && box.height > 4f && walked < MOST_RULES * 4) path.walk(object : PathWalker {
+            private var start = PPoint(0f, 0f)
+            private var at = start
+            private fun onPage(x: Float, y: Float) = PPoint(x * ctm.a + y * ctm.c + ctm.e, x * ctm.b + y * ctm.d + ctm.f).also { walked++ }
+            private fun to(p: PPoint) {
+                val side = PRect(minOf(at.x, p.x), minOf(at.y, p.y), maxOf(at.x, p.x), maxOf(at.y, p.y))
+                if (walked < MOST_RULES * 4) if (side.width < 0.05f && side.height > 4f) uprights += side else if (side.height < 0.05f && side.width > 4f) sides += side
+                at = p
+            }
+            override fun moveTo(x: Float, y: Float) { at = onPage(x, y); start = at }
+            override fun lineTo(x: Float, y: Float) = to(onPage(x, y))
+            override fun curveTo(cx1: Float, cy1: Float, cx2: Float, cy2: Float, ex: Float, ey: Float) { at = onPage(ex, ey) }
+            override fun closePath() = to(start)
+        })
     }
 
     /** How large something of one point is under [ctm]. */
