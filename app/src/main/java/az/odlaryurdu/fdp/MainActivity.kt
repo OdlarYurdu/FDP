@@ -159,6 +159,16 @@ class MainActivity : ComponentActivity() {
         app.updates.inFront = true
     }
 
+    override fun onResume() {
+        super.onResume()
+        app.updates.isActive = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        app.updates.isActive = false
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) app.updates.inFront = false

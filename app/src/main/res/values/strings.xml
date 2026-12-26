@@ -484,6 +484,11 @@
     <string name="update_auto_hint">Checks GitHub when the app starts. Nothing about you or your documents is sent.</string>
     <string name="update_check">Check for updates now</string>
     <string name="update_checking">Checking…</string>
+    <string name="update_installing">Waiting for Android…</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_stopped">The update was not installed</string>
+    <string name="update_stopped_samsung">If you did not cancel it yourself, Samsung\'s Auto Blocker has probably stopped it. It blocks every app that is not from Galaxy Store or Google Play.\n\n1. Open Settings → Security and privacy → Auto Blocker and turn it off.\n2. Come back to FDP and check for updates again.\n3. After the update you can turn Auto Blocker on again.</string>
+    <string name="update_stopped_text">If you did not cancel it yourself, your phone has probably blocked it. Allow FDP to install apps in the settings, then check for updates again.</string>
     <string name="update_later">Later</string>
     <string name="update_loading">Downloading FDP %1$s…</string>
     <string name="update_now">Update</string>

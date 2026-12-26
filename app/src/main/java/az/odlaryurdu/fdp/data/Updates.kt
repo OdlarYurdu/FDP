@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +80,8 @@ class Updates(
         data class Loading(val release: Release, val progress: Float) : State
         /** Android is asking the user or is at work. */
         data object Installing : State
+        /** Android did not install it and gave no reason: the user said no, or the phone blocks apps from outside its store. */
+        data object Stopped : State
     }
 
     var state by mutableStateOf<State>(State.None)
@@ -96,10 +99,12 @@ class Updates(
             when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                    if (question == null) state = State.None
+                    if (question == null) state = State.Stopped
                     else if (inFront) ask(question) else waiting = question
                 }
-                PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> state = State.None
+                PackageInstaller.STATUS_SUCCESS -> state = State.None
+                // The same answer comes when the user says no and when something like Samsung's Auto Blocker does.
+                PackageInstaller.STATUS_FAILURE_ABORTED, PackageInstaller.STATUS_FAILURE_BLOCKED -> state = State.Stopped
                 else -> failed(IOException(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Status $status"))
             }
         }
@@ -113,7 +118,28 @@ class Updates(
             if (value) waiting?.let { waiting = null; ask(it) }
         }
 
+    /** Whether the user can touch FDP. Not so while Android's question lies over it. */
+    var isActive = false
+        set(value) {
+            field = value
+            watch()
+        }
+    private var patience: Job? = null
+
+    /** A phone that blocks the installation may never answer. The user is not left waiting for that. */
+    private fun watch() {
+        patience?.cancel()
+        if (!isActive || state != State.Installing) return
+        patience = scope.launch {
+            delay(PATIENCE)
+            if (state == State.Installing) state = State.Stopped
+        }
+    }
+
     private fun ask(question: Intent) {
+        // The question may come after all, when FDP has given up already.
+        state = State.Installing
+        watch()
         runCatching { context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure(::failed)
     }
 
@@ -126,7 +152,7 @@ class Updates(
     /** Looks for a new version. Unless [asked] by the user, it is silent when there is nothing to say. */
     fun check(asked: Boolean) {
         // Android tells nobody when its question was left with the home button, so asking again begins anew.
-        if (state != State.None && !(asked && state == State.Installing)) return
+        if (state != State.None && !(asked && (state == State.Installing || state == State.Stopped))) return
         session = -1
         state = State.Checking
         job = scope.launch {
@@ -180,6 +206,7 @@ class Updates(
                 if (!beforeInstall()) throw IOException(context.getString(R.string.update_save_first))
                 state = State.Installing
                 session = id
+                watch()
                 val answer = Intent(ACTION).setPackage(context.packageName)
                 // Android adds the result, so the intent has to be mutable.
                 val sender = PendingIntent.getBroadcast(context, id, answer, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -229,6 +256,8 @@ class Updates(
 
     fun cancel() {
         job?.cancel()
+        session = -1
+        waiting = null
         state = State.None
     }
 
@@ -248,5 +277,8 @@ class Updates(
 
     private companion object {
         const val ACTION = "az.odlaryurdu.fdp.UPDATE_RESULT"
+
+        /** How long Android may take for its answer while the user looks at FDP, in milliseconds. */
+        const val PATIENCE = 12_000L
     }
 }

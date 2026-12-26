@@ -2003,7 +2003,19 @@ class UiTest {
             tap(R.string.update_now)
             assertNotNull("Android does not ask again", device.wait(Until.findObject(By.pkg(Pattern.compile(".*packageinstaller"))), 60_000))
             device.pressBack()
-            until("declined") { app.updates.state == Updates.State.None }
+            // A no and a phone that blocks the installation look the same from here, so FDP tells what may be the reason.
+            find(By.text(s(R.string.update_stopped)))
+            shot("92-update-stopped")
+            tap(R.string.close)
+            until("closed") { app.updates.state == Updates.State.None }
+            // No answer at all: the question is left behind, and FDP does not wait for ever.
+            tap(R.string.update_check)
+            tap(R.string.update_now)
+            assertNotNull("Android does not ask a third time", device.wait(Until.findObject(By.pkg(Pattern.compile(".*packageinstaller"))), 60_000))
+            device.pressHome()
+            target.startActivity(Intent(target, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            find(By.text(s(R.string.update_stopped)))
+            tap(R.string.close)
             find(By.text(s(R.string.update_check)))
         }
     }

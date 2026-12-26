@@ -483,6 +483,11 @@
     <string name="update_auto_hint">Tətbiq açılanda GitHub yoxlanılır. Siz və sənədləriniz haqqında heç nə göndərilmir.</string>
     <string name="update_check">Yeni versiyanı indi yoxla</string>
     <string name="update_checking">Yoxlanılır…</string>
+    <string name="update_installing">Android-in cavabı gözlənilir…</string>
+    <string name="update_open_settings">Parametrləri aç</string>
+    <string name="update_stopped">Yenilənmə quraşdırılmadı</string>
+    <string name="update_stopped_samsung">Özünüz ləğv etməmisinizsə, çox güman ki, Samsung-un Auto Blocker funksiyası bloklayıb. O, Galaxy Store və Google Play-dən olmayan bütün tətbiqləri bloklayır.\n\n1. Parametrlər → Təhlükəsizlik və məxfilik → Auto Blocker bölməsini açıb onu söndürün.\n2. FDP-yə qayıdıb yeni versiyanı yenidən yoxlayın.\n3. Yenilənmədən sonra Auto Blocker-i yenidən yandıra bilərsiniz.</string>
+    <string name="update_stopped_text">Özünüz ləğv etməmisinizsə, çox güman ki, telefon bloklayıb. Parametrlərdə FDP-yə tətbiq quraşdırmağa icazə verin, sonra yeni versiyanı yenidən yoxlayın.</string>
     <string name="update_later">Sonra</string>
     <string name="update_loading">FDP %1$s yüklənir…</string>
     <string name="update_now">Yenilə</string>

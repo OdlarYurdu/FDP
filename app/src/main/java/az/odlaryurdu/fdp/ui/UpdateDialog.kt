@@ -1,5 +1,9 @@
 package az.odlaryurdu.fdp.ui
 
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import az.odlaryurdu.fdp.BuildConfig
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.Updates
@@ -51,6 +56,36 @@ fun UpdateDialog(updates: Updates) {
             text = { LinearProgressIndicator({ s.progress }, Modifier.fillMaxWidth()) },
             confirmButton = { TextButton(updates::cancel) { Text(stringResource(R.string.cancel)) } },
         )
+        Updates.State.Installing -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.update_installing)) },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(updates::cancel) { Text(stringResource(R.string.cancel)) } },
+        )
+        Updates.State.Stopped -> {
+            val context = LocalContext.current
+            val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+            AlertDialog(
+                onDismissRequest = updates::cancel,
+                icon = { Icon(Icons.Rounded.Update, null) },
+                title = { Text(stringResource(R.string.update_stopped)) },
+                text = {
+                    Text(
+                        stringResource(if (samsung) R.string.update_stopped_samsung else R.string.update_stopped_text),
+                        Modifier.verticalScroll(rememberScrollState()),
+                    )
+                },
+                confirmButton = { Button({ updates.cancel(); openSettings(context, samsung) }) { Text(stringResource(R.string.update_open_settings)) } },
+                dismissButton = { TextButton(updates::cancel) { Text(stringResource(R.string.close)) } },
+            )
+        }
         else -> Unit
     }
+}
+
+/** Opens the place where the installation can be allowed: Samsung's Auto Blocker is part of the security settings. */
+private fun openSettings(context: Context, samsung: Boolean) {
+    val place = if (samsung) Intent(Settings.ACTION_SECURITY_SETTINGS)
+    else Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
+    runCatching { context.startActivity(place) }.onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
 }

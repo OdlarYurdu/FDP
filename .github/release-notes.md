@@ -1,5 +1,7 @@
 A free reader and editor of PDF, Word and PowerPoint documents for Android 12 and newer. No account, no ads, no tracking: documents stay on the phone.
 
+**Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. From this version on FDP tells you so itself.
+
 ## What's new
 **Much smaller**
 
