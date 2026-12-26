@@ -1,51 +1,44 @@
 A free reader and editor of PDF, Word and PowerPoint documents for Android 12 and newer. No account, no ads, no tracking: documents stay on the phone.
 
 ## What's new
-**Several documents at once**
+**Much smaller**
 
-- The + above the page opens another PDF, Word document or presentation from your list or from the phone, and a tap on its name goes there and back.
-- Up to five documents stay open, each with its own page and its own unsaved changes. A document from another app opens beside them.
+- 44 MB instead of 69 MB for almost every phone, and 69 MB instead of 189 MB for the universal file.
+- The part that reads your scans is now built for FDP from its public source code: only what the scanner needs, and nothing in it that could count or send anything. It reads as well as before and starts faster.
+- The other parts FDP is made of are up to date.
 
-**Old Word documents**
+**Blacking out**
 
-- Files of Word 97 to 2003 (.doc) open like any other document: text, tables, lists, headers, pictures, shapes and equations.
-- Editing one makes a new .docx; the old file stays as it is.
-- Drawings of Windows (WMF and EMF) in Word documents are shown with all their parts.
+- What lies under the black is now always taken out of the file: form fields, text boxes, handwriting, signatures and added pictures as well as printed text, and also the copies of the words in the table of contents and in the hidden texts for screen readers.
+- Until now, what was not printed text could stay in the file under the black. If you have blacked out such things with an older version, do it again in the original before you pass it on.
+- The rest of the line stays in its place, and so do backgrounds and the lines of tables.
 
 **Changing the text of a PDF**
 
-- The frame goes around the whole paragraph, not only around the lines that were written anew.
-- When a point of a list gets longer, the dots of the points below go down together with their text.
-- Delete and Cancel always do what they say, even when the keyboard sends the old text once more.
+- A longer word in a table no longer pushes the next cell, and the points of a list keep their distance from the text.
+- Letters that are bold because of a line around them stay bold.
+- Lines drawn under or through words stay marks, which can be changed and removed.
+- "Replace all" also finds the words that have moved meanwhile.
 
-**Arrows**
+**Word documents**
 
-- The head suits the length of the arrow, so a short one keeps its line and that of a long one is a little larger.
-- An arrow that is partly clear is one even shape, and while it is drawn it already looks as it will in the document.
+- Endnotes, comments, Excel tables, old equations and text boxes, WordArt, narrow cells and the size of pictures stay as they are when you save.
+- Text moved with Track Changes is shown, and files of Word 2008 for Mac stay readable.
 
-**Faster**
+**Merging and saving**
 
-- Keeping unsaved changes safe no longer holds up reading in long documents.
-- A touch on a page full of handwriting answers at once.
-- Sharing and printing show that they are at work, go on when the phone is turned, and need no time when nothing was changed.
+- A merged document keeps the tables of contents of all its parts.
+- Documents with damaged or missing pages can be saved.
 
-**Nothing gets lost**
+**Search**
 
-- A document that arrives from another app waits until the work on the open one is done, like the recognition of its text.
-- Pages that are added to a scan while others are still being worked on come after them.
-- A signature that is being drawn, and what is typed into the properties, stay when the phone is turned.
-- Drawings in a presentation stay in their place on the slide when the phone is turned.
+- The match is never hidden behind a bar, the search begins at the nearest one, and Find and replace opens while searching.
 
-**Changes stay where they belong**
+**Little things**
 
-- A new colour of a text box leaves its size alone, and shapes and lines from other programs keep what was not changed.
-- Without a line of a slide the next line keeps its own look.
-- Cut takes an equation out of a Word document, and pasted text can no longer make the file unreadable.
-
-**Clearer**
-
-- The name of the document has space on narrow phones, and so have the choices for pictures.
-- When the storage is full while scanning, that is what is said.
+- Two fingers zoom also when they come down on a selected mark, and the end of a document can be moved above the bars at the bottom.
+- What you are typing into a comment or a name, and the pictures of a scan, stay when the phone is turned or Android closes the app.
+- Buttons and warnings are easier to read, also with eye comfort.
 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone

@@ -155,7 +155,7 @@ internal class PageContent(page: PDFPage) {
                     if (drawing == null || !drawing.isStream || drawing.get("Subtype").asName() != "Form") add(Piece(Kind.PICTURE, from, reader.at, state.ctm, seen(unit()), state.clips))
                     else {
                         val own = drawing.get("Resources").takeIf { it.isDictionary }
-                        val within = (drawing.matrix).then(state.ctm)
+                        val within = drawing.matrix.then(state.ctm)
                         val frame = drawing.numbers("BBox", 4)?.let { (x0, y0, x1, y1) ->
                             PRect.bounding(listOf(PPoint(x0, y0), PPoint(x1, y0), PPoint(x0, y1), PPoint(x1, y1)).map { toPage.apply(within.apply(it)) })
                         } ?: EVERYWHERE
@@ -200,7 +200,6 @@ internal class PageContent(page: PDFPage) {
         }
         return Stream(bytes, resources, parts, ctm, state.ctm)
     }
-
 
     // ---- Changing -----------------------------------------------------------------------------
 
@@ -304,11 +303,10 @@ internal class PageContent(page: PDFPage) {
     private fun moved(pdf: PDFDocument, pattern: PDFObject, shift: Affine): PDFObject {
         val new = if (pattern.isStream) pdf.addStream(Buffer().also { it.writeBytes(pattern.readStream()) }) else pdf.newDictionary()
         for (key in pattern.keys()) if (key !in ContentWriter.PACKING) new.put(key, pattern.get(key))
-        val m = (pattern.matrix).then(shift)
+        val m = pattern.matrix.then(shift)
         new.put("Matrix", pdf.newArray().also { a -> listOf(m.a, m.b, m.c, m.d, m.e, m.f).forEach(a::push) })
         return new
     }
-
 
     /** A copy of the drawing of [piece] with other operators; what it shows may stand on other pages too. */
     private fun drawing(pdf: PDFDocument, piece: Piece, inner: Pair<ByteArray, PDFObject?>, changes: (Any) -> Change?): PDFObject {
@@ -320,7 +318,7 @@ internal class PageContent(page: PDFPage) {
         val down = piece.inner!!.pieces.maxOfOrNull { changes(it)?.down ?: 0f } ?: 0f
         val box = old.numbers("BBox", 4)
         if (box != null && down > 0f) {
-            val own = (old.matrix).then(piece.ctm).then(toPage)
+            val own = old.matrix.then(piece.ctm).then(toPage)
             val (x0, y0, x1, y1) = box
             val corners = listOf(PPoint(x0, y0), PPoint(x1, y0), PPoint(x0, y1), PPoint(x1, y1))
             val back = own.inverted()
@@ -329,7 +327,6 @@ internal class PageContent(page: PDFPage) {
         }
         return new
     }
-
 
     private fun number(v: Float): String = BigDecimal(v.toDouble()).setScale(6, RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()
 

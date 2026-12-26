@@ -5,6 +5,7 @@ import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFObject
 import java.util.Locale
+import kotlin.math.hypot
 
 /** Adds fonts and drawing operators to a page. Use inside one [PdfSession.edit] step. */
 internal class ContentWriter(private val pdf: PDFDocument, private val pageObject: PDFObject) {
@@ -57,11 +58,12 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
      * @param gaps room to add after each glyph
      * @param continues whether this belongs to the text written just before; readers tell words apart by that
      * @param narrow whether the font has codes of one byte instead of two
+     * @param edge the line around the letters: its width for each point of [size], and its colour if that is another one
      */
     fun text(
         fontName: String, glyphs: IntArray, size: Float, origin: PPoint, direction: PPoint,
         toPdf: Affine, color: Int, invisible: Boolean = false, stretch: Float = 1f,
-        gaps: FloatArray? = null, narrow: Boolean = false, continues: Boolean = false,
+        gaps: FloatArray? = null, narrow: Boolean = false, continues: Boolean = false, edge: Pair<Float, Int?>? = null,
     ) {
         if (glyphs.isEmpty()) return
         // Text space has y up, page space has y down, so "up" is the direction turned by -90 degrees.
@@ -72,7 +74,11 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
             ops.append("3 Tr ")
         } else {
             color.toRgbFloats().forEach { ops.num(it) }
-            ops.append("rg 0 Tr ")
+            ops.append("rg ")
+            if (edge != null) {
+                (edge.second ?: color).toRgbFloats().forEach { ops.num(it) }
+                ops.append("RG ").num(edge.first * size * hypot(m.a, m.b)).append("w 2 Tr ")
+            } else ops.append("0 Tr ")
         }
         if (stretch != 1f) ops.num(stretch * 100).append("Tz ")
         listOf(m.a, m.b, m.c, m.d, m.e, m.f).forEach { ops.num(it) }

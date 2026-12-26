@@ -357,7 +357,6 @@ internal class ContentStream(private val bytes: ByteArray) {
         /** The number in front of the first letter of a text that the operator from [from] until [to] shows. */
         fun leadOf(stream: ByteArray, from: Int, to: Int) = Shown(stream, from, to).lead
 
-
         private val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
         private const val DEEPEST = 4
         private const val MOST_DRAWINGS = 400

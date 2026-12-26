@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.engine
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.PDFAnnotation
+import com.artifex.mupdf.fitz.LinkDestination
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.Pixmap
 import com.artifex.mupdf.fitz.Rect
@@ -947,6 +948,20 @@ class EngineTest {
     }
 
     /** The last line of a paragraph and the first two of the next one: what stands closer belongs together. */
+    @Test fun theSignOfAListItemIsNoPartOfTheParagraphAbove() {
+        // The last line of the paragraph is full, so only the number tells that something else begins.
+        val s = rawPage("items", "BT /F1 12 Tf 72 700 Td (These are the words of the first line) Tj 0 -14 Td (and they go on here in the second one:) Tj " +
+            "0 -14 Td (1.) Tj 36 0 Td (The first of all the items) Tj 0 -14 Td (-) Tj 36 0 Td (What is below it) Tj ET")
+        val above = s.text.paragraph(s.lineOf("first line"))
+        assertEquals("These are the words of the first line and they go on here in the second one:", above.text)
+        assertEquals("The first of all the items", s.text.paragraph(s.lineOf("of all")).text)
+        s.text.replace(above, above.text + " with so many more words that they need another line")
+        fun place(text: String) = s.text.lines(0).single { it.text.trim() == text }.rect
+        for ((sign, item) in listOf("1." to "The first of all the items", "-" to "What is below it")) assertTrue(sign, abs(place(sign).y1 - place(item).y1) < 3 && place(sign).x1 < place(item).x0)
+        assertEquals(72f, place("1.").x0, 2f)
+        assertEquals(108f, place("-").x0, 2f)
+    }
+
     @Test fun aSingleLineAboveDoesNotTearAParagraphApart() {
         val s = rawPage("gaps.pdf", listOf(700 to "This one line is all that there is of it and it is long enough to be full", 680 to "Here a new paragraph starts, which has two lines that belong to each", 666 to "other because they stand closer").joinToString("\n") { (y, t) -> "BT /F1 12 Tf 72 $y Td ($t) Tj ET" })
         val line = s.text.lines(0).first { "Here" in it.text }
@@ -1396,6 +1411,37 @@ class EngineTest {
         s.saver.extract(listOf(3, 0), part)
         assertEquals(listOf("B", "A"), session(part).order())
         assertEquals(4, s.pageCount)
+    }
+
+    @Test fun mergingKeepsBothTablesOfContents() {
+        fun file(name: String, pages: Int, entries: List<Triple<String, Int, Int>>) = File(dir, "$name.pdf").also { file ->
+            val pdf = PDFDocument.openDocument(textPdf(*Array(pages) { listOf("$name$it") }).path) as PDFDocument
+            val all = pdf.outlineIterator()
+            var depth = 0
+            for ((title, page, at) in entries) {
+                if (at > depth) { all.prev(); all.down(); depth++ }
+                while (at < depth) { all.up(); all.next(); depth-- }
+                all.insert(title, pdf.formatLinkURI(LinkDestination.XYZ(0, page, 0f, 100f)), true)
+            }
+            all.destroy()
+            pdf.save(file.path, "")
+            pdf.destroy()
+        }
+        val other = file("x", 3, listOf(Triple("One", 0, 0), Triple("One.One", 1, 1), Triple("One.One.One", 1, 2), Triple("Two", 2, 0)))
+        fun PdfSession.contents() = outline().map { "${it.title} ${it.page} ${it.depth}" }
+        val own = session(file("a", 2, listOf(Triple("A", 0, 0), Triple("B", 1, 0))))
+        assertEquals(3, own.pages.insertDocument(1, other))
+        val merged = listOf("A 0 0", "One 1 0", "One.One 2 1", "One.One.One 2 2", "Two 3 0", "B 4 0")
+        assertEquals(merged, own.contents())
+        assertEquals(merged, own.savedCopy().contents())
+        assertEquals(100f, own.outline()[1].y!!, 0.5f)
+        own.undo()
+        assertEquals(listOf("A 0 0", "B 1 0"), own.contents())
+        val plain = session(textPdf(listOf("A")))
+        plain.pages.insertDocument(1, other)
+        assertEquals(listOf("One 1 0", "One.One 2 1", "One.One.One 2 2", "Two 3 0"), plain.savedCopy().contents())
+        plain.pages.insertDocument(0, other)
+        assertEquals(listOf("One 0 0", "One.One 1 1", "One.One.One 1 2", "Two 2 0", "One 4 0", "One.One 5 1", "One.One.One 5 2", "Two 6 0"), plain.savedCopy().contents())
     }
 
     @Test fun whatWasGivenUpIsNotDoneAgain() {

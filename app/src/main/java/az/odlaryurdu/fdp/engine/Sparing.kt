@@ -21,7 +21,8 @@ import kotlin.math.hypot
  * @param places where letters are to be taken out, in page space
  * @param drawings whether to take out drawings there as well. MuPDF takes every one that touches the place, which can be
  *   the background of the whole page. Here only those go that have a point at the place, like the outlines of letters or a
- *   curve. What just passes through can be seen on both sides of the place and tells nothing about it.
+ *   curve. What just passes through can be seen on both sides of the place and tells nothing about it. The words that a part
+ *   of the page stands for go as well, which some programs write in front of it for screen readers and for copying.
  */
 internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, private val places: List<PRect>, private val drawings: Boolean = false) {
 
@@ -39,6 +40,8 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
     var hasPicture = false
         private set
     private var forms = 0
+    /** How often something at one of the places has come by. */
+    private var met = 0
 
     /** Call before letters are taken out. */
     fun prepare() {
@@ -80,16 +83,15 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
         var isAtPlace = false
     }
 
+    /** A part of the page that stands for something: the operator it begins with, and what had been [met] until then. */
+    private class Part(val from: Int, val to: Int, val met: Int, val list: String?)
+
+    private class Change(val from: Int, val to: Int, val text: String)
+
     /** The operators and the resources, which are null when they stay the same; null when nothing has to change. */
     private fun written(bytes: ByteArray, resources: PDFObject?, ctm: Affine, depth: Int): Pair<ByteArray, PDFObject?>? {
-        val out = ByteArrayOutputStream(bytes.size + 1024)
-        var copied = 0
-        fun replace(from: Int, to: Int, text: String) {
-            out.write(bytes, copied, from - copied)
-            // Some operators stand right behind each other, with nothing between them.
-            out.write("\n$text\n".toByteArray(Charsets.ISO_8859_1))
-            copied = to
-        }
+        val changes = ArrayList<Change>()
+        fun replace(from: Int, to: Int, text: String) { changes += Change(from, to, text) }
         val own = HashMap<String, PDFObject>()
         /** Gives [value] a name among the resources of this [kind]. */
         fun name(kind: String, value: PDFObject): String {
@@ -102,6 +104,19 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
         val stack = ArrayDeque<State>()
         val operands = ArrayList<Any?>()
         var line = IDENTITY
+        val parts = ArrayDeque<Part>()
+        fun end(part: Part) {
+            if (!drawings || met == part.met) return
+            val own = part.list?.let { resources?.get("Properties")?.get(it) }?.takeIf { it.isDictionary }
+            val start = String(bytes, part.from, part.to - part.from, Charsets.ISO_8859_1)
+            val tag = TAG.find(start)?.value.orEmpty()
+            // With the last of these, the list is a file that tells the same.
+            if (part.list != null && tag == "/AF") replace(part.from, part.to, "$tag BMC")
+            else if (part.list == null && "<<" in start) replace(part.from, part.to, NUMBER.find(start.replace(STRING, ""))?.let { "$tag <<${it.value}>> BDC" } ?: "$tag BMC")
+            else if (own != null && Traces.TOLD.any { !own.get(it).isNull }) {
+                replace(part.from, part.to, "$tag /${name("Properties", pdf.copy(own).also { new -> Traces.TOLD.forEach(new::delete) })} BDC")
+            }
+        }
         val outlines = ArrayList<Outline>()
         var clips = false
         val reader = OperatorReader(bytes)
@@ -139,14 +154,15 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
                     val gone = outlines.filter { it.isAtPlace && !(clips && it.isBox) }
                     gone.forEachIndexed { i, it -> replace(it.from, it.to, if (clips && i == 0 && gone.size == outlines.size) "0 0 0 0 re" else "") }
                     if (gone.isNotEmpty() && gone.size == outlines.size) replace(from, reader.at, "n")
+                    if (gone.isNotEmpty()) met++
                     outlines.clear()
                     clips = false
                 }
-                "BI" -> if (isAtPlace(state.ctm)) hasPicture = true
+                "BI" -> if (isAtPlace(state.ctm)) { hasPicture = true; met++ }
                 "Do" -> {
                     val drawing = resources?.get("XObject")?.get(named())
                     if (drawing != null && drawing.isStream) when (drawing.get("Subtype").takeIf { it.isName }?.asName()) {
-                        "Image" -> if (isAtPlace(state.ctm, drawing.get("Width").asInteger(), drawing.get("Height").asInteger())) hasPicture = true
+                        "Image" -> if (isAtPlace(state.ctm, drawing.get("Width").asInteger(), drawing.get("Height").asInteger())) { hasPicture = true; met++ }
                         "Form" -> if (depth >= DEEPEST || ++forms > MOST_FORMS) isClear = false else {
                             val within = drawing.matrix.then(state.ctm)
                             written(drawing.readStream(), drawing.get("Resources").takeIf { it.isDictionary } ?: resources, within, depth + 1)?.let { (inner, names) ->
@@ -159,6 +175,8 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
                         }
                     }
                 }
+                "BMC", "BDC" -> parts.addLast(Part(from, reader.at, met, (operands.getOrNull(1) as? OperatorReader.Name)?.text))
+                "EMC" -> parts.removeLastOrNull()?.let(::end)
                 "BT" -> line = IDENTITY
                 "TL" -> state.leading = num(0)
                 "Tf" -> {
@@ -187,7 +205,17 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
             }
             operands.clear()
         }
-        if (copied == 0) return null
+        // Some parts are never ended.
+        parts.forEach(::end)
+        if (changes.isEmpty()) return null
+        val out = ByteArrayOutputStream(bytes.size + 1024)
+        var copied = 0
+        for (change in changes.sortedBy { it.from }) {
+            out.write(bytes, copied, change.from - copied)
+            // Some operators stand right behind each other, with nothing between them.
+            out.write("\n${change.text}\n".toByteArray(Charsets.ISO_8859_1))
+            copied = change.to
+        }
         out.write(bytes, copied, bytes.size - copied)
         return out.toByteArray() to if (own.isEmpty()) null else pdf.copy(resources).also { new -> own.forEach { (kind, all) -> new.put(kind, all) } }
     }
@@ -197,6 +225,7 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
         val isStretched = abs(state.stretch - 1f) > 0.0001f
         val font = state.font
         val parts = font != null && font.codeSize > 0 && isAtPlace(state, line)
+        if (parts) met++
         if (!parts && !isStretched) return null
         val shown = OperatorReader.shown(bytes, from, to) ?: return null
         val items = if (!parts) shown.items else shown.items.flatMap { item ->
@@ -251,6 +280,10 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
         private val COLOURS = listOf("DefaultGray", "DefaultRGB", "DefaultCMYK")
         /** The ways of drawing letters that have a line around them. */
         private val OUTLINED = setOf(1, 2, 5, 6)
+        private val TAG = Regex("/[^\\s()<>\\[\\]{}/%]*")
+        private val STRING = Regex("""\((?:[^\\()]++|\\.)*+\)|<[0-9A-Fa-f\s]*+>""", RegexOption.DOT_MATCHES_ALL)
+        /** Which part of the page's outline it is. */
+        private val NUMBER = Regex("/MCID\\s+\\d+")
         private val PRect.corners get() = listOf(PPoint(x0, y0), PPoint(x1, y0), PPoint(x0, y1), PPoint(x1, y1))
     }
 }

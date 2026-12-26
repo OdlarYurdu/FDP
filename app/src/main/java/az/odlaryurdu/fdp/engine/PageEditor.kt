@@ -82,7 +82,7 @@ class PageEditor internal constructor(private val session: PdfSession) {
 
     /**
      * Inserts all pages of another PDF. Its annotations and form values become part of the page
-     * image, since field names of two documents could clash; links keep working.
+     * image, since field names of two documents could clash; links and the table of contents keep working.
      */
     fun insertDocument(at: Int, file: File, password: String? = null): Int {
         open(file, password, session.fonts).use { other ->
@@ -90,6 +90,7 @@ class PageEditor internal constructor(private val session: PdfSession) {
             source.bake(true, true)
             val count = other.pageCount
             val links = (0 until count).map(other::links)
+            val contents = runCatching { other.outline() }.getOrDefault(emptyList())
             // Copied pages bring their own fonts and pictures, which MuPDF never uses again.
             session.edit("Insert document", reuses = false) { pdf ->
                 val map = pdf.newPDFGraftMap()
@@ -106,9 +107,34 @@ class PageEditor internal constructor(private val session: PdfSession) {
                     }
                     page.destroy()
                 }
+                addContents(pdf, contents, at, count)
             }
             session.dropCaches()
             return count
+        }
+    }
+
+    /** Adds the table of [contents] of the [count] pages that are new at [at], in front of what comes after them. */
+    private fun addContents(pdf: PDFDocument, contents: List<OutlineNode>, at: Int, count: Int) {
+        if (contents.isEmpty()) return
+        val all = pdf.outlineIterator()
+        try {
+            var item = all.item()
+            while (item != null) {
+                val page = item.uri?.let(pdf::resolveLink)?.let(pdf::pageNumberFromLocation) ?: -1
+                if (page >= at + count) break
+                all.next()
+                item = all.item()
+            }
+            var depth = 0
+            for (node in contents.take(MOST_CONTENTS)) {
+                // Into the entry before this one, or out of as many as have come to their end.
+                if (node.depth > depth) { all.prev(); all.down(); depth++ }
+                while (node.depth < depth) { all.up(); all.next(); depth-- }
+                all.insert(node.title, if (node.page < 0) null else pdf.formatLinkURI(LinkDestination.XYZ(0, at + node.page, 0f, node.y ?: 0f)), false)
+            }
+        } finally {
+            all.destroy()
         }
     }
 
@@ -146,6 +172,8 @@ class PageEditor internal constructor(private val session: PdfSession) {
     companion object {
         private const val A4_SHORT = 595f
         private const val A4_LONG = 842f
+        /** More entries than anybody reads would only take long. */
+        private const val MOST_CONTENTS = 5000
 
         private fun open(file: File, password: String?, fonts: FontProvider) = PdfSession.open(file, password, fonts)
 

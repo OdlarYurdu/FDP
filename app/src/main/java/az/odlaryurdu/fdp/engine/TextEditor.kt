@@ -43,6 +43,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
         /** How many of the next letters belong to the same glyph. */
         val rest: Int = 0,
         val isHidden: Boolean = false,
+        /** The line around the letter. */
+        val edge: PrintedInk.Edge? = null,
     ) {
         val isMark get() = over != null
         val middle get() = (origin.x + quad.ur.x) / 2
@@ -87,7 +89,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
         } ?: 0f
         /** The colour and weight shared by the whole line, or null when it is mixed. */
         val uniformLook = visible.map { it.color to it.font.isBold }.distinct().singleOrNull()
-        val startsListItem = LIST_ITEM.containsMatchIn(text)
+        /** The signs of fonts like Wingdings, and the round one of Symbol, are codes that mean nothing by themselves. */
+        val startsListItem = LIST_ITEM.containsMatchIn(text) || visible.firstOrNull()?.let { g -> g.c == 0xF0B7 || g.c in 0xF020..0xF0FF && SIGN_FONTS.any { it in g.font.name.orEmpty() } } == true
+        val isListSign = LIST_SIGN.matches(text) || text.trim() == "o" && "Courier" in visible[0].font.name.orEmpty()
 
         init {
             for ((i, g) in glyphs.withIndex()) if (g.isFormula || g.font.name == TextFormula.NAME) {
@@ -111,6 +115,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     private class Placement(
         val shape: Shape, val glyphs: IntArray, val gaps: FloatArray, val size: Float, val at: PPoint, val dir: PPoint, val color: Int, val width: Float,
+        val edge: Pair<Float, Int?>? = null,
     ) : Drawn {
         /** Corners of the area the run covers: from the descenders to the capitals. */
         override val corners get() = listOf(at, PPoint(at.x + dir.x * width, at.y + dir.y * width)).flatMap { p ->
@@ -118,7 +123,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
     }
 
-    private data class RunStyle(val font: Font, val style: TextStyle)
+    /** @property edge the width of a line around the letters for each point of their size, and its colour if that is another one */
+    private data class RunStyle(val font: Font, val style: TextStyle, val edge: Pair<Float, Int?>? = null)
 
     /**
      * A letter to draw, with the look and the height it takes from the text it replaces.
@@ -443,7 +449,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         var right = line.right
         // The space behind a letter belongs to what comes next only when it is not wider than one of a formula.
         for (l in all.sortedBy { it.fraction?.x0 ?: it.left }) {
-            if ((l.fraction?.x0 ?: l.left) - right > size) break
+            if ((l.fraction?.x0 ?: l.left).let { it - right > size || isParted(line, right, it) }) break
             found += l
             l.fraction?.let { bars += it }
             right = maxOf(right, l.right, l.fraction?.x1 ?: 0f)
@@ -792,6 +798,14 @@ class TextEditor internal constructor(private val session: PdfSession) {
     // ---- Reading ------------------------------------------------------------------------------
 
     private var read: Pair<StructuredText, List<List<Line>>>? = null
+    /** The upright lines on the page that was [read], as between the cells of a table. */
+    private var uprights = emptyList<PRect>()
+
+    /** Whether an upright line stands between [left] and [right], as high as [line]. */
+    private fun isParted(line: Line, left: Float, right: Float): Boolean {
+        val slack = line.size * 0.2f
+        return uprights.any { it.x0 > left - slack && it.x1 < right + slack && it.y0 < line.baseline - line.size * 0.6f && it.y1 > line.baseline }
+    }
     private val shapes = PrintedInk.Shapes()
 
     private fun blocks(page: Int): List<List<Line>> {
@@ -834,7 +848,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 if (bidi and 1 != 0) vertical = true
                 val formula = if (TextFormula.isCode(c)) inText[c] else null
                 val at = origin.toPPoint()
-                if (formula == null) glyphs.add(Glyph(if (c == 0xA0) 32 else c, at, q.toPQuad(), font, size, argb and 0xFFFFFF, flags, isHidden = argb ushr 24 == 0))
+                if (formula == null) glyphs.add(Glyph(if (c == 0xA0) 32 else c, at, q.toPQuad(), font, size, argb and 0xFFFFFF, flags, isHidden = argb ushr 24 == 0, edge = printed.edge(at.x, at.y)))
                 else {
                     fun corner(along: Float, up: Float) = PPoint(at.x + (direction.x * along + direction.y * up) * size, at.y + (direction.y * along - direction.x * up) * size)
                     val box = PQuad(corner(0f, 0.8f), corner(formula.width, 0.8f), corner(0f, -0.2f), corner(formula.width, -0.2f))
@@ -847,6 +861,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             override fun endStruct() = Unit
             override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
         })
+        uprights = printed.uprights
         return withRules(withTitles(woven(blocks)), printed)
     }
 
@@ -856,7 +871,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         for (next in blocks.flatten()) {
             val last = rows.lastOrNull()?.last()
             val isBeside = last != null && last.isHorizontal && next.isHorizontal && abs(last.baseline - next.baseline) <= last.size * 0.02f &&
-                abs(last.size - next.size) <= last.size * 0.06f && next.left - last.right in last.size * 0.1f..last.size * 2.5f
+                abs(last.size - next.size) <= last.size * 0.06f && next.left - last.right in last.size * 0.1f..last.size * 2.5f && !isParted(last, last.right, next.left)
             if (isBeside) rows.last() += next else rows += arrayListOf(next)
         }
         // The whole line stands in for its last part, in the paragraph of that.
@@ -1085,10 +1100,15 @@ class TextEditor internal constructor(private val session: PdfSession) {
      */
     private fun paragraphs(page: Int): List<List<Line>> {
         val runs = ArrayList<ArrayList<Line>>()
-        for (line in blocks(page).flatten().filter { it.text.isNotBlank() }) {
+        val lines = blocks(page).flatten().filter { it.text.isNotBlank() }
+        // The sign or the number of an item, which stands in front of its text, is no part of the paragraph above.
+        val signs = lines.filterTo(HashSet()) { sign ->
+            sign.isHorizontal && sign.isListSign && lines.any { it.left - sign.right in 0f..sign.size * 6 && abs(it.baseline - sign.baseline) < sign.size * 0.1f }
+        }
+        for (line in lines) {
             val run = runs.lastOrNull()
             when {
-                run == null -> runs.add(arrayListOf(line))
+                run == null || line in signs || run[0] in signs -> runs.add(arrayListOf(line))
                 continues(run, line) -> run.add(line)
                 // Of three lines the two that stand closer belong together: the first one ended the paragraph above.
                 run.size == 2 && line.baseline - run[1].baseline < run[1].baseline - run[0].baseline && continues(listOf(run[1]), line) -> runs.add(arrayListOf(run.removeAt(1), line))
@@ -1195,7 +1215,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
         val bold = g.font.isBold || listOf("bold", "black", "heavy", "cmbx").any(plain::contains)
         val italic = g.font.isItalic || listOf("italic", "oblique", "cmti").any(plain::contains)
-        return RunStyle(g.font, TextStyle(name, family, bold, italic, g.size, g.color, OFFICE_NAMES.any(plain::contains)))
+        val edge = g.edge?.takeIf { it.width > 0 }?.let { it.width / g.size to it.color.takeIf { color -> color != g.color } }
+        // A line of the same colour makes letters bold.
+        return RunStyle(g.font, TextStyle(name, family, bold || edge != null && edge.second == null, italic, g.size, g.color, OFFICE_NAMES.any(plain::contains)), edge)
     }
 
     private fun dominant(glyphs: List<Glyph>): RunStyle =
@@ -1474,7 +1496,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val ch = first
             if (ch != null && glyphs.isNotEmpty()) {
                 val style = ch.look.style
-                result += Placement(fonts[ch], glyphs.toIntArray(), gaps.toFloatArray(), style.size * scale, raised(at, ch.rise), dir, style.color, at.distanceTo(pen))
+                result += Placement(fonts[ch], glyphs.toIntArray(), gaps.toFloatArray(), style.size * scale, raised(at, ch.rise), dir, style.color, at.distanceTo(pen), ch.look.edge.takeIf { fonts[ch].font.name == ch.look.font.name })
             }
             glyphs.clear()
             gaps.clear()
@@ -1632,7 +1654,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 val transform = if (slot == null) toPdf else toPdf.then(slot.ctm.inverted())
                 placed.forEach {
                     when (it) {
-                        is Placement -> writer.text(it.shape.resource, it.glyphs, it.size, it.at, it.dir, transform, it.color, gaps = it.gaps, narrow = it.shape.narrow, continues = true)
+                        is Placement -> writer.text(it.shape.resource, it.glyphs, it.size, it.at, it.dir, transform, it.color, gaps = it.gaps, narrow = it.shape.narrow, continues = true, edge = it.edge)
                         is Stripe -> writer.area(it.corners, transform, it.color)
                     }
                 }
@@ -1895,6 +1917,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
         const val READABLE = 0.88f
         /** FZ_STEXT_SYNTHETIC: not in the file, added by MuPDF. */
         const val SYNTHETIC = 4
-        val LIST_ITEM = Regex("""^\s*([•◦‣▪■●○–—*-]|\(?(\d{1,3}|\p{L})[.)])\s""")
+        val LIST_ITEM = Regex("""^\s*(([•◦‣▪■●○–—*-]|\(?(\d{1,3}|\p{L})[.)])\s|(\d{1,3}\.){2,}(?!\d))""")
+        val SIGN_FONTS = listOf("ingdings", "Webdings", "OpenSymbol", "StarSymbol")
+        val LIST_SIGN = Regex("""\s*([•◦‣▪■●○–—*-]|[\uE000-\uF8FF]|\(?((\d{1,3}\.)*\d{1,3}[.)]?|(\p{L}|[ivxIVX]+)[.)]))\s*""")
     }
 }

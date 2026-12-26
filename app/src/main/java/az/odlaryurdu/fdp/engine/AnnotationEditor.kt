@@ -5,12 +5,14 @@ import com.artifex.mupdf.fitz.Device
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Image
 import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.OutlineIterator
 import com.artifex.mupdf.fitz.PDFAnnotation
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Rect
+import com.artifex.mupdf.fitz.StructuredText
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -476,7 +478,9 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
                 val places = page.annotations.orEmpty().filter { it.type == PDFAnnotation.TYPE_REDACT }.flatMap { a ->
                     if (a.quadPointCount > 0) a.quadPoints.map { it.toPQuad().bounds } else listOf(a.rect.toPRect())
                 }
-                printAt(places, page, pdf)
+                val traces = Traces(pdf, page.`object`)
+                forgetWords(p, places, page, pdf)
+                printAt(places, page, pdf, traces)
                 val sparing = Sparing(pdf, page, places, drawings = true)
                 sparing.prepare()
                 page.applyRedactions(
@@ -484,19 +488,59 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
                     if (sparing.isClear) PDFPage.REDACT_LINE_ART_NONE else PDFPage.REDACT_LINE_ART_REMOVE_IF_TOUCHED, PDFPage.REDACT_TEXT_REMOVE,
                 )
                 sparing.finish()
-                // Small pictures of the page and what the program that made it keeps for itself still show everything.
-                for (key in listOf("Thumb", "PieceInfo")) page.`object`.delete(key)
+                traces.erase()
                 session.reloadPage(p)
             }
         }
         return pages.size
     }
 
+    /** Marks can keep the words below them, and the table of contents has those of the headings. What is at the [places] goes there as well. */
+    private fun forgetWords(p: Int, places: List<PRect>, page: PDFPage, pdf: PDFDocument) {
+        /** Letters at a place, and the whole line that they are from. */
+        val words = session.structuredText(p).blocks.orEmpty().flatMap { it.lines.orEmpty().toList() }.flatMap { line ->
+            val letters = line.chars.orEmpty().filter { it.c > 32 }
+            fun List<StructuredText.TextChar>.text() = joinToString("") { String(Character.toChars(it.c)) }
+            places.map { r -> letters.filter { r.contains(it.quad.toPQuad().bounds.let { q -> PPoint(q.centerX, q.centerY) }) }.text() }.filter { it.length > 1 }.map { it to letters.text() }
+        }
+        if (words.isEmpty()) return
+        fun plain(text: String) = text.filterNot { it.isWhitespace() }
+        for (a in page.annotations.orEmpty()) if (a.type != PDFAnnotation.TYPE_REDACT && !a.contents.isNullOrBlank() && a.bounds.toPRect().let { r -> places.any(r::intersects) }) {
+            val said = plain(a.contents)
+            if (words.any { (gone, _) -> said.contains(gone, ignoreCase = true) }) for (key in listOf("Contents", "RC")) a.`object`.delete(key)
+        }
+        val all = pdf.outlineIterator()
+        try {
+            var seen = 0
+            fun visit(depth: Int) {
+                do {
+                    val item = all.item() ?: return
+                    if (++seen > MOST_TITLES) return
+                    val title = plain(item.title.orEmpty())
+                    val own = if (title.isEmpty()) emptyList() else words.filter { (_, line) -> line.contains(title, ignoreCase = true) || title.contains(line, ignoreCase = true) }
+                    if (own.isNotEmpty() && item.uri?.let(pdf::resolveLink)?.let(pdf::pageNumberFromLocation) == p) {
+                        item.title = own.fold(item.title) { left, (gone, _) ->
+                            if (gone.contains(title, ignoreCase = true)) LEFT_OUT else left.replace(Regex(gone.map { Regex.escape(it.toString()) }.joinToString("\\s*"), RegexOption.IGNORE_CASE), LEFT_OUT)
+                        }
+                        all.update(item)
+                    }
+                    if (depth < MOST_DEPTH) {
+                        if (all.down() == OutlineIterator.ITERATOR_AT_ITEM) visit(depth + 1)
+                        all.up()
+                    }
+                } while (all.next() == OutlineIterator.ITERATOR_AT_ITEM)
+            }
+            visit(0)
+        } finally {
+            all.destroy()
+        }
+    }
+
     /**
      * Makes fields, pictures and writing at these [places] a part of the page itself. Otherwise they would stay on top of the
      * black, where black letters are only hidden from the eye.
      */
-    private fun printAt(places: List<PRect>, page: PDFPage, pdf: PDFDocument) {
+    private fun printAt(places: List<PRect>, page: PDFPage, pdf: PDFDocument, traces: Traces) {
         val all = page.annotations.orEmpty().filter { AnnotKind.of(it.type) in PRINTED } + page.widgets.orEmpty()
         val touched = all.filter { a -> a.bounds.toPRect().let { r -> places.any(r::intersects) } }
         if (touched.isEmpty()) return
@@ -524,6 +568,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
                 }
             }
             page.deleteAnnotation(a)
+            traces.forget(o)
         }
         resources.put("XObject", drawings)
         page.`object`.put("Resources", resources)
@@ -659,6 +704,10 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         private const val HIDDEN = PDFAnnotation.IS_HIDDEN or PDFAnnotation.IS_NO_VIEW
         /** What can tell something that has to be blacked out. Shapes, notes and marks on text do not. */
         private val PRINTED = setOf(AnnotKind.STAMP, AnnotKind.INK, AnnotKind.FREE_TEXT, AnnotKind.OTHER)
+        /** Stands for blacked out words in the table of contents. */
+        private const val LEFT_OUT = "…"
+        private const val MOST_TITLES = 10_000
+        private const val MOST_DEPTH = 20
         private const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY
         private const val NOTE_SIZE = 20f
         private const val ANNOTS = "Annots"

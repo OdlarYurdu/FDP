@@ -11,12 +11,13 @@ import com.artifex.mupdf.fitz.Text
 import com.artifex.mupdf.fitz.TextWalker
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * Notes where every letter of a page has its ink. Structured text only knows the height of the font, which says
  * nothing about an integral or an accent.
- * @param withRules whether to note level lines too, like those over letters and in fractions
+ * @param withRules whether to note straight lines too, like those over letters, in fractions and between the cells of tables
  */
 internal class PrintedInk(private val shapes: Shapes, private val withRules: Boolean = false) : QuietDevice() {
     class Glyph(val x: Float, val y: Float, val number: Int, val c: Int, val font: String, val ink: PRect?)
@@ -79,6 +80,21 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
 
     private val places = HashMap<Long, ArrayList<Glyph>>()
 
+    /**
+     * A line drawn around letters, which some programs make them bold with.
+     * @property width in points
+     * @property color RGB, null when that is not clear
+     */
+    class Edge(val width: Float, val color: Int?)
+
+    private val edges = HashMap<Long, Edge>()
+
+    /** The line around the letter that starts at this point. */
+    fun edge(x: Float, y: Float): Edge? {
+        if (edges.isNotEmpty()) for (dx in NEAR) for (dy in NEAR) edges[cell(x + dx, y + dy)]?.let { return it }
+        return null
+    }
+
     private fun cell(x: Float, y: Float) = (floor(x).toLong() shl 32) xor (floor(y).toLong() and 0xFFFFFFFFL)
 
     /** The glyph that starts at this point. An accent and its letter can start together; [c] tells them apart. */
@@ -105,7 +121,7 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
         return best
     }
 
-    private fun walk(text: Text?, ctm: Matrix?) {
+    private fun walk(text: Text?, ctm: Matrix?, edge: Edge? = null) {
         if (text == null || ctm == null) return
         text.walk(object : TextWalker {
             override fun showGlyph(font: Font, trm: Matrix, glyph: Int, unicode: Int, wmode: Boolean) {
@@ -117,30 +133,41 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
                 val ink = box?.let { b -> PRect.bounding(listOf(b.x0 to b.y0, b.x1 to b.y0, b.x0 to b.y1, b.x1 to b.y1).map { (u, v) -> PPoint(x(u, v), y(u, v)) }) }
                 val g = Glyph(x(0f, 0f), y(0f, 0f), glyph, unicode, name, ink)
                 places.getOrPut(cell(g.x, g.y)) { ArrayList(1) } += g
+                if (edge != null) edges[cell(g.x, g.y)] = edge
             }
         })
     }
 
     override fun fillText(text: Text?, ctm: Matrix?, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) = walk(text, ctm)
-    override fun strokeText(text: Text?, stroke: StrokeState?, ctm: Matrix?, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) = walk(text, ctm)
+    override fun strokeText(text: Text?, stroke: StrokeState?, ctm: Matrix?, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
+        if (stroke == null || ctm == null) return walk(text, ctm)
+        val rgb = when (color?.size) { 1 -> listOf(color[0], color[0], color[0]); 3 -> color.toList(); else -> null }
+        walk(text, ctm, Edge(stroke.lineWidth * sizeOf(ctm), rgb?.fold(0) { all, part -> (all shl 8) or (part.coerceIn(0f, 1f) * 255).roundToInt() }))
+    }
 
     /** Thin level lines. */
     val rules = ArrayList<PRect>()
+    /** Thin upright lines. */
+    val uprights = ArrayList<PRect>()
     /** A width of nothing would count as one point. */
     private val hair = StrokeState(StrokeState.LINE_CAP_BUTT, StrokeState.LINE_JOIN_MITER, 0.001f, 1f)
 
     private fun rule(box: PRect?) {
         if (box != null && rules.size < MOST_RULES && box.height < 1.6f && box.width > 1.2f && box.width > box.height * 2) rules += box
+        if (box != null && uprights.size < MOST_RULES && box.width < 1.6f && box.height > 4f) uprights += box
     }
 
     override fun fillPath(path: Path, evenOdd: Boolean, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
-        if (withRules && rules.size < MOST_RULES) rule(path.getBounds(hair, ctm)?.toPRect())
+        if (withRules) rule(path.getBounds(hair, ctm)?.toPRect())
     }
     override fun strokePath(path: Path, stroke: StrokeState, ctm: Matrix, cs: ColorSpace?, color: FloatArray?, alpha: Float, cp: Int) {
-        if (!withRules || rules.size >= MOST_RULES) return
-        val half = stroke.lineWidth * sqrt(abs(ctm.a * ctm.d - ctm.b * ctm.c)) / 2
-        rule(path.getBounds(hair, ctm)?.toPRect()?.let { PRect(it.x0, it.y0 - half, it.x1, it.y1 + half) })
+        if (!withRules) return
+        val half = stroke.lineWidth * sizeOf(ctm) / 2
+        rule(path.getBounds(hair, ctm)?.toPRect()?.let { if (it.width < it.height) PRect(it.x0 - half, it.y0, it.x1 + half, it.y1) else PRect(it.x0, it.y0 - half, it.x1, it.y1 + half) })
     }
+
+    /** How large something of one point is under [ctm]. */
+    private fun sizeOf(ctm: Matrix) = sqrt(abs(ctm.a * ctm.d - ctm.b * ctm.c))
 
     private companion object {
         const val MOST_RULES = 3000

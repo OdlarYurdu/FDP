@@ -50,7 +50,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Səhifələr: yerini dəyişmək, döndərmək, silmək, surətini çıxarmaq, boş səhifə, şəkil və başqa PDF əlavə etmək, ayrı fayla çıxarmaq
 - Birləşdirmək (PDF, Word, PowerPoint və şəkillər bir PDF-də), səhifələrə və ya fəsillərə görə bölmək, faylı kiçiltmək
 - Formalar, əllə çəkilmiş imza, şəkil yerləşdirmək; onları istənilən səhifəyə sürüşdürmək
-- Məzmunu həqiqətən silən gizlətmə (redaksiya)
+- Məzmunu həqiqətən silən gizlətmə (redaksiya): qaranın altındakı mətn, şəkil, forma və əl yazısı fayldan çıxır, mündəricatdakı və ekran oxuyucuları üçün saxlanan surətləri də
 - AES-256 parol, sənəd xüsusiyyətləri, geri al / təkrarla
 
 **Skan və mətn tanıma** (hamısı telefonun özündə, internetsiz)
@@ -79,6 +79,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Başqa proqram FDP-yə öz sənədini verə bilər, amma FDP-nin şəxsi fayllarını açdıra bilməz.
 - Sənəddəki keçid yalnız veb, e-poçt və telefon ünvanına aparır, həmişə əvvəlcə soruşulur. PDF-dəki skriptlər işə salınmır.
 - Word sənədi və təqdimat şəbəkəsiz, faylsız, ayrıca prosesdə göstərilir; yaddaşı doldurmaq üçün düzəldilmiş fayllar rədd edilir.
+- Skanın modellərini işlədən kitabxana (ONNX Runtime) FDP üçün açıq mənbə kodundan yığılır: içində yalnız skana lazım olan hissələr var, statistika və şəbəkə kodu yoxdur. Hər APK-da məhz bu kitabxananın olduğu yoxlanılır.
 - Səsli oxu yalnız telefonun özündə işləyən səslərdən istifadə edir.
 - Parollu sənədin şəkli son fayllar siyahısında göstərilmir; sənədlər və imza bulud ehtiyat nüsxəsinə düşmür.
 - Hər APK imzalanmazdan əvvəl yoxlanılır: adı, versiyası və yalnız bu icazələrin olması (`.github/inspect.sh`).
@@ -147,13 +148,13 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 FDP ("PDF" backwards) is a free reader and editor of PDF, Word and PowerPoint documents for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani.
 
-- **PDF**: edits printed text live on the page and moves what stands below out of the way; find and replace; annotations with a list of all highlights and notes that can be saved as Word or text; formulas (integrals, sums, matrices and the other elements of LibreOffice Math); pages, forms, drawn signatures, real redaction; merging, splitting and shrinking.
+- **PDF**: edits printed text live on the page and moves what stands below out of the way; find and replace; annotations with a list of all highlights and notes that can be saved as Word or text; formulas (integrals, sums, matrices and the other elements of LibreOffice Math); pages, forms, drawn signatures, real redaction; merging, splitting and shrinking. What is blacked out leaves the file, with its hidden copies.
 - **Several documents at once**: up to five, each with its own page and unsaved changes.
 - **Word (DOCX, and DOC of Word 97 to 2003)**: opens like a PDF and is edited like in Word. An old DOC is never written over: editing makes a new DOCX. A PDF can be turned into a Word document with real paragraphs, lists and tables.
 - **PowerPoint (PPTX)**: read like a PDF, one slide per page. The text of slides can be changed and saved as PowerPoint, with pictures, design and animations untouched, and a presentation can become a Word document.
 - **Scanner**: its own camera with live edges, photos taken by themselves, bent pages made flat, black letters on white paper, hints when a photo is bad, and offline text recognition in languages with Latin letters. Hundreds of pictures become one PDF.
 - **Reading at night**: black paper with pictures in their own colours.
 
-Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the editors have no network access at all. The camera is used only on the scan screen.
+Documents never leave the device; the internet is used only to look for new versions on GitHub and to download them. The automatic check can be switched off; then it looks only when you ask. No other address is trusted, and the editors have no network access at all. The camera is used only on the scan screen, and the library behind the scanner is built from its sources without the parts for statistics and the network.
 
 It does not sign with certificates or verify who signed a document. Build it with `./gradlew :app:assembleRelease`; the table above lists the signing variables. Licensed under AGPL-3.0.

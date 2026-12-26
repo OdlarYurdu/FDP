@@ -204,6 +204,94 @@ class RedactionTest {
         assertTrue(s.annotations.list(0).any { it.id.objectNumber == ink.objectNumber })
     }
 
+    /** A file with these [objects], the first one being the catalog. */
+    private fun written(objects: List<String>): File {
+        val text = StringBuilder("%PDF-1.7\n")
+        val offsets = objects.mapIndexed { i, o -> text.length.also { text.append("${i + 1} 0 obj\n$o\nendobj\n") } }
+        val start = text.length
+        text.append("xref\n0 ${objects.size + 1}\n0000000000 65535 f \n")
+        offsets.forEach { text.append("%010d 00000 n \n".format(java.util.Locale.ROOT, it)) }
+        text.append("trailer<</Size ${objects.size + 1}/Root 1 0 R>>\nstartxref\n$start\n%%EOF")
+        return File(dir, "w${System.nanoTime()}.pdf").apply { writeText(text.toString(), Charsets.ISO_8859_1) }
+    }
+
+    /** The same words can be in the texts for screen readers, in links, in fields above others and in the notes of marks. */
+    @Test fun whatIsBlackedOutIsNotToldElsewhere() {
+        fun stream(body: String, more: String = "") = "<<$more/Length ${body.length}>>\nstream\n$body\nendstream"
+        fun file(signature: Boolean) = written(listOf(
+            "<</Type/Catalog/Pages 2 0 R/AcroForm 6 0 R/StructTreeRoot 10 0 R/MarkInfo<</Marked true>>>>",
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Annots[7 0 R 8 0 R 9 0 R${if (signature) " 18 0 R" else ""}]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>/Properties<</M1<</ActualText(GizliSoz)>>>>/XObject<</X1 20 0 R>>>>/StructParents 0>>",
+            stream("/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (mail GizliSoz now) Tj ET EMC /Span <</ActualText (GizliSoz)>> BDC BT /F1 12 Tf 72 660 Td (GizliSoz) Tj ET EMC /Span /M1 BDC BT /F1 12 Tf 180 660 Td (Gizli) Tj (Soz) Tj ET EMC q 1 0 0 1 72 658 cm /X1 Do Q"),
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            "<</Fields[17 0 R${if (signature) " 18 0 R" else ""}]/CO[8 0 R 11 0 R]/XFA 12 0 R${if (signature) "/SigFlags 3" else ""}>>",
+            "<</Type/Annot/Subtype/Link/Rect[90 695 160 712]/A<</S/URI/URI(mailto:GizliSoz@x.az)>>/Contents(GizliSoz)/StructParent 1>>",
+            "<</Type/Annot/Subtype/Widget/Rect[72 600 272 624]/Parent 11 0 R/P 3 0 R/F 4/AP<</N 13 0 R>>/StructParent 2>>",
+            "<</Type/Annot/Subtype/Highlight/Rect[72 655 140 672]/QuadPoints[72 672 140 672 72 655 140 655]/C[1 1 0]/Contents(bax: Gizli Soz)/F 4>>",
+            "<</Type/StructTreeRoot/K[14 0 R 15 0 R 16 0 R]/ParentTree<</Kids[<</Limits[0 2]/Nums[0[14 0 R] 1 15 0 R 2 16 0 R]>><</Limits[3 3]/Nums[3[21 0 R]]>>]>>>>",
+            "<</FT/Tx/T(ad)/V(GizliSoz)/DV(GizliSoz)/DA(/Helv 12 Tf 0 g)/Kids[8 0 R]/Parent 17 0 R>>",
+            stream("<xfa>GizliSoz</xfa>"),
+            stream("BT /F1 12 Tf 2 8 Td (GizliSoz) Tj ET", "/Type/XObject/Subtype/Form/BBox[0 0 200 24]/Resources<</Font<</F1 5 0 R>>>>"),
+            "<</Type/StructElem/S/Span/P 19 0 R/Pg 3 0 R/K 0/ActualText(mail GizliSoz now)/Alt(GizliSoz)>>",
+            "<</Type/StructElem/S/Link/P 10 0 R/Pg 3 0 R/K<</Type/OBJR/Obj 7 0 R/Pg 3 0 R>>/Alt(GizliSoz)>>",
+            "<</Type/StructElem/S/Form/P 10 0 R/Pg 3 0 R/K<</Type/OBJR/Obj 8 0 R/Pg 3 0 R>>/E(GizliSoz)>>",
+            "<</T(form)/Kids[11 0 R]>>",
+            "<</Type/Annot/Subtype/Widget/FT/Sig/T(S1)/Rect[72 100 200 140]/P 3 0 R/V<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/adbe.pkcs7.detached/ByteRange[0 10 20 10]/Contents<00>>>>>",
+            "<</Type/StructElem/S/P/P 10 0 R/Pg 3 0 R/K[14 0 R]/ActualText(mail GizliSoz now)>>",
+            // A drawing with an outline of its own, and with a part that never ends.
+            stream("/P <</MCID 0>> BDC BT /F1 12 Tf (GizliSoz) Tj ET EMC /Span <</ActualText (\\(Gizli\\)GizliSoz)>> BDC BT /F1 12 Tf (GizliSoz) Tj ET", "/Type/XObject/Subtype/Form/BBox[0 0 200 24]/Resources<</Font<</F1 5 0 R>>>>/StructParents 3"),
+            "<</Type/StructElem/S/P/P 10 0 R/Pg 3 0 R/K<</Type/MCR/MCID 0/Pg 3 0 R/Stm 20 0 R>>/Alt(GizliSoz)>>",
+        ))
+        for (signature in listOf(false, true)) {
+            val s = session(file(signature))
+            assertTrue(s.plainText(0).contains("GizliSoz"))
+            assertEquals("GizliSoz", s.forms.fields(0).first().value)
+            for (y in listOf(700f, 660f, 610f)) s.annotations.addShape(0, AnnotKind.REDACT, PRect(if (y == 700f) 98f else 60f, 842 - y - 12, if (y == 700f) 143f else 280f, 842 - y + 5), AnnotStyle())
+            assertEquals(1, s.annotations.applyRedactions())
+            assertTrue("the rest of the page is still there: ${s.plainText(0)}", s.plainText(0).contains("mail") && s.plainText(0).contains("now"))
+            assertEquals("the mark on the text", listOf(AnnotKind.HIGHLIGHT), s.annotations.list(0).map { it.kind })
+            checkNowhere(s, "GizliSoz")
+            checkNowhere(s, "Gizli Soz")
+            if (!signature) {
+                s.undo()
+                assertEquals("GizliSoz", s.forms.fields(0).first().value)
+                assertEquals(1, s.links(0).size)
+                assertEquals("bax: Gizli Soz", s.annotations.list(0).single { it.kind == AnnotKind.HIGHLIGHT }.contents)
+            }
+        }
+    }
+
+    @Test fun theTableOfContentsForgetsBlackedOutHeadings() {
+        val body = "BT /F1 12 Tf 72 700 Td (3.2 A letter from Ali Aliyev) Tj 0 -40 Td (Secret) Tj 0 -40 Td (All the rest) Tj ET"
+        val s = session(written(listOf(
+            "<</Type/Catalog/Pages 2 0 R/Outlines 6 0 R>>",
+            "<</Type/Pages/Kids[3 0 R 10 0 R]/Count 2/MediaBox[0 0 595 842]/Resources<</Font<</F1 5 0 R>>>>>>",
+            "<</Type/Page/Parent 2 0 R/Contents 4 0 R>>",
+            "<</Length ${body.length}>>\nstream\n$body\nendstream",
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            "<</First 7 0 R/Last 9 0 R/Count 2>>",
+            "<</Title(3.2  A letter from Ali Aliyev)/Parent 6 0 R/Next 9 0 R/Dest[3 0 R/XYZ 72 712 0]/First 8 0 R/Last 8 0 R/Count -1>>",
+            "<</Title(Secret)/Parent 7 0 R/Dest[3 0 R/Fit]>>",
+            "<</Title(A letter from Ali Aliyev)/Parent 6 0 R/Prev 7 0 R/Dest[10 0 R/Fit]>>",
+            "<</Type/Page/Parent 2 0 R>>",
+        )))
+        fun contents() = s.outline().map { Triple(it.title, it.page, it.depth) }
+        val before = contents()
+        assertEquals(listOf(Triple("3.2  A letter from Ali Aliyev", 0, 0), Triple("Secret", 0, 1), Triple("A letter from Ali Aliyev", 1, 0)), before)
+        val top = s.outline().first().y
+        for ((word, y) in listOf("Ali Aliyev" to 700, "Secret" to 660)) {
+            val at = s.search(0, word, SearchOptions()).first { abs(it.quads.first().bounds.centerY - (842 - y)) < 8 }.quads.first().bounds
+            s.annotations.addShape(0, AnnotKind.REDACT, at, AnnotStyle())
+        }
+        assertEquals(1, s.annotations.applyRedactions())
+        // The second page has the same heading, and nobody has blacked it out there.
+        assertEquals(listOf(Triple("3.2  A letter from …", 0, 0), Triple("…", 0, 1), Triple("A letter from Ali Aliyev", 1, 0)), contents())
+        assertEquals(top!!, s.outline().first().y!!, 1f)
+        checkNowhere(s, "Secret")
+        s.undo()
+        assertEquals(before, contents())
+    }
+
     /** What MuPDF loses when it writes the operators of a page anew. */
     @Test fun aChangedWordLeavesTheLookOfThePage() {
         val s = page(
@@ -211,7 +299,7 @@ class RedactionTest {
                 "BT 0 Tr 0 g /F1 12 Tf 60 Tz 72 500 Td [(nar) -900 (row) -900 (words)] TJ ET " +
                 "BT 100 Tz /F1 12 Tf 72 400 Td (change this word) Tj ET",
         ) { pdf, page ->
-            page.get("Resources").put("ColorSpace", pdf.newDictionary().apply { put("DefaultRGB", pdf.newArray().apply { push(pdf.newName("CalRGB")); push(pdf.newDictionary().apply { put("WhitePoint", pdf.newArray().apply { listOf(0.95f, 1f, 1.09f).forEach(::push) }) }) }) })
+            page.get("Resources").put("ColorSpace", pdf.newDictionary().apply { put("DefaultRGB", pdf.newArray().apply { append(pdf.newName("CalRGB")); append(pdf.newDictionary().apply { put("WhitePoint", pdf.newArray().apply { listOf(0.95f, 1f, 1.09f).forEach(::push) }) }) }) })
         }
         val before = s.grey()
         val line = s.text.lines(0).single { it.text.contains("change") }
@@ -252,6 +340,42 @@ class RedactionTest {
         table.text.replace(line, line.text.replace("Item number 1", "Item 1"))
         assertEquals(4, v.size)
         assertEquals(v, table.letters().filter { it.c == 'v' }.map { it.x })
+    }
+
+    @Test fun aCellDoesNotPushTheNextOne() {
+        for (line in listOf("0.5 w 128 596 m 128 640 l S", "127.8 596 0.5 44 re f")) {
+            val s = page("$line BT /F1 10 Tf 72 620 Td (Item no 12) Tj 60 0 Td (value) Tj -60 -14 Td (Item no 13) Tj 60 0 Td (volts) Tj ET")
+            val v = s.letters().filter { it.c == 'v' }.map { it.x }
+            assertEquals(2, v.size)
+            s.text.replace(s.text.lines(0).first { it.text.contains("12") }, "Item no 1234")
+            assertTrue(s.plainText(0), s.plainText(0).contains("1234"))
+            assertEquals(line, v, s.letters().filter { it.c == 'v' }.map { it.x })
+            assertTrue("stays in its cell", s.letters().first { it.c == '4' }.x < 128f)
+        }
+    }
+
+    /** Some programs draw a line around letters when the font has no bold ones. */
+    @Test fun lettersWithALineAroundThemStayBold() {
+        fun ink(s: PdfSession) = s.grey().let { all -> (130 until 146).sumOf { y -> (72 until 300).sumOf { x -> 255 - all[y][x] } } }
+        val body = "0 0 0 RG 0.4 w BT 2 Tr /F1 12 Tf 72 700 Td (a heading) Tj ET 0 g BT 0 Tr /F1 12 Tf 72 600 Td (and a line) Tj ET"
+        val s = page(body)
+        val heavy = ink(s)
+        val (heading, other) = s.text.lines(0)
+        assertTrue(heading.style.bold && !other.style.bold)
+        s.text.replace(heading, "a gnidaeh")
+        assertEquals(heavy.toDouble(), ink(s).toDouble(), heavy * 0.05)
+        assertTrue(ink(page(body.replace("2 Tr", "0 Tr"))) < heavy * 0.9)
+        s.text.replace(s.text.lines(0)[0], "a heading", StyleOverride(bold = false))
+        assertTrue(ink(s) < heavy * 0.9)
+
+        // White letters could not be seen without the line around them.
+        val white = page(body.replace("BT 2 Tr", "BT 1 g 2 Tr"))
+        val drawn = ink(white)
+        val line = white.text.lines(0)[0]
+        assertFalse(line.style.bold)
+        white.text.replace(line, "a gnidaeh")
+        assertTrue(drawn > 0)
+        assertEquals(drawn.toDouble(), ink(white).toDouble(), drawn * 0.05)
     }
 
     @Test fun everyWordIsReplacedWhenLinesFallApart() {
