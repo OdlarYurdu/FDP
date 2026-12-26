@@ -383,6 +383,46 @@ class OverlapTest {
         assertEquals(0, s.collisions())
     }
 
+    /** Some pages have the signs of a list after its words, or all of them first. */
+    @Test fun aPointOfAListIsAParagraphWhereverItsSignIs() {
+        val words = listOf("Point one" to 700, "Point two is so long that it goes on" to 686, "in the line below" to 672, "Point three" to 658, "Point four" to 644)
+        val signs = words.filter { "Point" in it.first }.map { (_, y) -> text(60, y, "-") }
+        val after = words.flatMap { (word, y) -> listOfNotNull(text(80, y, word), text(60, y, "-").takeIf { "Point" in word }) }
+        for (all in listOf(after, signs + words.map { (word, y) -> text(80, y, word) }, words.map { (word, y) -> text(80, y, word) } + signs)) {
+            val s = page(all.joinToString("\n"))
+            assertFalse(s.lineOf("Point three").canEditParagraph)
+            assertFalse(s.lineOf("Point four").canEditParagraph)
+            val target = s.text.paragraph(s.lineOf("in the line"))
+            assertTrue(target.text, target.text.startsWith("Point two") && target.text.trimEnd().endsWith("below"))
+            assertTrue(s.write(target, target.text.trimEnd() + ", and then goes on and on until nobody knows any more when it is going to end, or whether it ever will"))
+            val letters = s.letters()
+            for (word in listOf("Point one", "Point two", "Point three", "Point four")) {
+                val line = s.lineOf(word).rect
+                assertTrue(word, letters.any { it.c == '-'.code && it.box.x0 < 70f && it.box.centerY in line.y0..line.y1 })
+            }
+            assertEquals(0, s.collisions())
+            s.close()
+        }
+    }
+
+    /** Lines that stand close under each other are still two cells when a line of the table is between them. */
+    @Test fun theCellsOfATableAreNoParagraph() {
+        for (hasLines in listOf(true, false)) {
+            val lines = listOf(714, 698, 682, 666).joinToString("\n") { "54 $it 160 0.5 re f" }.takeIf { hasLines }.orEmpty()
+            val s = page(text(60, 702, "The name of the house") + "\n" + text(60, 686, "The street that it is in") + "\n" + text(60, 670, "The town") + "\n" + lines)
+            assertEquals(!hasLines, s.lineOf("The street").canEditParagraph)
+            if (hasLines) {
+                fun aboveTheEnd(word: String) = s.lineOf(word).rect.let { r -> s.drawn().filter { it.height < 1f && it.y0 > r.y0 + 8f }.minOf { it.y0 } - r.y0 }
+                val before = listOf("The street", "The town").map(::aboveTheEnd)
+                val target = s.lineOf("The name")
+                assertTrue(s.write(target, "The name of the house, and all the others that it has had over the years"))
+                listOf("The street", "The town").map(::aboveTheEnd).zip(before) { a, b -> assertEquals(b, a, 0.1f) }
+                assertEquals(0, s.collisions())
+            }
+            s.close()
+        }
+    }
+
     /** What limits a drawing goes down with it, with the lines right at its edge, and what it cuts off stays out of sight. */
     @Test fun whatACutDrawingHidesStaysHidden() {
         val s = page(text(60, 760, "The first paragraph is the one that grows") + "\nq 90 600.3 300.1 100.7 re W n 0.7 w 90 701.0001 m 391 701.0001 l S 90 650 m 391 650 l S 90 600.2999 m 391 600.2999 l S 100 560 80 30 re f 100 720 80 30 re f Q\n" +

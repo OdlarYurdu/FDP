@@ -805,6 +805,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
     private var read: Pair<StructuredText, List<List<Line>>>? = null
     /** The upright lines on the page that was [read], as between the cells of a table. */
     private var uprights = emptyList<PRect>()
+    /** The level lines there. */
+    private var levels = emptyList<PRect>()
 
     /** Whether an upright line stands between [left] and [right], as high as [line]. */
     private fun isParted(line: Line, left: Float, right: Float): Boolean {
@@ -867,6 +869,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             override fun onVector(bbox: Rect?, info: StructuredTextWalker.VectorInfo?, argb: Int) = Unit
         })
         uprights = printed.uprights
+        levels = printed.rules
         return withRules(withTitles(woven(blocks)), printed)
     }
 
@@ -1106,14 +1109,17 @@ class TextEditor internal constructor(private val session: PdfSession) {
     private fun paragraphs(page: Int): List<List<Line>> {
         val runs = ArrayList<ArrayList<Line>>()
         val lines = blocks(page).flatten().filter { it.text.isNotBlank() }
-        // The sign or the number of an item, which stands in front of its text, is no part of the paragraph above.
-        val signs = lines.filterTo(HashSet()) { sign ->
-            sign.isHorizontal && sign.isListSign && lines.any { it.left - sign.right in 0f..sign.size * 6 && abs(it.baseline - sign.baseline) < sign.size * 0.1f }
+        // The sign or the number of an item, which stands in front of its text, is no part of the paragraph above. Some pages have it after the text.
+        val signs = HashSet<Line>()
+        val items = HashSet<Line>()
+        for (sign in lines) if (sign.isHorizontal && sign.isListSign) {
+            items += lines.filter { it.left - sign.right in 0f..sign.size * 6 && abs(it.baseline - sign.baseline) < sign.size * 0.1f }.minByOrNull { it.left } ?: continue
+            signs += sign
         }
         for (line in lines) {
-            val run = runs.lastOrNull()
+            val run = runs.lastOrNull { it[0] !in signs }
             when {
-                run == null || line in signs || run[0] in signs -> runs.add(arrayListOf(line))
+                run == null || line in signs || line in items -> runs.add(arrayListOf(line))
                 continues(run, line) -> run.add(line)
                 // Of three lines the two that stand closer belong together: the first one ended the paragraph above.
                 run.size == 2 && line.baseline - run[1].baseline < run[1].baseline - run[0].baseline && continues(listOf(run[1]), line) -> runs.add(arrayListOf(run.removeAt(1), line))
@@ -1135,6 +1141,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
         if (run.size > 1 && !isApart && (run.size < 3 || run[run.size - 2].glyphs.none { it.isFormula }) && abs(step - (last.baseline - run[run.size - 2].baseline)) > step * 0.12f) return false
         if (run.size == 1 && last.uniformLook != null && next.uniformLook != null && last.uniformLook != next.uniformLook) return false
         if (next.left >= last.right || next.right <= last.left) return false
+        // Lines of a table between them, which are longer than the text, make them two cells.
+        if (levels.any { it.x0 < minOf(last.left, next.left) - 1f && it.x1 > maxOf(last.right, next.right) + 1f && it.y0 > last.baseline && it.y1 < next.baseline - size * 0.6f }) return false
         val sameLeft = if (run.size == 1) abs(next.left - last.left) < size * 4 else abs(next.left - last.left) < size * 0.6f
         return sameLeft || abs(next.left + next.right - last.left - last.right) < size || abs(next.right - last.right) < size * 0.2f
     }
