@@ -130,6 +130,8 @@ class WordModel(
     private var earlier = 0
     /** The changes that the file written last has. */
     private var written = 0
+    /** The name of the latest attempt to write the document. */
+    private var attempt = ""
     /** The changes that [source] already has. */
     private var kept = 0
     private var changedAt = 0L
@@ -189,7 +191,8 @@ class WordModel(
                 }
                 showKeyboard()
             }
-            "saved" -> (value as? JSONObject)?.let {
+            // The answer to an earlier attempt may come late.
+            "saved" -> (value as? JSONObject)?.takeIf { it.optString("id") == attempt }?.let {
                 written = earlier + it.optInt("changes")
                 saved?.complete(it.optString("error").ifEmpty { null })
             }
@@ -348,13 +351,13 @@ class WordModel(
         val answer = CompletableDeferred<String?>()
         saved = answer
         try {
-            page.save(file, quietly)
+            attempt = page.save(file, quietly)
             withTimeout(60_000) { answer.await() }?.let { throw IOException(it) }
             withContext(Dispatchers.IO) {
                 if (!WordFile.isWord(file)) throw IOException("The document could not be written")
                 val part = File(source.path + ".part")
                 file.copyTo(part, overwrite = true)
-                part.renameTo(source)
+                if (!part.renameTo(source)) throw IOException("The copy could not be kept")
             }
             // The editor writes without a password.
             password = null

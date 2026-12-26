@@ -9,6 +9,7 @@ import az.odlaryurdu.fdp.scan.Scanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
 
 /** The scanner with the models that come with the app. Everything stays on the device. */
 class Ocr(context: Context) {
@@ -22,4 +23,7 @@ class Ocr(context: Context) {
 
     /** Gives back the memory of the models, which are loaded again when they are needed. */
     suspend fun rest() = withContext(Dispatchers.Default) { models.close() }
+
+    /** The same at the end of the app's screen. It has to wait for a model that is at work, which nobody else should. */
+    fun close() { thread { models.close() } }
 }

@@ -26,6 +26,8 @@ class WordPasswordException : IOException()
 object WordToPdf {
     /** So long nothing may be heard of a document that is laid out. */
     private const val TIMEOUT = 120_000L
+    /** And so long it may take altogether, whatever is heard. */
+    private const val LONGEST = 900_000L
     private const val STEP = 1000L
     private const val PX_PER_INCH = 96f
     private const val MAX_SIDE = 20_000
@@ -42,9 +44,11 @@ object WordToPdf {
 
     private suspend fun convert(context: Context, target: File, open: (on: (String, Any?) -> Unit) -> OfflinePage) = withContext(Dispatchers.Main) {
         val sizes = CompletableDeferred<List<Pair<Int, Int>>>()
-        var heard = SystemClock.elapsedRealtime()
+        val began = SystemClock.elapsedRealtime()
+        var heard = began
         val page = open { event, value ->
-            heard = SystemClock.elapsedRealtime()
+            // A document full of faults must not keep it waiting with them.
+            if (event != "problem") heard = SystemClock.elapsedRealtime()
             when (event) {
                 "print" -> try {
                     val all = value as JSONArray
@@ -65,7 +69,8 @@ object WordToPdf {
             page.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
             page.layout(0, 0, 1200, 1600)
             // A long document takes longer, but every page and slide of it is told.
-            while (!sizes.isCompleted && SystemClock.elapsedRealtime() - heard < TIMEOUT) withTimeoutOrNull(STEP) { sizes.join() }
+            fun goesOn() = SystemClock.elapsedRealtime().let { it - heard < TIMEOUT && it - began < LONGEST }
+            while (!sizes.isCompleted && goesOn()) withTimeoutOrNull(STEP) { sizes.join() }
             if (!sizes.isCompleted) throw IOException(context.getString(R.string.too_heavy))
             val pages = sizes.await()
             if (pages.isEmpty()) throw IOException("No pages")
@@ -106,7 +111,9 @@ object WordToPdf {
             for (i in 0 until doc.countPages()) {
                 val (w, h) = pages[i].let { it.first * 72 / PX_PER_INCH to it.second * 72 / PX_PER_INCH }
                 val page = doc.findPage(i)
-                val media = doc.loadPage(i).bounds
+                val media = doc.loadPage(i).run {
+                    try { bounds } finally { destroy() }
+                }
                 if (media.x1 - w < 2 && media.y1 - h < 2) continue
                 val box = doc.newArray()
                 for (v in floatArrayOf(0f, media.y1 - h, w, media.y1)) box.push(v)

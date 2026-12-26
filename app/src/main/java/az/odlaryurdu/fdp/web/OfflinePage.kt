@@ -76,8 +76,11 @@ abstract class OfflinePage(
     fun call(function: String, vararg args: Any?, answer: ((Any?) -> Unit)? = null) {
         if (closed) return
         val list = args.joinToString(",") { quote(it) }
-        evaluateJavascript("fdp.$function($list)", answer?.let { a -> { text -> a(JSONTokener(text).nextValue().takeIf { it != JSONObject.NULL }) } })
+        evaluateJavascript("fdp.$function($list)", answer?.let { a -> { text -> a(read(text)) } })
     }
+
+    /** What the page answers may be anything. */
+    private fun read(json: String?): Any? = runCatching { JSONTokener(json.orEmpty()).nextValue() }.getOrNull().takeIf { it != JSONObject.NULL }
 
     private fun quote(value: Any?): String = when (value) {
         null -> "null"
@@ -98,7 +101,7 @@ abstract class OfflinePage(
     private inner class Bridge {
         @JavascriptInterface
         fun on(event: String, value: String?) {
-            val v = value?.let { runCatching { JSONTokener(it).nextValue() }.getOrNull() }.takeIf { it != JSONObject.NULL }
+            val v = value?.let(::read)
             main.post {
                 if (closed) return@post
                 if (event == "loaded") {

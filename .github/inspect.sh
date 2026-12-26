@@ -10,7 +10,7 @@ android.permission.INTERNET
 android.permission.REQUEST_INSTALL_PACKAGES
 az.odlaryurdu.fdp.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 # What native code would need to reach the network, to start programs or to bring in more code.
-reach='__(sendto|recvfrom)_chk|accept4?|bind|connect|getaddrinfo|gethostby.*|listen|recv(from|m?msg)?|send(to|m?msg)?|socket|(android_)?dlopen(_ext)?|exec[a-z]+|f?execve|popen|posix_spawnp?|system|v?fork'
+reach='__(sendto|recvfrom)_chk|accept4?|bind|connect|getaddrinfo|gethostby.*|listen|recv(from|m?msg)?|send(to|m?msg)?|socket|(android_)?dlopen(_ext)?|exec[a-z]+|f?execve|popen|posix_spawnp?|system|syscall|v?fork'
 libs=$(mktemp -d)
 trap 'rm -r "$libs"' EXIT
 aapt=${AAPT2:-$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2}
@@ -33,6 +33,7 @@ for apk in "$@"; do
     grep -qx __cxa_finalize <<< "$needs" || fail "$name cannot be read"
     asks=$(grep -xE "$reach" <<< "$needs" || true)
     # MuPDF can ask the system for an external "zip" when it writes Word files. FDP writes them itself.
-    [ -z "$asks" ] || [ "$name $asks" = "libmupdf_java.so system" ] || fail "$name can use: $asks"
+    # The engine of the scanner uses "syscall" for its locks and the numbers of its threads. It was built from its sources and compared above.
+    case "$name $asks" in "$name " | "libmupdf_java.so system" | "libscan.so syscall") ;; *) fail "$name can use: $asks" ;; esac
   done
 done

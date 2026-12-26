@@ -3,9 +3,13 @@ A free reader and editor of PDF, Word and PowerPoint documents for Android 12 an
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-- When the phone is short of memory, FDP gives back what it can make again. With several large documents open, Android has less reason to close it.
-- Words that you black out also go from the title, the author and the keywords of the document.
-- New tests open Word and PowerPoint files full of hidden scripts, and files that are not what their name says.
+- Safer with files made to do harm: a presentation with a false film can no longer fill up the storage, and a document that never gets ready is given up.
+- The copy that keeps your unsaved work in Word is safe even when the phone is very slow.
+- Updates are checked more strictly, and FDP asks you to save your work before the download, not after it.
+- Reading aloud stops with a message when the voice of the phone does not work, instead of rushing through the document.
+- Every library that FDP is built with must be exactly the one that was checked.
+
+New in 2.3.1: FDP gives memory back when the phone needs it, and words that you black out also go from the title and the keywords of the document.
 
 New in 2.3.0: a much smaller app, blacking out that takes everything out of the file, and tables that keep their shape when you change the text of a PDF.
 

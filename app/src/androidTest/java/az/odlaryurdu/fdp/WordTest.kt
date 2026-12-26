@@ -10,15 +10,18 @@ import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.web.OfflinePage
 import az.odlaryurdu.fdp.word.SlidesPage
+import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordPage
 import az.odlaryurdu.fdp.word.WordPasswordException
 import az.odlaryurdu.fdp.word.WordToPdf
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -32,11 +35,12 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
-import kotlin.concurrent.thread
 
 @RunWith(AndroidJUnit4::class)
 class WordTest {
@@ -218,6 +222,34 @@ class WordTest {
             assertFalse("$name ran a script", "hit" in events)
             instrumentation.runOnMainSync { (view as OfflinePage).close() }
         }
+    }
+
+    /** On a slow phone one attempt to write the document can still be at work when the next begins. None may get what the other sends. */
+    @Test fun twoCopiesAtOnceDoNotMix() {
+        val source = asset("hesabat.docx")
+        val to = File(context.cacheDir, "copy.docx.part")
+        val ready = CompletableDeferred<Unit>()
+        val saved = LinkedBlockingQueue<JSONObject>()
+        lateinit var view: WordPage
+        instrumentation.runOnMainSync {
+            view = WordPage(context, source, printing = false, author = "") { event, value ->
+                if (event == "ready") ready.complete(Unit)
+                if (event == "error" || event == "gone") ready.completeExceptionally(AssertionError("$event: $value"))
+                if (event == "saved") saved += value as JSONObject
+            }
+            view.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
+            view.layout(0, 0, 1200, 1600)
+        }
+        runBlocking { withTimeout(120_000) { ready.await() } }
+        val names = ArrayList<String>()
+        instrumentation.runOnMainSync { repeat(2) { names += view.save(to) } }
+        assertEquals(2, names.toSet().size)
+        val answers = List(2) { saved.poll(60, TimeUnit.SECONDS)!! }.associateBy { it.getString("id") }
+        assertEquals(names.toSet(), answers.keys)
+        assertEquals(answers.getValue(names.last()).getLong("size"), to.length())
+        assertTrue(WordFile.isWord(to))
+        WordFile.check(to)
+        instrumentation.runOnMainSync { view.close() }
     }
 
     /** A copy of a document in which texts and properties try to leave their place in the page. */

@@ -10,9 +10,11 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.random.Random
 
 class WordFileTest {
     @get:Rule val folder = TemporaryFolder()
@@ -108,6 +110,24 @@ class WordFileTest {
         assertTrue(file.length() < 1 shl 20)
         assertArrayEquals(byteArrayOf(7, 8, 9), WordFile.drawing(file, "word/media/a.emf"))
         for (name in listOf("b", "c")) assertThrows(IOException::class.java) { WordFile.drawing(file, "word/media/$name.emf") }
+    }
+
+    /** Nobody unpacks a film, until the presentation is written anew with other words in it. */
+    @Test fun aFilmCannotFillTheStorage() {
+        val real = ByteArray(3 shl 20).also { Random(1).nextBytes(it) }
+        fun slides(film: (OutputStream) -> Unit) = zip("ppt/presentation.xml" to { it.write(1) }, "ppt/slides/slide1.xml" to { it.write(2) }, "ppt/media/media1.mp4" to film)
+        val changes = mapOf("ppt/slides/slide1.xml" to "<new/>")
+        val out = folder.newFile()
+        WordFile.replaceParts(slides { it.write(real) }, out, changes)
+        ZipFile(out).use { zip ->
+            fun read(name: String) = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
+            assertArrayEquals(real, read("ppt/media/media1.mp4"))
+            assertEquals("<new/>", read("ppt/slides/slide1.xml").decodeToString())
+        }
+        val zeros = ByteArray(1 shl 20)
+        val bomb = slides { z -> repeat(450) { z.write(zeros) } }
+        WordFile.check(bomb)
+        assertThrows(IOException::class.java) { WordFile.replaceParts(bomb, out, changes) }
     }
 
     /** A few hundred kilobytes that would unpack to more than the memory of a phone. */

@@ -226,8 +226,12 @@ class SlidesModel(
             withContext(Dispatchers.IO) {
                 WordFile.replaceParts(source, file, changed)
                 val part = File(source.path + ".part")
-                file.copyTo(part, overwrite = true)
-                if (!part.renameTo(source)) throw IOException("The copy could not be kept")
+                try {
+                    file.copyTo(part, overwrite = true)
+                    if (!part.renameTo(source)) throw IOException("The copy could not be kept")
+                } finally {
+                    part.delete()
+                }
             }
             kept = before + o.getInt("changes")
             kept

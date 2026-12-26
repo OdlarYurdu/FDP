@@ -35,7 +35,7 @@ internal fun InputStream.head(size: Int): ByteArray {
 /** Looks at a Word document or a presentation before anything opens it. */
 object WordFile {
     /** Far more than a real document needs; a small file can claim to hold petabytes. */
-    private const val MAX_UNPACKED = 400L * 1024 * 1024
+    const val MAX_UNPACKED = 400L * 1024 * 1024
     private const val MAX_XML = 80L * 1024 * 1024
     private const val MAX_DRAWING = 32L * 1024 * 1024
     private const val MAX_ENTRIES = 20_000
@@ -106,15 +106,30 @@ object WordFile {
         }
     }
 
-    /** Writes [source] to [target] with other contents for some of its parts. */
+    /**
+     * Writes [source] to [target] with other contents for some of its parts. Films were not looked at by [check]. A real one
+     * hardly gets smaller in a ZIP file, so together they may only unpack to a few times the size of the whole file.
+     */
     @Throws(IOException::class)
     fun replaceParts(source: File, target: File, parts: Map<String, String>) = ZipFile(source).use { zip ->
         // What came from a page must not bring in anything new.
         if (parts.keys.any { zip.getEntry(it) == null }) throw IOException("No such part")
+        var left = MAX_UNPACKED + 4 * source.length()
+        val buffer = ByteArray(1 shl 16)
         ZipOutputStream(target.outputStream().buffered()).use { out ->
             for (entry in zip.entries()) {
                 out.putNextEntry(ZipEntry(entry.name).apply { time = entry.time })
-                parts[entry.name]?.let { out.write(it.toByteArray()) } ?: zip.getInputStream(entry).use { it.copyTo(out) }
+                val other = parts[entry.name]
+                if (other != null) out.write(other.toByteArray())
+                else zip.getInputStream(entry).use { input ->
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        left -= n
+                        if (left < 0) throw IOException("The document is too large")
+                        out.write(buffer, 0, n)
+                    }
+                }
             }
         }
     }

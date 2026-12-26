@@ -39,8 +39,13 @@ data class Release(val version: String, val notes: String, val url: String, val 
             val assets = o.getJSONArray("assets")
             val apks = (0 until assets.length()).map(assets::getJSONObject).filter { it.getString("name").endsWith(".apk") }
             val apk = (abis + "universal").firstNotNullOfOrNull { abi -> apks.firstOrNull { it.getString("name").endsWith("-$abi.apk") } } ?: return null
-            return Release(o.getString("tag_name").removePrefix("v"), plain(o.optString("body")), apk.getString("browser_download_url"), apk.getLong("size"))
+            val size = apk.getLong("size")
+            if (size !in 1..LARGEST) throw IOException("An app of $size bytes")
+            return Release(o.getString("tag_name").removePrefix("v"), plain(o.optString("body")), apk.getString("browser_download_url"), size)
         }
+
+        /** Several times what FDP has, in bytes. */
+        private const val LARGEST = 500L shl 20
 
         /** The notes are written for GitHub; a dialog shows no Markdown. */
         private fun plain(markdown: String) = markdown.lines().joinToString("\n") {
@@ -174,7 +179,8 @@ class Updates(
             } catch (_: Exception) {
                 if (asked) messages.trySend(Message(R.string.msg_update_unreachable))
             } finally {
-                state = next
+                // One that was cancelled can still be waiting for the network when the next has begun.
+                if (job === coroutineContext[Job]) state = next
             }
         }
     }
@@ -194,6 +200,8 @@ class Updates(
             val installer = context.packageManager.packageInstaller
             var id = -1
             try {
+                // Better to know before the download. Until its end there can be new work, so it is asked again.
+                if (!beforeInstall()) throw IOException(context.getString(R.string.update_save_first))
                 withContext(Dispatchers.IO) {
                     // An earlier attempt may have ended at the question, and its copy of the app takes much space.
                     installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
@@ -237,8 +245,9 @@ class Updates(
                             n += k
                         }
                         if (n == 0) break
-                        to.write(buffer, 0, n)
                         done += n
+                        if (done > release.size) throw IOException("More than ${release.size} bytes")
+                        to.write(buffer, 0, n)
                         val percent = done * 100 / release.size
                         if (percent == shown) continue
                         shown = percent

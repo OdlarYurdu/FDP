@@ -227,13 +227,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         val pdf = files.newWorkFile("x.pdf")
                         val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
                         val office = if (isOld) fromOldWord(work) else work
-                        withContext(Dispatchers.IO) { WordFile.check(office); if (!isSlides) WordFile.useUsualNames(office) }
-                        if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
-                            val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), office, pdf) else { WordToPdf.convert(getApplication(), office, pdf); true }
-                            // Next time a slide that is missing now may be drawn.
-                            if (whole) withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+                        try {
+                            withContext(Dispatchers.IO) { WordFile.check(office); if (!isSlides) WordFile.useUsualNames(office) }
+                            if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
+                                val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), office, pdf) else { WordToPdf.convert(getApplication(), office, pdf); true }
+                                // Next time a slide that is missing now may be drawn.
+                                if (whole) withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+                            }
+                        } catch (e: Throwable) {
+                            office.delete()
+                            pdf.delete()
+                            throw e
                         }
-                        if (later()) pdf.delete() else show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
+                        if (later()) { office.delete(); pdf.delete() } else show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
                     }
                     // Only the editor can ask for the password of a Word document.
                     withContext(Dispatchers.IO) { WordFile.isEncrypted(work, opened.title) } -> {
@@ -920,6 +926,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         readers.forEach(ReaderModel::close)
         speech.shutdown()
         updates.close()
+        ocr.close()
     }
 
     companion object {

@@ -83,7 +83,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Səsli oxu yalnız telefonun özündə işləyən səslərdən istifadə edir.
 - Parollu sənədin şəkli son fayllar siyahısında göstərilmir; sənədlər və imza bulud ehtiyat nüsxəsinə düşmür.
 - Hər APK imzalanmazdan əvvəl yoxlanılır: adı, versiyası və yalnız bu icazələrin olması (`.github/inspect.sh`).
-- Yığma: GitHub Actions addımları, Gradle və native kitabxanalar yoxlama cəmi ilə bərkidilib.
+- Yığma: GitHub Actions addımları, Gradle və bütün kitabxanalar yoxlama cəmi ilə bərkidilib (`gradle/verification-metadata.xml`). Kitabxana yenilənəndə cəmlər də yenilənir: `./gradlew --write-verification-metadata sha256 :app:assembleRelease :app:lintDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest`.
 
 ## Yığmaq
 

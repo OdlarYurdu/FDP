@@ -28,6 +28,8 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
     private var sentences: List<String> = emptyList()
     private var index = 0
     private var run = 0
+    /** Sentences in a row that the engine could not say. */
+    private var failures = 0
     private var rate = 1f
     private var onlyText = false
     private var lastPage = 0
@@ -54,6 +56,7 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
 
     private fun begin(rate: Float, onFailure: () -> Unit, then: suspend () -> Unit) {
         val mine = ++run
+        failures = 0
         tts?.stop()
         this.rate = rate
         this.onFailure = onFailure
@@ -126,17 +129,22 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
 
     private val listener = object : UtteranceProgressListener() {
         override fun onStart(id: String?) = Unit
-        override fun onDone(id: String?) {
+        override fun onDone(id: String?) = goOn(id, said = true)
+
+        private fun goOn(id: String?, said: Boolean) {
             scope.launch {
                 if (id != "$run:$index" || state != State.PLAYING) return@launch
+                failures = if (said) 0 else failures + 1
+                // An engine that says nothing at all would rush through the whole document.
+                if (failures == MOST_FAILURES) return@launch fail()
                 index++
                 speak()
             }
         }
 
         @Deprecated("Deprecated in Java")
-        override fun onError(id: String?) = onDone(id)
-        override fun onError(id: String?, errorCode: Int) = onDone(id)
+        override fun onError(id: String?) = goOn(id, said = false)
+        override fun onError(id: String?, errorCode: Int) = goOn(id, said = false)
     }
 
     fun togglePause() {
@@ -176,6 +184,8 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
     }
 
     companion object {
+        private const val MOST_FAILURES = 3
+
         /** Sentences of joined lines, none longer than the speech engine accepts. */
         fun split(text: String): List<String> {
             val joined = text.replace(Regex("""(\p{L})[-\u00AD]\r?\n(\p{Ll})"""), "$1$2").replace(Regex("""\r?\n\s*\r?\n"""), "\u2029")

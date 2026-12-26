@@ -35,10 +35,14 @@ class PdfPrint(private val attributes: PrintAttributes) {
                         out.close()
                         finish(IOException(error?.toString() ?: "Printing failed"))
                     }
+
+                    override fun onWriteCancelled() = onWriteFailed(null)
                 })
             }
 
             override fun onLayoutFailed(error: CharSequence?) = finish(IOException(error?.toString() ?: "Printing failed"))
+
+            override fun onLayoutCancelled() = onLayoutFailed(null)
         }, Bundle())
     }
 }
