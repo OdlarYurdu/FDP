@@ -19,6 +19,7 @@ A free reader and editor of PDF, Word and PowerPoint documents for Android 12 an
 - Letters that are bold because of a line around them stay bold.
 - Lines drawn under or through words stay marks, which can be changed and removed.
 - "Replace all" also finds the words that have moved meanwhile.
+- Long paragraphs are changed more quickly.
 
 **Word documents**
 
@@ -36,6 +37,7 @@ A free reader and editor of PDF, Word and PowerPoint documents for Android 12 an
 
 **Little things**
 
+- Long strokes of the pen are written, moved and erased without a wait.
 - Two fingers zoom also when they come down on a selected mark, and the end of a document can be moved above the bars at the bottom.
 - What you are typing into a comment or a name, and the pictures of a scan, stay when the phone is turned or Android closes the app.
 - Buttons and warnings are easier to read, also with eye comfort.

@@ -60,8 +60,10 @@ data class PRect(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
 }
 
 data class PQuad(val ul: PPoint, val ur: PPoint, val ll: PPoint, val lr: PPoint) {
-    val bounds: PRect get() = PRect.bounding(listOf(ul, ur, ll, lr))
-    fun toFitz() = Quad(ul.x, ul.y, ur.x, ur.y, ll.x, ll.y, lr.x, lr.y)
+    val bounds get() = PRect(
+        min(min(ul.x, ur.x), min(ll.x, lr.x)), min(min(ul.y, ur.y), min(ll.y, lr.y)),
+        max(max(ul.x, ur.x), max(ll.x, lr.x)), max(max(ul.y, ur.y), max(ll.y, lr.y)),
+    )
 }
 
 fun Rect.toPRect() = PRect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))

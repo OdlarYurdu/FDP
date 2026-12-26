@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -235,12 +236,30 @@ class WordModel(
         page = newPage()
     }
 
+    private var asked = 0
+    private val askAgain: Runnable = Runnable {
+        if (asked < 5 && page.hasWindowFocus() && page.hasFocus() && page.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == false) askForKeyboard()
+    }
+
     private fun showKeyboard() {
+        asked = 0
+        askForKeyboard()
+    }
+
+    /**
+     * The web view hears a moment later than this that its page takes letters now. The system can forget what it was asked
+     * before that, so it is asked again while no keyboard has come.
+     */
+    private fun askForKeyboard() {
+        asked++
         page.requestFocus()
         context.getSystemService(InputMethodManager::class.java).showSoftInput(page, 0)
+        page.removeCallbacks(askAgain)
+        page.postDelayed(askAgain, 500)
     }
 
     private fun hideKeyboard() {
+        page.removeCallbacks(askAgain)
         context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(page.windowToken, 0)
     }
 

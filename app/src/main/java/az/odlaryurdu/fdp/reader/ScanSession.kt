@@ -115,6 +115,8 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
             // Without the list the photos are still there. The time tells their order.
             list.clear()
             folder.listFiles()?.filter { PAGE.matches(it.name) }?.sortedBy { it.lastModified() }?.forEach { list += ScannedPage(it, null, Filter.ORIGINAL) }
+            // From now on there is a list. Without it a photo that is being worked on when the app ends would become two pages.
+            save()
         }
         list.forEach { if (result(it).exists()) ready[it.key] = true }
         tidy(atStart = true)

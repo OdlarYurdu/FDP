@@ -102,8 +102,10 @@ jobs:
           emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back emulated
           disable-animations: true
           # A slow emulator's own programs show "isn't responding" over the app; a crash of FDP still fails its test.
+          # The log tells what the device was busy with when a test has failed or taken long.
           script: |
             adb shell settings put global hide_error_dialogs 1
+            nohup adb logcat '*:I' > app/build/outputs/logcat.txt 2>&1 &
             adb install keys/old.apk && adb install -r keys/new.apk && adb install -r keys/new.apk
             adb uninstall "$(sed -nE 's/^ *applicationId = "(.*)"/\1/p' app/build.gradle.kts)"
             ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.locale=${{ matrix.locale }} ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.{0}', matrix.only) }}
@@ -113,5 +115,6 @@ jobs:
           name: device-${{ matrix.name }}
           path: |
             app/build/outputs/connected_android_test_additional_output
+            app/build/outputs/logcat.txt
             app/build/reports/androidTests
             app/build/outputs/androidTest-results/connected/**/*.xml

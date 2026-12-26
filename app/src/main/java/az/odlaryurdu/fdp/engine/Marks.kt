@@ -75,7 +75,7 @@ internal class Marks<L : Any>(page: PDFPage, letters: List<L>, gone: List<L>, pr
             if (mark.type == "Link") link(pdf, page, mark, quads, toPdf)
             else (page.annotations ?: emptyArray()).firstOrNull { it.`object`.toString() == mark.annotation.toString() }?.let { a ->
                 if (quads.isEmpty()) page.deleteAnnotation(a) else {
-                    a.setQuadPoints(quads.map { it.toFitz() }.toTypedArray())
+                    MarkPoints(pdf, page).setAreas(a, quads)
                     if (a.type != PDFAnnotation.TYPE_REDACT) a.update()
                 }
             }

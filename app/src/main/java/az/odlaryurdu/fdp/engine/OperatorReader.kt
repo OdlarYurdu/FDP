@@ -16,9 +16,9 @@ internal class OperatorReader(private val bytes: ByteArray) {
 
     fun skipSpace(): Int {
         while (pos < bytes.size) {
-            val c = bytes[pos].toInt()
-            if (c == '%'.code) while (pos < bytes.size && bytes[pos].toInt() != 10 && bytes[pos].toInt() != 13) pos++
-            else if (c in SPACES) pos++
+            val c = bytes[pos]
+            if (c.toInt() == '%'.code) while (pos < bytes.size && bytes[pos].toInt() != 10 && bytes[pos].toInt() != 13) pos++
+            else if (isSpace(c)) pos++
             else break
         }
         return pos
@@ -57,7 +57,7 @@ internal class OperatorReader(private val bytes: ByteArray) {
 
     private fun word(): String {
         val from = pos
-        while (pos < bytes.size && bytes[pos].toInt() !in SPACES && bytes[pos].toInt().toChar() !in DELIMITERS) pos++
+        while (pos < bytes.size && !isSpace(bytes[pos]) && !isDelimiter(bytes[pos])) pos++
         return String(bytes, from, pos - from, Charsets.ISO_8859_1)
     }
 
@@ -99,8 +99,8 @@ internal class OperatorReader(private val bytes: ByteArray) {
 
     private fun skipInlineImage() {
         while (pos + 2 < bytes.size) {
-            if (bytes[pos].toInt() in SPACES && bytes[pos + 1].toInt() == 'E'.code && bytes[pos + 2].toInt() == 'I'.code &&
-                (pos + 3 >= bytes.size || bytes[pos + 3].toInt() in SPACES)
+            if (isSpace(bytes[pos]) && bytes[pos + 1].toInt() == 'E'.code && bytes[pos + 2].toInt() == 'I'.code &&
+                (pos + 3 >= bytes.size || isSpace(bytes[pos + 3]))
             ) {
                 pos += 3
                 return
@@ -128,13 +128,13 @@ internal class OperatorReader(private val bytes: ByteArray) {
             while (at < to) {
                 val c = char(at)
                 when {
-                    bytes[at].toInt() in SPACES -> at++
+                    isSpace(bytes[at]) -> at++
                     c == '%' -> while (at < to && char(at) != '\n' && char(at) != '\r') at++
                     c == '[' -> { inArray = true; at++ }
                     c == ']' -> { inArray = false; at++ }
                     c == '<' -> {
                         val digits = StringBuilder()
-                        while (++at < to && char(at) != '>') if (bytes[at].toInt() !in SPACES) digits.append(char(at))
+                        while (++at < to && char(at) != '>') if (!isSpace(bytes[at])) digits.append(char(at))
                         at++
                         if (digits.length % 2 == 1) digits.append('0')
                         if (digits.any { it.digitToIntOrNull(16) == null }) return null
@@ -174,7 +174,7 @@ internal class OperatorReader(private val bytes: ByteArray) {
                     }
                     else -> {
                         val start = at
-                        while (at < to && bytes[at].toInt() !in SPACES && char(at) !in "[]()<>/%") at++
+                        while (at < to && !isSpace(bytes[at]) && char(at) !in "[]()<>/%") at++
                         val word = String(bytes, start, at - start, Charsets.ISO_8859_1)
                         val isNumber = word.isNotEmpty() && word.all { it in "+-.0123456789" } && word.toFloatOrNull() != null
                         if (inArray) items += word.takeIf { isNumber } ?: return null
@@ -188,7 +188,9 @@ internal class OperatorReader(private val bytes: ByteArray) {
 
         /** Marks an operand whose value does not matter. */
         val OTHER = Any()
-        val SPACES = setOf(0, 9, 10, 12, 13, 32)
-        private const val DELIMITERS = "()<>[]{}/%"
+
+        // These two are asked about every byte of a page, so they look nothing up.
+        fun isSpace(c: Byte) = when (c.toInt()) { 0, 9, 10, 12, 13, 32 -> true; else -> false }
+        private fun isDelimiter(c: Byte) = when (c.toInt().toChar()) { '(', ')', '<', '>', '[', ']', '{', '}', '/', '%' -> true; else -> false }
     }
 }

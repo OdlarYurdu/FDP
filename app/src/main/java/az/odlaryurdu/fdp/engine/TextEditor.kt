@@ -48,7 +48,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
     ) {
         val isMark get() = over != null
         val middle get() = (origin.x + quad.ur.x) / 2
-        val rect get() = PRect.bounding(listOf(quad.ul, quad.ur, quad.ll, quad.lr))
+        val rect = quad.bounds
         /** Whether this letter is part of the glyph of the one before it. */
         val isJoined get() = isReal && c > 32 && !isMark && !isMark(c) && quad.ul.distanceTo(quad.ur) < size * 0.001f
         /** The line drawn over this letter, as in roots and means. */
@@ -80,7 +80,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
         private val visible = glyphs.filter { it.c > 32 }
         val size = visible.groupingBy { it.size }.eachCount().maxByOrNull { it.value }?.key ?: 0f
         /** Where the letters stand that are neither raised nor lowered. */
-        private val level = visible.filter { it.size == size }.map { height(it.origin) }.let { all -> all.maxByOrNull { h -> all.count { abs(it - h) < size * 0.05f } } } ?: 0f
+        private val level = visible.filter { it.size == size }.groupingBy { height(it.origin) }.eachCount().let { all ->
+            all.keys.maxByOrNull { h -> all.entries.sumOf { (other, count) -> if (abs(other - h) < size * 0.05f) count else 0 } }
+        } ?: 0f
         val left = visible.firstOrNull()?.origin?.x ?: rect.x0
         val right = visible.lastOrNull { !it.isMark }?.quad?.ur?.x ?: rect.x1
         val baseline = if (visible.isEmpty()) rect.y1 else -level
@@ -1204,20 +1206,34 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val near = g.beside?.let(::lookOf) ?: return RunStyle(g.font, TextStyle("", FontFamily.SERIF, false, false, g.size, g.color))
             return if (g.isFormula) near.copy(style = near.style.copy(size = g.size, color = g.color)) else near
         }
-        val name = g.font.name.orEmpty()
-        val plain = name.substringAfter('+').lowercase()
-        val family = when {
-            g.font.isMono || MONO_NAMES.any(plain::contains) -> FontFamily.MONO
-            // Names come first: many files mark every embedded font as a serif one.
-            SANS_NAMES.any(plain::contains) -> FontFamily.SANS
-            SERIF_NAMES.any(plain::contains) || g.font.isSerif -> FontFamily.SERIF
-            else -> FontFamily.SANS
-        }
-        val bold = g.font.isBold || listOf("bold", "black", "heavy", "cmbx").any(plain::contains)
-        val italic = g.font.isItalic || listOf("italic", "oblique", "cmti").any(plain::contains)
+        val own = styleOf(g.font)
         val edge = g.edge?.takeIf { it.width > 0 }?.let { it.width / g.size to it.color.takeIf { color -> color != g.color } }
         // A line of the same colour makes letters bold.
-        return RunStyle(g.font, TextStyle(name, family, bold || edge != null && edge.second == null, italic, g.size, g.color, OFFICE_NAMES.any(plain::contains)), edge)
+        return RunStyle(g.font, own.copy(bold = own.bold || edge != null && edge.second == null, size = g.size, color = g.color), edge)
+    }
+
+    /** What a font tells about itself. */
+    private data class FontMarks(val name: String, val isMono: Boolean, val isSerif: Boolean, val isBold: Boolean, val isItalic: Boolean)
+
+    /** Every letter is asked for its look several times, and all of them have the same few fonts. */
+    private val styles = HashMap<FontMarks, TextStyle>()
+
+    /** The look of the letters of [font], without their size and colour. */
+    private fun styleOf(font: Font): TextStyle {
+        val marks = FontMarks(font.name.orEmpty(), font.isMono, font.isSerif, font.isBold, font.isItalic)
+        return styles.getOrPut(marks) {
+            val plain = marks.name.substringAfter('+').lowercase()
+            val family = when {
+                marks.isMono || MONO_NAMES.any(plain::contains) -> FontFamily.MONO
+                // Names come first: many files mark every embedded font as a serif one.
+                SANS_NAMES.any(plain::contains) -> FontFamily.SANS
+                SERIF_NAMES.any(plain::contains) || marks.isSerif -> FontFamily.SERIF
+                else -> FontFamily.SANS
+            }
+            val bold = marks.isBold || listOf("bold", "black", "heavy", "cmbx").any(plain::contains)
+            val italic = marks.isItalic || listOf("italic", "oblique", "cmti").any(plain::contains)
+            TextStyle(marks.name, family, bold, italic, 0f, 0, OFFICE_NAMES.any(plain::contains))
+        }
     }
 
     private fun dominant(glyphs: List<Glyph>): RunStyle =
@@ -1577,7 +1593,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         private val simple = SimpleFonts(session.pdfPage(page).`object`)
         private val faces = HashMap<String, SimpleFonts.Face?>()
         fun isSimple(font: Font) = simple.has(font)
-        fun face(font: Font) = faces.getOrPut(font.name.orEmpty()) { simple.face(font) }
+        fun face(font: Font) = faces.remembered(font.name.orEmpty()) { simple.face(font) }
     }
 
     private var pageFonts: PageFonts? = null
@@ -1825,7 +1841,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
     private fun removal(page: Int, glyphs: List<Glyph>): Removal {
         val gone = glyphs.map { it.origin }.toHashSet()
         val lines = blocks(page).flatten()
-        val stays = lines.flatMap { it.glyphs }.filter { it.isReal && it.c > 32 && !it.isJoined && it.origin !in gone }
+        // Line by line, for looking at every letter of the page for each of those that go takes long.
+        val stays = lines.map { line -> line.glyphs.filter { it.isReal && it.c > 32 && !it.isJoined && it.origin !in gone } }.filter { it.isNotEmpty() }.map { all -> all.map { it.rect }.reduce(PRect::union) to all }
         val hit = LinkedHashSet<Glyph>()
         // Spaces MuPDF made up from a gap have no glyph that could be removed.
         val quads = glyphs.filter { it.isReal }.map { g ->
@@ -1837,8 +1854,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
             fun at(u: Float, v: Float) = PPoint(ul.x + along.x * u + down.x * v, ul.y + along.y * u + down.y * v)
             fun sliver(u: Float, v: Float) = PQuad(at(u - 0.15f, v - 0.02f), at(u + 0.15f, v - 0.02f), at(u - 0.15f, v + 0.02f), at(u + 0.15f, v + 0.02f))
             // The box of a big sign can reach into the lines below, so another place may be better.
-            val near = stays.filter { it.rect.intersects(g.rect) }
-            fun touched(q: PQuad) = PRect.bounding(listOf(q.ul, q.ur, q.ll, q.lr)).let { box -> near.filter { n -> n.rect.let { PRect(it.x0 + it.width * 0.08f, it.y0 + it.height * 0.08f, it.x1 - it.width * 0.08f, it.y1 - it.height * 0.08f) }.intersects(box) } }
+            val near = stays.filter { it.first.intersects(g.rect) }.flatMap { (_, all) -> all.filter { it.rect.intersects(g.rect) } }
+            fun touched(q: PQuad) = q.bounds.let { box -> near.filter { n -> n.rect.let { PRect(it.x0 + it.width * 0.08f, it.y0 + it.height * 0.08f, it.x1 - it.width * 0.08f, it.y1 - it.height * 0.08f) }.intersects(box) } }
             val places = PLACES.map { (u, v) -> sliver(u, v) }
             val free = places.firstOrNull { touched(it).isEmpty() }
             if (free == null) hit += touched(places.first())
@@ -1860,7 +1877,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val sparing = Sparing(session.pdf!!, pdfPage, if (text == PDFPage.REDACT_TEXT_NONE) emptyList() else quads.map { it.bounds })
         sparing.prepare()
         val mark = pdfPage.createAnnotation(PDFAnnotation.TYPE_REDACT)
-        mark.setQuadPoints(quads.map { it.toFitz() }.toTypedArray())
+        MarkPoints(session.pdf!!, pdfPage).setAreas(mark, quads)
         mark.applyRedaction(false, PDFPage.REDACT_IMAGE_NONE, drawings, text)
         sparing.finish()
         restoreAnnotations(pdfPage, before)

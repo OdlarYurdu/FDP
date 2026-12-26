@@ -608,6 +608,24 @@ class EngineTest {
         assertTrue(inked(200, 300) && inked(299, 400))
     }
 
+    /** Point by point this took seconds, and ever longer the more there were. */
+    @Test fun aVeryLongStrokeIsWrittenAtOnce() {
+        val s = session(textPdf(listOf("x")))
+        val start = System.nanoTime()
+        val id = s.annotations.addInk(0, listOf(List(6000) { PPoint(100f + it % 300, 200f + it / 300 * 10) }), style)
+        val first = s.annotations.get(id)!!.rect
+        s.annotations.setRect(id, first.offset(50f, 0f))
+        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(200f, 150f), PPoint(200f, 450f)), 2f, whole = false))
+        val took = (System.nanoTime() - start) / 1_000_000
+        assertTrue("It took $took ms", took < 5000)
+        val left = s.pdfPage(0).annotations.single().inkList
+        assertTrue("${left.size}", left.size in 20..41)
+        assertTrue(left.sumOf { it.size } in 5800..5999)
+        assertEquals(first.x0 + 50, s.annotations.list(0).single().rect.x0, 0.5f)
+        repeat(3) { s.undo() }
+        assertTrue(s.annotations.list(0).isEmpty())
+    }
+
     @Test fun redactionRemovesTextFromTheSavedFile() {
         val s = session(textPdf(listOf("Public text", "Secret 12345", "More public")))
         s.annotations.addMarkup(0, AnnotKind.REDACT, s.search(0, "12345", SearchOptions()).single().quads, style)

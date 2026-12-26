@@ -5,7 +5,6 @@ import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.PDFPage
 import java.io.ByteArrayOutputStream
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -233,7 +232,7 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
             if (item !is ByteArray || item.size <= size || item.size % size != 0) listOf(item) else List(item.size / size) { item.copyOfRange(it * size, it * size + size) }
         }
         if (items.size == shown.items.size && (!isStretched || items.size < 2)) return null
-        fun written(item: Any) = if (item is ByteArray) item.joinToString("", "<", ">") { String.format(Locale.ROOT, "%02X", it) } else " $item "
+        fun written(item: Any) = if (item is ByteArray) item.joinToString("", "<", ">") { "${HEX[it.toInt() shr 4 and 15]}${HEX[it.toInt() and 15]}" } else " $item "
         val lead = when (operator) {
             "'" -> "T* "
             "\"" -> "${shown.numbers.getOrElse(0) { "0" }} Tw ${shown.numbers.getOrElse(1) { "0" }} Tc T* "
@@ -277,6 +276,7 @@ internal class Sparing(private val pdf: PDFDocument, private val page: PDFPage, 
         private val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
         private const val DEEPEST = 8
         private const val MOST_FORMS = 2000
+        private const val HEX = "0123456789ABCDEF"
         private val COLOURS = listOf("DefaultGray", "DefaultRGB", "DefaultCMYK")
         /** The ways of drawing letters that have a line around them. */
         private val OUTLINED = setOf(1, 2, 5, 6)

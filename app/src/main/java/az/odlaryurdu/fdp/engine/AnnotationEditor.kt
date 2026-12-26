@@ -78,7 +78,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         require(kind.isTextMarkup || kind == AnnotKind.REDACT)
         require(quads.isNotEmpty())
         return create(page, kind) { a ->
-            a.setQuadPoints(quads.map { it.toFitz() }.toTypedArray())
+            pointsOn(page).setAreas(a, quads)
             if (kind != AnnotKind.REDACT) {
                 a.color = style.color.toRgbFloats()
                 a.opacity = style.opacity
@@ -87,7 +87,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     }
 
     fun addInk(page: Int, strokes: List<List<PPoint>>, style: AnnotStyle): AnnotId = create(page, AnnotKind.INK) { a ->
-        a.setInkList(strokes.map { s -> s.map { it.toFitz() }.toTypedArray() }.toTypedArray())
+        pointsOn(page).setStrokes(a, strokes)
         a.color = style.color.toRgbFloats()
         a.opacity = style.opacity
         a.borderWidth = style.width
@@ -118,7 +118,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     }
 
     fun addPolygon(page: Int, points: List<PPoint>, style: AnnotStyle): AnnotId = create(page, AnnotKind.POLYGON) { a ->
-        a.vertices = points.map { it.toFitz() }.toTypedArray()
+        pointsOn(page).setCorners(a, points)
         a.color = style.color.toRgbFloats()
         style.fillColor?.let { a.interiorColor = it.toRgbFloats() }
         a.opacity = style.opacity
@@ -266,7 +266,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     }
 
     /** Moves and scales the annotation from its current rectangle to [target]. */
-    fun setRect(id: AnnotId, target: PRect) = change(id, "Move annotation") { a, info -> place(a, Shape(info, a), target) }
+    fun setRect(id: AnnotId, target: PRect) = change(id, "Move annotation") { a, info -> place(a, Shape(info, a), target, id.page) }
 
     /** Moves the annotation into [target] on another page. It stays the same object, with everything that belongs to it. */
     fun moveTo(id: AnnotId, page: Int, target: PRect): AnnotId {
@@ -324,7 +324,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             val moved = AnnotId(page, number, there.size() - 1)
             val annotation = checkNotNull(find(session.pdfPage(page), moved))
             annotation.modificationDate = Date()
-            place(annotation, shape, target)
+            place(annotation, shape, target, page)
             update(annotation, stands, turned)
             session.pageChanged(page)
             checkNotNull(get(moved)).id
@@ -402,7 +402,9 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         val quads = if (info.kind == AnnotKind.REDACT && a.quadPointCount > 0) a.quadPoints.map { it.toPQuad().bounds } else null
     }
 
-    private fun place(a: PDFAnnotation, shape: Shape, target: PRect) {
+    private fun pointsOn(page: Int) = MarkPoints(session.pdf!!, session.pdfPage(page))
+
+    private fun place(a: PDFAnnotation, shape: Shape, target: PRect, page: Int) {
         val info = shape.info
         val from = info.rect
         val sx = if (from.width > 0.01f) target.width / from.width else 1f
@@ -410,15 +412,12 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         fun map(p: Point) = Point(target.x0 + (p.x - from.x0) * sx, target.y0 + (p.y - from.y0) * sy)
         when (info.kind) {
             AnnotKind.LINE -> shape.line?.let { a.setLine(map(it[0]), map(it[1])) }
-            AnnotKind.INK -> shape.ink?.let { strokes -> a.setInkList(strokes.map { s -> s.map(::map).toTypedArray() }.toTypedArray()) }
-            AnnotKind.POLYGON, AnnotKind.POLYLINE -> shape.vertices?.let { a.vertices = it.map(::map).toTypedArray() }
+            AnnotKind.INK -> shape.ink?.let { strokes -> pointsOn(page).setStrokes(a, strokes.map { s -> s.map { map(it).toPPoint() } }) }
+            AnnotKind.POLYGON, AnnotKind.POLYLINE -> shape.vertices?.let { all -> pointsOn(page).setCorners(a, all.map { map(it).toPPoint() }) }
             AnnotKind.REDACT -> {
                 shape.quads?.let { quads ->
-                    a.setQuadPoints(quads.map { r ->
-                        val p = map(Point(r.x0, r.y0))
-                        val q = map(Point(r.x1, r.y1))
-                        com.artifex.mupdf.fitz.Quad(Rect(p.x, p.y, q.x, q.y))
-                    }.toTypedArray())
+                    fun at(x: Float, y: Float) = map(Point(x, y)).toPPoint()
+                    pointsOn(page).setAreas(a, quads.map { PQuad(at(it.x0, it.y0), at(it.x1, it.y0), at(it.x0, it.y1), at(it.x1, it.y1)) })
                 }
                 a.rect = target.toFitz()
             }
@@ -456,7 +455,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         if (hits.isEmpty()) return false
         session.edit("Erase") {
             for ((a, left) in hits) {
-                if (left.isEmpty()) p.deleteAnnotation(a) else a.setInkList(left.map { s -> s.map { it.toFitz() }.toTypedArray() }.toTypedArray())
+                if (left.isEmpty()) p.deleteAnnotation(a) else pointsOn(page).setStrokes(a, left)
             }
             session.pageChanged(page)
         }

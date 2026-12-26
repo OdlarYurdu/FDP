@@ -336,6 +336,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         readers.add(at, new)
         places[new] = place
         bringUp(new)
+        new.open(null)
         scope.launch {
             while (true) {
                 delay(5000)

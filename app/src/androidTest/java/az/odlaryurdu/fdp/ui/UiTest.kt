@@ -224,7 +224,7 @@ class UiTest {
 
     /** A key of the formula editor. Web views name their buttons in the text or in the description. */
     private fun webKey(label: String, press: Boolean = true) {
-        val end = System.currentTimeMillis() + SLOW
+        val begun = System.currentTimeMillis()
         fun look() = device.findObject(By.text(label)) ?: device.findObject(By.desc(label))
         while (true) {
             val key = look()
@@ -239,7 +239,14 @@ class UiTest {
             } catch (_: StaleObjectException) {
                 // The page was drawn anew in the meantime: the key is looked for again.
             }
-            if (System.currentTimeMillis() > end) {
+            val waited = System.currentTimeMillis() - begun
+            // Once in a while the emulator hears nothing of a page for minutes, while its keys can be seen and pressed.
+            val at = if (key == null && waited > TIMEOUT) placeOfKey(label) else null
+            if (at != null) {
+                if (press) device.click(at.x, at.y)
+                return
+            }
+            if (waited > SLOW) {
                 shot("missing")
                 throw AssertionError("No key $label")
             }
@@ -2447,7 +2454,7 @@ class UiTest {
         until("saved", SLOW) { app.word!!.run { busy == null && !isDirty } }
         onMain { app.closeEditor(reopen = false); app.editWord() }
         until("editor again", SLOW) { app.word?.phase == WordModel.Phase.Ready }
-        assertTrue("QWZYENI" in wordText())
+        assertTrue("QWZYENI" in ask("fdp.touch.editor.state.doc.textContent"))
         // And while it is being read anew there is nothing to edit yet.
         onMain { app.closeEditor(reopen = false); app.open(app.reader!!.uri); app.editWord() }
         until("read anew", SLOW) { !app.opening && app.reader?.phase == ReaderModel.Phase.Ready }

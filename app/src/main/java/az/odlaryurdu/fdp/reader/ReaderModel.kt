@@ -141,7 +141,7 @@ data class SearchState(
     }
 }
 
-/** One open document: everything the screens show and every change the user makes. */
+/** One open document: everything the screens show and every change the user makes. It is empty until [open] is called. */
 @Stable
 class ReaderModel(
     uri: Uri,
@@ -297,7 +297,6 @@ class ReaderModel(
             pending = pending.filter { it.page != page || it.revision > revision(page) }
             if (carried?.let { it.page == page && it.revision <= revision(page) } == true) carried = null
         }
-        open(null)
     }
 
     // ---- Opening and closing ------------------------------------------------------------------

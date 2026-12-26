@@ -22,16 +22,16 @@ import kotlin.math.sqrt
 internal class PrintedInk(private val shapes: Shapes, private val withRules: Boolean = false) : QuietDevice() {
     class Glyph(val x: Float, val y: Float, val number: Int, val c: Int, val font: String, val ink: PRect?)
 
-    /** The size of the glyphs of a document, kept because every one is needed many times. */
+    /** The size of the glyphs of a document, kept because every one is needed many times. That includes spaces, which have no ink. */
     class Shapes {
         private val known = HashMap<Pair<String, Int>, PRect?>()
         private val thin = StrokeState(StrokeState.LINE_CAP_BUTT, StrokeState.LINE_JOIN_MITER, 0f, 1f)
 
         /** The ink of a glyph a thousand units high. */
-        fun of(font: Font, name: String, glyph: Int): PRect? = known.getOrPut(name to glyph) {
+        fun of(font: Font, name: String, glyph: Int): PRect? = known.remembered(name to glyph) {
             val box = box(font, glyph)
             // For fonts with very many glyphs MuPDF gives the same box for all of them.
-            if (box != null && box == same.getOrPut(name) { box(font, 1).takeIf { it == box(font, 2) && it == box(font, 3) } }) drawn(font, glyph) else box
+            if (box != null && box == same.remembered(name) { box(font, 1).takeIf { it == box(font, 2) && it == box(font, 3) } }) drawn(font, glyph) else box
         }
 
         private val same = HashMap<String, PRect?>()
@@ -177,4 +177,10 @@ internal class PrintedInk(private val shapes: Shapes, private val withRules: Boo
         const val FIELD = 64
         val NEAR = floatArrayOf(0f, -0.05f, 0.05f)
     }
+}
+
+/** What [make] gives for [key], made only once. Unlike getOrPut this also remembers when it gives nothing. */
+internal inline fun <K, V> MutableMap<K, V>.remembered(key: K, make: () -> V): V {
+    if (key !in this) put(key, make())
+    return getValue(key)
 }

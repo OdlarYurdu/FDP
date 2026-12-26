@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.engine.word.old
 
+import az.odlaryurdu.fdp.engine.remembered
 import az.odlaryurdu.fdp.engine.word.DocxWriter.Companion.escape
 import java.io.File
 import java.io.IOException
@@ -593,7 +594,7 @@ internal class OldWordWriter(private val doc: OldDocument) {
         val width = ((place[2] - place[0]) * EMU).coerceIn(0, MOST)
         val height = ((place[3] - place[1]) * EMU).coerceIn(0, MOST)
         val number = shape.value(0x104)
-        val picture = number?.let { pictureOf.getOrPut(it) { stored.getOrNull(it - 1)?.invoke() } }
+        val picture = number?.let { pictureOf.remembered(it) { stored.getOrNull(it - 1)?.invoke() } }
         val inside = when {
             picture != null -> graphic(picture, shape, width, height, n)
             else -> drawn(shape, width, height) ?: return

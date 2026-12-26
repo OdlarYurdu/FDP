@@ -342,7 +342,7 @@ internal class ContentStream(private val bytes: ByteArray) {
                     var digits = 0
                     while (at < to && stream[at].toInt().toChar() != '>') {
                         if (digits % 2 == 0 && bytes + digits / 2 == until) return Cut(at, ">", "<")
-                        if (stream[at++].toInt() !in OperatorReader.SPACES) digits++
+                        if (!OperatorReader.isSpace(stream[at++])) digits++
                     }
                     at++
                     bytes += (digits + 1) / 2
