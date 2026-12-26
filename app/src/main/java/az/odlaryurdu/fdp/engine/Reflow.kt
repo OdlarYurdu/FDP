@@ -14,22 +14,38 @@ import kotlin.math.abs
  */
 internal class Reflow(private val page: PDFPage, private val bounds: PRect, private val lines: List<TextLine>, private val paragraph: Paragraph) {
 
-    /** @property unit number of the paragraph the line is part of, -1 for the one that grows */
-    class TextLine(val rect: PRect, val left: Float, val right: Float, val baseline: Float, val unit: Int)
+    /**
+     * @property left where the first letter begins that can be seen
+     * @property unit number of the paragraph the line is part of, -1 for the one that grows
+     * @property letters where all its letters stand, and the blanks in front of them, too
+     */
+    class TextLine(val rect: PRect, val left: Float, val right: Float, val baseline: Float, val unit: Int, val letters: List<PPoint>)
 
     /** The paragraph as it was, from the [top] of its first line to the [baseline] of the last. */
     class Paragraph(val left: Float, val right: Float, val top: Float, val baseline: Float, val size: Float, val leading: Float) {
         val bottom get() = baseline + size * 0.22f
-        /** What begins below this stands below the paragraph. */
-        val cut get() = baseline + size * 0.2f
+        /** How far down most letters reach. */
+        val reach get() = baseline + size * 0.2f
     }
 
     private val content = PageContent(page)
-    private val pieces = content.pieces { p -> p.box.y0 <= paragraph.cut && p.box.y1 > paragraph.top || p.box.height > bounds.height * 0.45f }
+    private val pieces = content.pieces { p -> p.box.y0 <= paragraph.reach && p.box.y1 > paragraph.top || p.box.height > bounds.height * 0.45f }
+
+    /**
+     * What begins below this stands below the paragraph. The lines of a table and the end of a frame can be so close
+     * that the letters reach below them.
+     */
+    private val cut = pieces.filter { it.kind != PageContent.Kind.TEXT }.mapNotNull { p ->
+        val sides = listOf(p.box.x0 < paragraph.left - 1f, p.box.x1 > paragraph.right + 1f).count { it }
+        // A line that is not longer than the letters above it may be theirs.
+        if (p.box.isBehind) p.box.y1 else if (sides == 2 || sides == 1 && p.box.y1 > paragraph.reach) p.box.y0 else null
+    }.filter { it > paragraph.baseline + paragraph.size * 0.05f }.fold(paragraph.reach) { least, end -> minOf(least, end - 0.05f) }
 
     private val own = lines.filter { it.unit == -1 }
 
     private val PRect.isSolid get() = width > 2f && height > 2f
+    /** Whether something is left of this where it is drawn. A line right at the edge of what limits the drawing can be a bit less than nothing. */
+    private val PRect.isSeen get() = width > -0.01f && height > -0.01f
     private val PRect.isBehind get() = x0 <= paragraph.left + 2f && x1 >= paragraph.right - 2f && y0 <= paragraph.top + paragraph.size * 0.5f && y1 >= paragraph.baseline
     /** Large pictures on slides reach under a part of the text. */
     private val PRect.isUnder get() = height > paragraph.size * 4 && lines.any { it.unit == -1 && it.rect.inset(1f).intersects(this) }
@@ -77,7 +93,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         val curved = pieces.filterTo(ArrayList()) { it.kind == PageContent.Kind.PATH && !it.isPlain && it.box.isAlone }
         val result = ArrayList<Pair<PRect, Set<PageContent.Piece>>>()
         while (true) {
-            val first = curved.firstOrNull { it.box.y0 <= paragraph.cut && it.box.y1 > paragraph.top } ?: return result
+            val first = curved.firstOrNull { it.box.y0 <= cut && it.box.y1 > paragraph.top } ?: return result
             curved.remove(first)
             var box = first.box
             val all = hashSetOf(first)
@@ -96,7 +112,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
     /** What lies below the edge of the page, where nobody sees it. */
     private val PRect.isBeyond get() = y0 >= bounds.y1 - 1f
     private val groups: ArrayList<Group> = if (isCrowded) ArrayList() else grouped()
-    private val frames: List<Frame> = pieces.filter { it.kind == PageContent.Kind.PATH && it.box.y0 <= paragraph.cut && it.box.y1 > paragraph.cut && !it.box.isGround }
+    private val frames: List<Frame> = pieces.filter { it.kind == PageContent.Kind.PATH && it.box.y0 <= cut && it.box.y1 > cut && !it.box.isGround }
         .mapNotNull { p -> if (p.box.isBehind) Frame(p, true) else if (p.isPlain) Frame(p, false) else null }
 
     /** How far to the right the paragraph may reach before it meets a picture or the end of the frame it is in. */
@@ -127,8 +143,8 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         val body = all.maxOfOrNull { g -> if (g.box.y1 < bounds.y1 - bounds.height * EDGE) g.box.y1 else paragraph.bottom } ?: paragraph.bottom
         all.forEach { g -> if (g.box.y0 > bounds.y1 - bounds.height * EDGE && g.box.y0 - body > paragraph.leading * 0.8f && units.getValue(g.units.first()).size <= 2) g.isFixed = true }
         tied(all)
-        for (p in pieces) if (p.kind != PageContent.Kind.TEXT && p !in fixed && !p.box.isBeyond && p.box.y0 > paragraph.cut && p.box.width >= 0 && p.box.height >= 0 && p.box.x1 > bounds.x0 && p.box.x0 < bounds.x1) all += Group(p.box, HashSet(), arrayListOf(p), ArrayList(), p.box.isGround)
-        annotations.forEachIndexed { i, (_, box) -> if (box.y0 > paragraph.cut && !box.isBeyond) all += Group(box, HashSet(), ArrayList(), arrayListOf(i), false) }
+        for (p in pieces) if (p.kind != PageContent.Kind.TEXT && p !in fixed && !p.box.isBeyond && p.box.y0 > cut && p.box.isSeen && p.box.x1 > bounds.x0 && p.box.x0 < bounds.x1) all += Group(p.box, HashSet(), arrayListOf(p), ArrayList(), p.box.isGround)
+        annotations.forEachIndexed { i, (_, box) -> if (box.y0 > cut && !box.isBeyond) all += Group(box, HashSet(), ArrayList(), arrayListOf(i), false) }
         // Whatever touches belongs together, except for the ground it stands on.
         val result = ArrayList<Group>()
         val (ground, things) = all.partition { it.isFixed && it.isDrawing }
@@ -220,7 +236,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         if (bottom <= paragraph.bottom + 0.05f) return Plan(emptyMap(), emptyMap())
         if (!content.isClear || isCrowded || groups.size > MOST) return if (isFree(bottom, own)) Plan(emptyMap(), emptyMap()) else null
         val added = PRect(own.x0, paragraph.bottom, own.x1, bottom)
-        if (obstacles.any { it.y0 <= paragraph.cut && it.intersects(added) }) return null
+        if (obstacles.any { it.y0 <= cut && it.intersects(added) }) return null
         if (units.values.any { u -> u.first().baseline <= paragraph.baseline + paragraph.size * 0.5f && u.any { it.rect.inset(1f).intersects(added) && it.baseline > paragraph.baseline } }) return null
         return if (stretches) spread(own, bottom, KEEPS[0] * paragraph.leading, true) else KEEPS.firstNotNullOfOrNull { keep -> spread(own, bottom, keep * paragraph.leading, false) }
     }
@@ -229,7 +245,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
     private fun isFree(bottom: Float, own: PRect): Boolean {
         val added = PRect(own.x0, paragraph.bottom, own.x1, bottom)
         return bottom < bounds.y1 && units.values.none { u -> u.any { it.baseline > paragraph.baseline && it.rect.intersects(added) } } && obstacles.none { it.intersects(added) } &&
-            pieces.none { it.kind != PageContent.Kind.TEXT && it.box.y0 > paragraph.cut && !it.box.isGround && it.box.intersects(added) } && annotations.none { (_, box) -> box.y0 > paragraph.cut && box.intersects(added) }
+            pieces.none { it.kind != PageContent.Kind.TEXT && it.box.y0 > cut && !it.box.isGround && it.box.intersects(added) } && annotations.none { (_, box) -> box.y0 > cut && box.intersects(added) }
     }
 
     /** @param keep how much of the gaps between things stays; what is more than that takes up the change */
@@ -245,7 +261,9 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
                 var down = if (g.box.isOver(own)) passed(grow, g.box.y0 - paragraph.bottom, false) else 0f
                 for (k in 0 until i) {
                     val a = groups[k]
-                    if (a.down > down && a.box.isOver(g.box) && a.box.y1 - g.box.y0 <= minOf(a.box.height, g.box.height) * 0.5f + 0.5f) down = maxOf(down, passed(a.down, g.box.y0 - a.box.y1, a.isDrawing && g.isDrawing))
+                    // Points of a list stand beside each other when some of them are moved in, but they are one column.
+                    val isAbove = a.box.isOver(g.box) || a.box.isOver(own) && g.box.isOver(own)
+                    if (a.down > down && isAbove && a.box.y1 - g.box.y0 <= minOf(a.box.height, g.box.height) * 0.5f + 0.5f) down = maxOf(down, passed(a.down, g.box.y0 - a.box.y1, a.isDrawing && g.isDrawing))
                 }
                 for (f in frames) if (f.down > down && f.piece.box.isOver(g.box) && f.piece.box.y1 <= g.box.y0 + TOUCH) down = maxOf(down, passed(f.down, g.box.y0 - f.piece.box.y1, g.isDrawing))
                 if (down > g.down + 0.01f) { g.down = down; isStable = false }
@@ -299,17 +317,21 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         val changes = java.util.IdentityHashMap<Any, PageContent.Change>()
         val byUnit = HashMap<Int, Float>()
         if (taller > 0f) {
-            for (g in groups) if (g.isFixed && !g.isDrawing) { g.down = taller; moving += g }
+            // A coloured band at the end of the page goes down with the end, and so does all that stands on it.
+            val bands = groups.filter { it.isFixed && it.isDrawing }
+            for (g in groups) if (g.isFixed || bands.any { g.box.y0 >= it.box.y0 - TOUCH && g.box.isOver(it.box) }) { g.down = taller; moving += g }
             // What was cut off below the page stays out of sight.
             for (p in pieces) if ((p.start?.y ?: p.box.y0) >= bounds.y1 - 1f) changes[p] = PageContent.Change(taller)
-            for (p in pieces) if (p !in changes && p.box.y1 >= bounds.y1 - 1f && p.kind != PageContent.Kind.TEXT && p.box.height > 0f) changes[p] = PageContent.Change(taller + (p.box.y1 - bounds.y1).coerceIn(-1f, 0f), p.box.y0, p.box.height)
+            // What lies behind the whole page gets as long as the page.
+            for (p in pieces) if (p !in changes && p.box.y0 <= cut && p.box.y1 >= bounds.y1 - 1f && p.kind != PageContent.Kind.TEXT && p.box.height > 0f) changes[p] = PageContent.Change(taller + (p.box.y1 - bounds.y1).coerceIn(-1f, 0f), p.box.y0, p.box.height)
         }
         for (g in moving) {
             g.units.forEach { byUnit[it] = g.down }
             g.pieces.forEach { if (it !in changes) changes[it] = PageContent.Change(g.down) }
         }
-        for (p in pieces) if (p.kind == PageContent.Kind.TEXT && p.start != null && p !in changes) lineAt(p.start)?.let { byUnit[it.unit] }?.let { changes[p] = PageContent.Change(it) }
-        for (f in frames) if (f.down > 0.05f && f.piece.box.height > 0f) changes[f.piece] = PageContent.Change(f.down, f.piece.box.y0, f.piece.box.height)
+        for ((p, line) in homes) if (p !in changes) byUnit[line.unit]?.let { changes[p] = PageContent.Change(it) }
+        // A line gets no thicker, it moves.
+        for (f in frames) if (f.down > 0.05f && f.piece.box.height > 0f) changes[f.piece] = if (f.piece.box.height < THIN) PageContent.Change(f.down) else PageContent.Change(f.down, f.piece.box.y0, f.piece.box.height)
         if (changes.keys.any { (it as PageContent.Piece).isBound && !it.box.isGround }) return null
         if (!clip(changes)) return null
         val notes = groups.flatMap { g -> g.notes.map { it to g.down } }.filter { it.second > 0.05f }.toMap(HashMap())
@@ -322,12 +344,17 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         val active = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>()).also { it.addAll(pieces) }
         for (clip in pieces.flatMapTo(LinkedHashSet()) { it.clips }) {
             val own = clip.pieces.filter { it in active && (it.kind != PageContent.Kind.TEXT || it.start != null) }
-            val all = own.map { changes[it] }.distinct()
+            val all = own.filter { it.kind == PageContent.Kind.TEXT || it.box.isSeen }.map { changes[it] }.distinct()
             if (all.all { it == null }) continue
             val single = all.singleOrNull()
-            if (single != null && !single.grows) { changes[clip] = single; continue }
+            if (single != null && !single.grows) {
+                changes[clip] = single
+                // What is cut off here must not come into sight.
+                for (p in own) if (p !in changes) changes[p] = single
+                continue
+            }
             val box = clip.box ?: return false
-            val lowest = own.maxOf { p -> changes[p]?.let { c -> (if (p.kind == PageContent.Kind.TEXT) lineAt(p.start!!)?.rect?.y1 ?: p.box.y1 else minOf(p.box.y1, box.y1)) + c.down } ?: 0f }
+            val lowest = own.maxOf { p -> changes[p]?.let { c -> (if (p.kind == PageContent.Kind.TEXT) homes[p]?.rect?.y1 ?: p.box.y1 else minOf(p.box.y1, box.y1)) + c.down } ?: 0f }
             if (lowest <= box.y1 + 0.5f) continue
             // A picture that is cut off here would show more of itself.
             if (!clip.isPlain || box.height <= 0f || own.any { it.kind == PageContent.Kind.PICTURE && changes[it] == null && it.box.y1 >= box.y1 - 0.5f }) return false
@@ -336,13 +363,23 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         return true
     }
 
-    private fun lineAt(at: PPoint): TextLine? = lines.filter { at.y in it.rect.y0 - 1f..it.rect.y1 + 1f && at.x > it.left - paragraph.size * 3 && at.x < it.right + paragraph.size }
-        .minByOrNull { abs(it.baseline - at.y) + maxOf(0f, it.left - at.x, at.x - it.right) }
+    /** The lines that texts are printed in. */
+    private val homes: Map<PageContent.Piece, TextLine> by lazy {
+        java.util.IdentityHashMap<PageContent.Piece, TextLine>().also { all -> for (p in pieces) if (p.kind == PageContent.Kind.TEXT && p.start != null) lineAt(p.start)?.let { all[p] = it } }
+    }
+
+    /** The line with a letter at [at]. Where there is none the nearest one is meant, or the one that follows after blanks. */
+    private fun lineAt(at: PPoint): TextLine? {
+        val beside = lines.filter { at.y in it.rect.y0 - 1f..it.rect.y1 + 1f }
+        return beside.firstOrNull { line -> line.letters.any { abs(it.x - at.x) < 0.2f && abs(it.y - at.y) < 0.2f } }
+            ?: beside.filter { at.x > it.left - paragraph.size * 3 && at.x < it.right + paragraph.size }.minByOrNull { abs(it.baseline - at.y) + maxOf(0f, it.left - at.x, at.x - it.right) }
+            ?: beside.filter { at.x < it.left && abs(it.baseline - at.y) < 0.6f }.minByOrNull { it.left }
+    }
 
     /** How far the letter at [at] moves. */
     fun moves(plan: Plan, at: PPoint): Float {
         val line = lineAt(at) ?: return 0f
-        return pieces.firstOrNull { it.start != null && lineAt(it.start)?.unit == line.unit }?.let { plan.pieces[it]?.down } ?: 0f
+        return pieces.firstOrNull { homes[it]?.unit == line.unit }?.let { plan.pieces[it]?.down } ?: 0f
     }
 
     fun apply(pdf: PDFDocument, plan: Plan) {
@@ -375,6 +412,8 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         const val EDGE = 0.09f
         /** Things that are not further apart than this touch each other. */
         const val TOUCH = 1.2f
+        /** What is lower than this is a line and no frame. */
+        const val THIN = 2.5f
         /** How much of the gaps stays, in lines of text: as much as possible first. */
         val KEEPS = listOf(2f, 0.8f, 0.3f)
         /** How much longer a page may get, as a share of its height. */

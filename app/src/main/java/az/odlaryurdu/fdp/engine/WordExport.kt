@@ -288,7 +288,7 @@ class WordExport(private val folder: File, private val slides: Boolean = false) 
             }.also { fontOf = Triple(font, color or (flags and BOLD shl 24), it) }
             if (c == UNKNOWN) unknown += name
             val letter = SourceChar(
-                if (c == 0xA0) 32 else c, min(quad.ll_x, quad.ul_x), max(quad.lr_x, quad.ur_x), origin.y, (size * 100 + 0.5f).toInt() / 100f, look,
+                if (Character.isSpaceChar(c)) 32 else c, min(quad.ll_x, quad.ul_x), max(quad.lr_x, quad.ur_x), origin.y, (size * 100 + 0.5f).toInt() / 100f, look,
                 math = FontNames.isMath(name, c),
             )
             fonts[letter] = name

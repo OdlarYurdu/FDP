@@ -694,10 +694,13 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     /** The place for a paragraph that changes, and what has to move for it. */
     private inner class Room(private val page: Int, block: List<Line>) {
-        private val lines = paragraphs(page).flatMapIndexed { unit, own -> 
+        private val lines = paragraphs(page).flatMapIndexed { unit, own ->
             val from = own.indexOfFirst { it === block[0] }
             // When only one line changes, the rest of its paragraph is in the way like any other.
-            own.mapIndexed { i, it -> Reflow.TextLine(it.rect, it.left, it.right, it.baseline, if (from < 0) unit else if (i < from) REST + unit else if (i < from + block.size) -1 else 2 * REST + unit) }
+            own.mapIndexed { i, it ->
+                val number = if (from < 0) unit else if (i < from) REST + unit else if (i < from + block.size) -1 else 2 * REST + unit
+                Reflow.TextLine(it.rect, it.left, it.right, it.baseline, number, it.glyphs.map { g -> g.origin })
+            }
         }
         private val paragraph = Reflow.Paragraph(block.minOf { it.left }, block.maxOf { it.right }, block.minOf { it.rect.y0 }, block.maxOf { it.baseline }, dominant(block.flatMap { it.glyphs }).style.size, block.map { it.baseline }.zipWithNext { a, b -> b - a }.minOrNull() ?: usualStep(page, block[0].size))
         val reflow by lazy(::read)
@@ -850,7 +853,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 if (bidi and 1 != 0) vertical = true
                 val formula = if (TextFormula.isCode(c)) inText[c] else null
                 val at = origin.toPPoint()
-                if (formula == null) glyphs.add(Glyph(if (c == 0xA0) 32 else c, at, q.toPQuad(), font, size, argb and 0xFFFFFF, flags, isHidden = argb ushr 24 == 0, edge = printed.edge(at.x, at.y)))
+                if (formula == null) glyphs.add(Glyph(if (Character.isSpaceChar(c)) 32 else c, at, q.toPQuad(), font, size, argb and 0xFFFFFF, flags, isHidden = argb ushr 24 == 0, edge = printed.edge(at.x, at.y)))
                 else {
                     fun corner(along: Float, up: Float) = PPoint(at.x + (direction.x * along + direction.y * up) * size, at.y + (direction.y * along - direction.x * up) * size)
                     val box = PQuad(corner(0f, 0.8f), corner(formula.width, 0.8f), corner(0f, -0.2f), corner(formula.width, -0.2f))

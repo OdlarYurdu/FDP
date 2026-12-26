@@ -32,6 +32,8 @@ for name, sizes in shapes.items():
     # Without the arrangement of pictures in memory that exists only for the processors of computers.
     o.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED
     o.intra_op_num_threads = int(threads)
+    # As in model.h, so that the times can be compared.
+    o.enable_cpu_mem_arena = o.enable_mem_pattern = False
     o.log_severity_level = 3
     start = time.perf_counter()
     session = ort.InferenceSession(f'{originals}/{name}.onnx', o, providers=['CPUExecutionProvider'])

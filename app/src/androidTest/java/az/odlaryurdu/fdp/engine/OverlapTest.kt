@@ -261,6 +261,35 @@ class OverlapTest {
         }
     }
 
+    /** A coloured band at the lower end of a page, with whatever stands on it, belongs to the end of the page. */
+    @Test fun theBandAtTheEndGoesDownWithThePage() {
+        for (ground in listOf(false, true)) {
+            val band = "0.2 0.4 0.8 rg 0 0 595 60 re f 0.9 0.3 0.1 rg 0 60 595 2 re f 0 g\nq 80 0 0 30 500 0 cm /Im Do Q"
+            val s = page((if (ground) "0.9 1 0.9 rg 0 0 595 842 re f\n" else "") + band + "\n" + text(60, 780, "The first paragraph is the one that grows") + "\n" +
+                (0 until 47).joinToString("\n") { text(60, 752 - it * 14, "Row number $it of the page") } + "\n" + text(60, 46, "The name of the company", "and the street it is in", "and its number", size = 9, leading = 11) + "\n" + text(300, 16, "Page seven"))
+            fun of(kind: PageContent.Kind) = PageContent(s.pdfPage(0)).pieces { true }.filter { it.kind == kind }.map { it.box }
+            fun gaps() = (listOf("The name", "and the street", "and its").map { s.lineOf(it).rect.y0 } + of(PageContent.Kind.PICTURE).single().y0 + s.lineOf("Page seven").rect.y0).map { it - s.pageSize(0).y1 }
+            val before = gaps()
+            val old = s.pageSize(0)
+            val target = s.text.paragraph(s.lineOf("The first"))
+            assertTrue(s.write(target, target.text.trimEnd() + " It goes on and on with more words than there is room for.".repeat(8)))
+            val end = s.pageSize(0).y1
+            assertTrue("$end", end > old.y1 + 20f)
+            val drawn = s.drawn()
+            assertEquals(if (ground) 3 else 2, drawn.size)
+            if (ground) assertEquals(end, drawn[0].height, 0.5f)
+            val (blue, red) = drawn.takeLast(2)
+            assertEquals(60f, blue.height, 0.1f)
+            assertEquals(end, blue.y1, 0.5f)
+            assertEquals(2f, red.height, 0.1f)
+            assertEquals(blue.y0, red.y1, 0.5f)
+            before.zip(gaps()) { a, b -> assertEquals(a, b, 0.5f) }
+            assertEquals(30f, of(PageContent.Kind.PICTURE).single().height, 0.1f)
+            assertTrue(s.lineOf("Row number 46").rect.y1 < red.y0 + 1f)
+            assertEquals(0, s.collisions())
+        }
+    }
+
     /** What was cut off a page must not come back into sight when the page gets longer. */
     @Test fun whatWasCutOffStaysHidden() {
         val s = page(text(72, 700, "The visible paragraph stands", "at the end of what one sees.") + "\n" + text(72, 640, "Cut off long ago")) { pdf, p ->
@@ -314,6 +343,127 @@ class OverlapTest {
         assertTrue("${starts()} $before", starts()[1] > before[1] + 20f && starts()[2] > before[2] + 20f)
         assertEquals(3, dots().size)
         dots().zip(starts()) { a, b -> a - b }.zip(gaps).forEach { (now, was) -> assertEquals(was, now, 0.6f) }
+    }
+
+    /** Names under a letter are often moved to the right with blanks, and the small letters of a formula stand lower than their line. */
+    @Test fun allThatIsPrintedBelowGoesDownTogether() {
+        val name = " ".repeat(70) + "Name and title"
+        val formula = "BT /F1 12 Tf 60 586 Td (The value of x) Tj /F1 8 Tf 0 -3 Td 80 0 Td (i) Tj /F1 12 Tf 3 3 Td ( is the greatest) Tj ET"
+        val s = page(text(60, 700, "The first paragraph of this letter has", "two lines, and it gets longer.") + "\n" + text(60, 658, "With best regards,") + "\n" + text(60, 634, name) + "\n" + text(60, 610, "${" ".repeat(12)}and one more line") + "\n" + formula)
+        fun places() = s.letters().filter { it.box.y0 > s.lineOf("With best").rect.y0 - 1f }
+        val before = places()
+        val target = s.text.paragraph(s.lineOf("The first"))
+        assertTrue(s.write(target, target.text.trimEnd() + " It goes on with more words than there is room for in these two lines, so that it needs some more."))
+        val now = places()
+        assertEquals(before.map { it.c }, now.map { it.c })
+        val down = now[0].box.y0 - before[0].box.y0
+        assertTrue("$down", down > 13f)
+        now.zip(before) { a, b -> assertEquals(String(Character.toChars(a.c)), down, a.box.y0 - b.box.y0, 0.1f) }
+        assertEquals(0, s.collisions())
+    }
+
+    /** The points of a list keep their order, also those that are moved in and do not stand right under each other. */
+    @Test fun thePointsOfAListKeepTheirOrder() {
+        val s = page(text(60, 700, "1.") + "\n" + text(80, 700, "This") + "\n" + text(80, 686, "a.") + "\n" + text(100, 686, "Is a list") + "\n" + text(110, 672, "i.") + "\n" + text(130, 672, "with levels") + "\n" +
+            "0.5 w 130 610 380 54 re S\n" + text(135, 650, "A table in between") + "\n" + text(110, 590, "ii.") + "\n" + text(130, 590, "and more") + "\n" + text(60, 576, "2.") + "\n" + text(80, 576, "foo") + "\n" + text(80, 540, "The end"))
+        val all = listOf("This", "Is a list", "with levels", "A table", "and more", "foo", "The end")
+        fun places() = all.map { s.lineOf(it).rect.y0 }
+        val before = places()
+        val target = s.text.paragraph(s.lineOf("This"))
+        assertTrue(s.write(target, target.text.trimEnd() + " goes on and on, and nobody knows when it is going to end.".repeat(4)))
+        val now = places()
+        assertEquals("$now", now.sorted(), now)
+        assertTrue("$now", now[1] - before[1] > 20f)
+        for (i in 2..5) assertEquals(all[i], now[1] - before[1], now[i] - before[i], 0.5f)
+        // The numbers of the points stay beside their words.
+        for ((words, x) in listOf("Is a list" to 80f, "with levels" to 110f, "and more" to 110f, "foo" to 60f)) {
+            val line = s.lineOf(words).rect
+            assertTrue(words, s.letters().any { it.box.x0 in x - 1f..x + 4f && it.box.centerY in line.y0..line.y1 })
+        }
+        assertEquals(0, s.collisions())
+    }
+
+    /** What limits a drawing goes down with it, with the lines right at its edge, and what it cuts off stays out of sight. */
+    @Test fun whatACutDrawingHidesStaysHidden() {
+        val s = page(text(60, 760, "The first paragraph is the one that grows") + "\nq 90 600.3 300.1 100.7 re W n 0.7 w 90 701.0001 m 391 701.0001 l S 90 650 m 391 650 l S 90 600.2999 m 391 600.2999 l S 100 560 80 30 re f 100 720 80 30 re f Q\n" +
+            text(60, 580, "What stands below"))
+        val before = s.drawn()
+        val end = s.lineOf("What stands").rect.y0
+        val target = s.text.paragraph(s.lineOf("The first"))
+        assertTrue(s.write(target, target.text.trimEnd() + " It goes on and on, and nobody knows when it is going to end.".repeat(5)))
+        val down = s.lineOf("What stands").rect.y0 - end
+        assertTrue("$down", down > 10f)
+        val now = s.drawn()
+        assertEquals(before.size, now.size)
+        now.zip(before) { a, b ->
+            assertEquals("$a $b", b.height > -0.01f, a.height > -0.01f)
+            if (b.height > -0.01f) assertEquals("$a $b", down, a.y0 - b.y0, 0.1f)
+        }
+    }
+
+    /** Word fills an empty field with blanks of another kind, and they can reach into the next cell. */
+    @Test fun blanksOfFieldsAreNoLetters() {
+        val s = page(text(60, 700, "Name:~~~~~~~~~~~~") + "\n150 690 0.5 24 re f 55 690 300 0.5 re f\n" + text(155, 700, "Mister")) { pdf, p ->
+            val map = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange 1 beginbfchar <7e> <2002> endbfchar endcmap end end"
+            p.`object`.get("Resources").get("Font").get("F1").put("ToUnicode", pdf.addStream(map))
+        }
+        val line = s.lineOf("Name:")
+        assertEquals("Name:", line.text.trimEnd())
+        assertTrue(s.write(s.text.paragraph(line), "Name: and all the others that it has"))
+        val name = s.letters().filter { it.c != '~'.code && it.box.x0 < 150f }
+        assertTrue(name.size > 20)
+        assertTrue("${name.maxOf { it.box.x1 }}", name.all { it.box.x1 < 150f })
+        assertEquals(0, s.collisions())
+    }
+
+    private fun PdfSession.drawn() = PageContent(pdfPage(0)).pieces { true }.filter { it.kind == PageContent.Kind.PATH }.map { it.box }
+
+    /** Tables are often drawn with thin rectangles, which can begin where the letters above them have not ended yet. */
+    @Test fun theLinesOfATableStayThin() {
+        for (gap in listOf(1.2f, 2f, 2.3f, 2.6f, 4f)) {
+            val rows = 5
+            fun y(row: Int) = 700f - row * 16
+            // Every cell has a line below it and one on its left, and the letters stand [gap] above the line.
+            val body = (0 until rows).joinToString("\n") { r ->
+                listOf(60 to 40, 100 to 380, 480 to 50).withIndex().joinToString("\n") { (c, cell) ->
+                    val (x, w) = cell
+                    text(x + 5, 0, listOf("$r.", "Question number $r of the exam", "10 bal")[c]).replace(" 0 Td", " ${y(r) + gap} Td") + "\n$x ${y(r) - 0.75f} $w 0.75 re f\n$x ${y(r) - 0.75f} 0.75 16 re f"
+                }
+            } + "\n" + text(60, 616, "Signed by")
+            for (cell in listOf("10 bal", "Question number 0")) {
+                val s = page(body)
+                val before = s.drawn()
+                val end = s.lineOf("Signed by").rect.y0
+                val target = s.text.paragraph(s.lineOf(cell))
+                assertTrue(s.write(target, target.text.trimEnd() + " and a good many more words than there were before, so that this cell needs more lines than it has"))
+                val now = s.drawn()
+                val name = "$cell, $gap"
+                assertEquals(name, before.count { it.height < 1f }, now.count { it.height < 1f })
+                val lines = now.filter { it.height < 1f }.map { it.y0 }.distinct().sorted()
+                val old = before.filter { it.height < 1f }.map { it.y0 }.distinct().sorted()
+                assertEquals("$name: $lines", rows, lines.size)
+                val down = lines[0] - old[0]
+                assertTrue("$name: $down", down > 12f)
+                lines.zip(old) { a, b -> assertEquals(name, down, a - b, 0.1f) }
+                // The lines between the cells of the first row reach the one below it.
+                assertEquals(name, 3, now.count { it.width < 1f && abs(it.y1 - lines[0]) < 1f && it.height > 16f + down - 1f })
+                assertTrue(name, s.lineOf("Signed by").rect.y0 > end + 5f)
+                assertEquals(name, 0, s.collisions())
+            }
+        }
+    }
+
+    /** A frame that ends close under the letters goes around the new lines, too. */
+    @Test fun aTightFrameGrowsWithItsText() {
+        for (gap in listOf(1f, 2f, 3f, 8f)) {
+            val s = page(text(60, 700, "A heading in a frame") + "\n0.5 w 55 ${700f - gap} 480 ${14f + gap} re S\n" + text(60, 640, "What follows it"))
+            val target = s.text.paragraph(s.lineOf("A heading"))
+            assertTrue(s.write(target, target.text.trimEnd() + " that is so long now that it does not fit into a line any more, and so it goes on in a second one"))
+            val heading = s.text.paragraph(s.lineOf("A heading")).rect
+            val frame = s.drawn().single()
+            assertTrue("$gap: $frame around $heading", heading.height > 24f && frame.y1 > heading.y1 - 3f && frame.y0 < heading.y0 + 3f)
+            assertTrue("$gap", s.lineOf("What follows").rect.y0 > frame.y1)
+        }
     }
 
     /** The frame around the text that is being changed goes around all of it, also around the lines that stay as they are. */
