@@ -405,7 +405,7 @@ class UiTest {
         val before = count("qüvvə")
         // Asked for while the search is open already, it is what the bar becomes.
         press(R.string.search)
-        find(By.res("search-text"))
+        textField()
         tap(R.string.bar_tools)
         tap(R.string.find_replace)
         find(By.res("replace-text"))
