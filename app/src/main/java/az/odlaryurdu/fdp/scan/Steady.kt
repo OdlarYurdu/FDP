@@ -67,9 +67,18 @@ class Steady {
         progress = 0f
     }
 
-    /** The photo has failed after all. */
+    /** The camera starts anew. Only the page of the last photo is still known; how long it was held still before does not count. */
+    fun rest() {
+        waiting = null
+        here = null
+        seen.clear()
+        progress = 0f
+    }
+
+    /** The page of the last photo may be photographed again, as after a photo that has failed. */
     fun forget() {
         last = null
+        waiting = null
     }
 
     /**

@@ -242,15 +242,18 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val text = glyphs.subList(range.first, range.last + 1).joinToString("") { String(Character.toChars(it.c)) }
             return Found(b, range).takeIf { plain(text) == plain(query) && text.trim().length >= query.trim().length / 2 }
         }
-        val start = paragraphs(page)
         var done = 0
-        // From the lowest one up: what a longer text moves is below it.
-        val groups = hits.mapNotNull { hit -> find(hit, start)?.let { it.block to hit } }.groupBy({ it.first }, { it.second })
-        for ((_, group) in groups.entries.sortedByDescending { (b, _) -> start[b].maxOf { it.rect.y1 } }) {
+        val left = hits.toMutableList()
+        while (true) {
+            // A change can part or join what is below it, so the rest is looked for anew every time.
             val blocks = paragraphs(page)
-            val found = group.mapNotNull { find(it, blocks) }.sortedByDescending { it.range.first }
-            val line = lines(page).firstOrNull { it.block == found.firstOrNull()?.block } ?: continue
-            val glyphs = join(page, blocks[line.block]).glyphs.map { String(Character.toChars(it.c)) }.toMutableList()
+            val all = left.mapNotNull { hit -> find(hit, blocks)?.let { hit to it } }
+            // From the lowest one up: what a longer text moves is below it.
+            val block = all.map { it.second.block }.maxByOrNull { b -> blocks[b].maxOf { it.rect.y1 } } ?: break
+            val (hit, found) = all.filter { it.second.block == block }.sortedByDescending { it.second.range.first }.unzip()
+            left -= hit.toSet()
+            val line = lines(page).firstOrNull { it.block == block } ?: continue
+            val glyphs = join(page, blocks[block]).glyphs.map { String(Character.toChars(it.c)) }.toMutableList()
             for (f in found) {
                 glyphs.subList(f.range.first, f.range.last + 1).clear()
                 glyphs.add(f.range.first, new)
@@ -582,11 +585,11 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
         if (block.size > 1 && isCrossed(page, block, from)) return aroundFormulas(page, block, byLines(block, joined, new, all = !override.isEmpty), override)
         val lines = block.drop(from)
-        fun styled() = restyle(old, new, override, PPoint(1f, 0f), spaces = false).drop(joined.starts[from])
+        val area = columnOf(page, whole)
+        fun styled() = restyle(old, new, override, PPoint(1f, 0f), spaces = false, tabs = area.align != Align.JUSTIFY).drop(joined.starts[from])
         // Lines move apart for a tall formula. Where they cannot, the formula gets smaller.
         spreads = if (new.any(TextFormula::isCode)) 1f else 0f
         var chars = styled()
-        val area = columnOf(page, whole)
         val room = Room(page, block)
         val align = area.align
         val bodyLeft = area.left
@@ -801,7 +804,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val blocks = ArrayList<List<Line>>()
         val printed = PrintedInk(shapes, withRules = true)
         try {
-            session.page(page).run(printed, Matrix(), null)
+            // The marks on the page are not a part of its text, like a line through words that someone has drawn over them.
+            session.page(page).runPageContents(printed, Matrix(), null)
             printed.close()
         } finally {
             printed.destroy()
@@ -861,8 +865,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
             if (row.size < 2) continue
             val title = row[0]
             val size = title.size
-            /** Whether [other] is a line of the same paragraph: it comes back to the beginning of this one, and has no gap where this has. */
-            fun goesOn(other: List<Line>, step: Float) = other[0].isHorizontal && abs(other[0].left - title.left) <= size * 0.3f && abs(other[0].size - size) <= size * 0.06f && step in size * 0.8f..size * 1.6f && other.last().right >= row.last().left
+            /** Whether [other] is a line of the same paragraph: it comes back to the beginning of this one, and has no gap where this has, unlike the rows of a table. */
+            fun goesOn(other: List<Line>, step: Float) = other[0].isHorizontal && abs(other[0].left - title.left) <= size * 0.3f && abs(other[0].size - size) <= size * 0.06f && step in size * 0.8f..size * 1.6f && other.last().right >= row.last().left &&
+                other.drop(1).none { o -> row.drop(1).any { abs(o.left - it.left) <= size * 0.3f } }
             val below = rows.getOrNull(i + 1)
             val above = rows.getOrNull(i - 1)?.takeIf { it[0] in whole }
             if ((below == null || !goesOn(below, below[0].baseline - title.baseline)) && (above == null || !goesOn(above, title.baseline - above[0].baseline))) continue
@@ -1246,8 +1251,9 @@ class TextEditor internal constructor(private val session: PdfSession) {
      * Gives every letter of the new text a look: letters kept from the old text keep theirs, new ones look
      * like the letters they replace, and inserted ones like the letter before them.
      * @param spaces whether kept spaces stay as wide as they are
+     * @param tabs whether only those do that are much wider than one between words, as behind the number of a list
      */
-    private fun restyle(old: List<Glyph>, new: IntArray, override: StyleOverride, direction: PPoint, spaces: Boolean): List<StyledChar> {
+    private fun restyle(old: List<Glyph>, new: IntArray, override: StyleOverride, direction: PPoint, spaces: Boolean, tabs: Boolean = false): List<StyledChar> {
         val same = matches(old, new)
         val size = dominant(old).style.size
         val scale = (override.size ?: size) / size
@@ -1294,7 +1300,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             }
             i = end
         }
-        spread(result, old, same, direction, scale, spaces)
+        spread(result, old, same, direction, scale, spaces, tabs)
         return result
     }
 
@@ -1306,7 +1312,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     /** Notes the gaps between letters that stay neighbours, and which letter every accent stands over. */
-    private fun spread(chars: List<StyledChar>, old: List<Glyph>, same: IntArray, direction: PPoint, scale: Float, spaces: Boolean) {
+    private fun spread(chars: List<StyledChar>, old: List<Glyph>, same: IntArray, direction: PPoint, scale: Float, spaces: Boolean, tabs: Boolean) {
         fun next(at: Int) = (at + 1..old.lastIndex).firstOrNull { !old[it].isMark } ?: -1
         /** From one old letter to the next, along the line. */
         fun way(at: Int): Float {
@@ -1321,6 +1327,12 @@ class TextEditor internal constructor(private val session: PdfSession) {
             if (next(at).let { it < 0 || !spaces && old[it].c <= 32 }) return 0f
             return (way(at) - g.quad.ul.distanceTo(g.quad.ur)).takeIf { abs(it) > g.size * 0.0008f && it > -maxOf(g.size, old[next(at)].size) && it < g.size * 0.6f } ?: 0f
         }
+        fun isTab(at: Int): Boolean {
+            val a = old[at]
+            val b = old.getOrNull(next(at)) ?: return false
+            // A line that ends there goes on below.
+            return abs((b.origin.x - a.origin.x) * direction.y - (b.origin.y - a.origin.y) * direction.x) < a.size * 0.5f && way(at) > a.size * if (lookOf(a).style.family == FontFamily.MONO) 1.1f else 0.55f
+        }
         for ((i, ch) in chars.withIndex()) {
             val rest = ch.from?.rest ?: continue
             if (rest == 0 || i + rest > chars.lastIndex || (1..rest).any { same[i + it] != same[i] + it }) continue
@@ -1334,7 +1346,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             val at = same[i]
             val n = (i + 1..chars.lastIndex).firstOrNull { !chars[it].isMark } ?: continue
             if (ch.c <= 32) {
-                if (spaces && at >= 0 && ch.c == 32) ch.step = way(at).takeIf { it > -ch.look.style.size * 0.5f && it < ch.look.style.size * 40 }?.times(scale) ?: Float.NaN
+                if (at >= 0 && ch.c == 32 && (spaces || tabs && isTab(at))) ch.step = way(at).takeIf { it > -ch.look.style.size * 0.5f && it < ch.look.style.size * 40 }?.times(scale) ?: Float.NaN
                 continue
             }
             if (chars[n].c <= 32) {
@@ -1695,15 +1707,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         return ContentStream.Names(
             { name -> resources?.get("Properties")?.get(name).let { it != null && it.isDictionary && (it.get("ActualText").isString || it.get("MCID").isInteger && isReplaced(it.get("MCID").asInteger())) } },
             ::isReplaced,
-            { name ->
-                val font = resources?.get("Font")?.get(name)
-                when {
-                    font == null || !font.isDictionary -> 0
-                    font.get("Subtype").asName() != "Type0" -> 1
-                    font.get("Encoding").let { it.isName && it.asName() in WIDE_CODES } -> 2
-                    else -> 0
-                }
-            },
+            { name -> resources?.get("Font")?.get(name).codeSize },
         )
     }
 
@@ -1831,9 +1835,12 @@ class TextEditor internal constructor(private val session: PdfSession) {
     private fun redact(page: Int, quads: List<PQuad>, drawings: Int, text: Int) {
         val pdfPage = session.pdfPage(page)
         val before = annotationObjects(pdfPage)
+        val sparing = Sparing(session.pdf!!, pdfPage, if (text == PDFPage.REDACT_TEXT_NONE) emptyList() else quads.map { it.bounds })
+        sparing.prepare()
         val mark = pdfPage.createAnnotation(PDFAnnotation.TYPE_REDACT)
         mark.setQuadPoints(quads.map { it.toFitz() }.toTypedArray())
         mark.applyRedaction(false, PDFPage.REDACT_IMAGE_NONE, drawings, text)
+        sparing.finish()
         restoreAnnotations(pdfPage, before)
     }
 
@@ -1854,8 +1861,6 @@ class TextEditor internal constructor(private val session: PdfSession) {
 
     private companion object {
         const val INTEGRAL = 0x222B
-        /** With these every letter has two bytes. */
-        val WIDE_CODES = setOf("Identity-H", "Identity-V")
         const val UNKNOWN = 0xFFFD
         const val ROOT = 0x221A
         val DOTTED = mapOf(0x131 to 'i'.code, 0x237 to 'j'.code)

@@ -83,6 +83,8 @@ class Making(val total: Int, val cancel: () -> Unit) {
 /** Holds the app together across screens and configuration changes. */
 class AppModel(app: Application) : AndroidViewModel(app) {
     val messages = Channel<Message>(Channel.UNLIMITED)
+    /** What is told at the lower edge, one after the other. What waits there already is not told twice. */
+    val told = mutableStateListOf<Message>()
     /** For all work of the app. What goes wrong unexpectedly, as with a full storage, is told and does not end the app. */
     val scope = CoroutineScope(viewModelScope.coroutineContext + CoroutineExceptionHandler { _, e -> messages.trySend(Message.of(e)) })
     val settings = Settings(app)
@@ -118,13 +120,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var opening by mutableStateOf(false)
         private set
     private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
+    /** What was found is being opened: the next one has to wait, or it would come between. */
+    private var restoring by mutableStateOf(false)
     /** Unsaved work from a run that the system ended, as soon as there is a place to open it. */
     val recovered: Recovery.Found?
-        get() = if (opening || editor != null) null else found.firstOrNull { f -> f.isOffice || readers.none { it.isDirty && it.uri.toString() == f.uri } }
+        get() = if (opening || restoring || editor != null) null else found.firstOrNull { f -> f.isOffice || readers.none { it.isDirty && it.uri.toString() == f.uri } }
 
     val updates = Updates(app, scope, settings, messages) { storeUnsaved() }
 
     init {
+        scope.launch { for (m in messages) if (m !in told) told += m }
         // Development builds are signed differently and could not be replaced anyway.
         if (settings.checkUpdates && !BuildConfig.DEBUG) updates.check(asked = false)
         scope.launch {
@@ -318,7 +323,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Shows one more document. If it is open already, this takes the place of what was read before. */
     private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false, bookmarks: List<Bookmark>? = null) {
         val old = readerOf(uri)
-        val at = if (old != null) readers.indexOf(old).also { end(old) } else {
+        val at = if (old != null) readers.indexOf(old).also { end(old, replaced = true) } else {
             while (readers.size >= MOST_OPEN) {
                 val one = leastUsed() ?: break
                 messages.trySend(Message(R.string.msg_closed_for_room, one.title, MOST_OPEN))
@@ -383,17 +388,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The document of [by] has been saved. Where it went, another open document may have been. */
     private fun overwritten(by: Place) {
         val doc = readers.firstOrNull { places[it] === by } ?: return
-        readers.filter { it !== doc && it.uri == doc.uri && !it.isDirty }.forEach(::end)
+        readers.filter { it !== doc && it.uri == doc.uri && !it.isDirty }.forEach { end(it) }
     }
 
-    private fun end(old: ReaderModel) {
+    /** @param replaced whether the same document is opened anew in its place */
+    private fun end(old: ReaderModel, replaced: Boolean = false) {
         old.close()
         readers -= old
         if (reader === old) reader = null
         val slot = places.remove(old)?.slot ?: return
         // Restored work that could not be opened, like without its password, is offered again.
         if (old.isDirty && old.phase != ReaderModel.Phase.Ready) slot.release()?.let(found::add) else slot.forget()
-        if (!old.isDirty && old.phase != ReaderModel.Phase.Ready && isStray(old.uri)) files.forget(old.uri)
+        if (!replaced && !old.isDirty && old.phase != ReaderModel.Phase.Ready && isStray(old.uri)) files.forget(old.uri)
     }
 
     // ---- Word documents -----------------------------------------------------------------------
@@ -405,15 +411,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun editWord(first: (then: () -> Unit) -> Unit = { it() }) {
         val doc = reader ?: return
         val source = doc.word?.takeUnless { doc.isSlides } ?: return
+        if (isComing(doc)) return
         // A document of the old Word was only read: what is written goes to a new one.
         val isOld = Names.extension(doc.title) == "doc"
         val uri = doc.uri.takeUnless { isOld }
         val title = if (isOld) doc.title.substringBeforeLast('.') + ".docx" else doc.title
         scope.launch {
-            val copy = files.newWorkFile(title)
-            withContext(Dispatchers.IO) { source.copyTo(copy, overwrite = true) }
+            val copy = copyOf(doc, source, title)
             first { editWord(uri, title, copy, unsaved = false) }
         }
+    }
+
+    /** The editor has written the file of [doc], and what it says now is on its way to the screen. */
+    private fun isComing(doc: ReaderModel) = opening && places[doc]?.isOutdated == true
+
+    /** The document of [doc] for an editor. What was read of it before the last changes would undo these. */
+    private suspend fun copyOf(doc: ReaderModel, source: File, title: String): File {
+        val copy = files.newWorkFile(title)
+        withContext(Dispatchers.IO) { if (places[doc]?.isOutdated == true) files.copy(doc.uri, copy) else source.copyTo(copy, overwrite = true) }
+        return copy
     }
 
     /** Edits a Word copy of the PDF in the reader. The PDF itself is never changed. */
@@ -446,10 +462,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun editSlides(first: (then: () -> Unit) -> Unit = { it() }) {
         val doc = reader ?: return
         val source = doc.word?.takeIf { doc.isSlides } ?: return
+        if (isComing(doc)) return
         val (uri, title, at) = Triple(doc.uri, doc.title, doc.currentPage)
         scope.launch {
-            val copy = files.newWorkFile(title)
-            withContext(Dispatchers.IO) { source.copyTo(copy, overwrite = true) }
+            val copy = copyOf(doc, source, title)
             first { editSlides(uri, title, copy, unsaved = false, at) }
         }
     }
@@ -658,16 +674,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         scope.launch(writer + NonCancellable) { work() }
     }
 
-    /** Shows the list of pictures with [uris] added to it. */
+    /** Shows the list of pictures with [uris] added to it, when the work on what is open is done. */
     fun addPictures(uris: List<Uri>) {
-        if (uris.isEmpty() || making != null || opening) return
+        if (uris.isEmpty()) return
+        val busy = { making != null || opening || isBusy() }
+        if (busy()) {
+            messages.trySend(Message(R.string.msg_opens_later))
+            scope.launch {
+                snapshotFlow(busy).first { !it }
+                addPictures(uris)
+            }
+            return
+        }
         if (editor?.isDirty == true || readers.any { it.isDirty }) {
             messages.trySend(Message(R.string.msg_save_first))
             return
         }
         closeEditor(reopen = false)
         speech.stop()
-        readers.toList().forEach(::end)
+        readers.toList().forEach { end(it) }
         val new = pictures.add(uris)
         screen = Screen.PICTURES
         scope.launch {
@@ -763,8 +788,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private var isNew = true
 
-    /** Call before anything is opened. After the system has ended the app, what was being made [comesBack]. */
-    fun begin(comesBack: Boolean) {
+    /**
+     * Call before anything is opened. After the system has ended the app, what was being made [comesBack].
+     * @param scanning whether the scanner was on the screen: pictures may be on their way to it from the gallery
+     */
+    fun begin(comesBack: Boolean, scanning: Boolean = false) {
         // Turning the phone makes only the screen anew.
         if (!isNew) return
         isNew = false
@@ -775,7 +803,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val gone = withContext(Dispatchers.IO) { old.filterNot { files.canRead(it.uri) } }
                 if (gone.isNotEmpty()) pictures.remove(gone.mapTo(HashSet()) { it.id })
             }
-        } else if (scan.isInterrupted) screen = Screen.SCAN else if (pictures.items.isNotEmpty() && reader == null && editor == null) screen = Screen.PICTURES
+        } else if (scanning || scan.isInterrupted) screen = Screen.SCAN else if (pictures.items.isNotEmpty() && reader == null && editor == null) screen = Screen.PICTURES
     }
 
     // ---- Recovery -----------------------------------------------------------------------------
@@ -838,6 +866,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun restoreRecovered() {
         val r = recovered ?: return
         found -= r
+        restoring = true
         scope.launch {
             try {
                 val work = files.newWorkFile(r.title)
@@ -863,6 +892,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             } catch (e: IOException) {
                 // The copy stays where it is and is offered again at the next start.
                 messages.trySend(Message.of(e))
+            } finally {
+                restoring = false
             }
         }
     }

@@ -79,12 +79,21 @@ import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.FontFamily
 import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.TextEdit
+import az.odlaryurdu.fdp.reader.Viewport
 import az.odlaryurdu.fdp.web.FormulaDraft
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** What can be opened above the text, one at a time. */
 private enum class Drawer { LOOK, COLOR, SIZE, SIGNS }
+
+/** For a panel at the lower edge that is higher than the usual bar: the page can be moved up from under it. */
+@Composable
+fun Modifier.covering(vp: Viewport): Modifier {
+    val panel = remember(vp) { Any() }
+    DisposableEffect(panel) { onDispose { vp.coverBy(0f, panel) } }
+    return onGloballyPositioned { vp.coverBy(it.findRootCoordinates().size.height - it.boundsInRoot().top, panel) }
+}
 
 /** Where printed text is written anew while the page above shows how it will look. */
 @Composable
@@ -97,11 +106,7 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
     val resources = LocalResources.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(edit) { focus.requestFocus() }
-    DisposableEffect(model) { onDispose { model.viewport.coverBy(0f) } }
-    Column(
-        Modifier.fillMaxWidth().onGloballyPositioned { model.viewport.coverBy(it.findRootCoordinates().size.height - it.boundsInRoot().top) }.padding(8.dp),
-        Arrangement.spacedBy(4.dp),
-    ) {
+    Column(Modifier.fillMaxWidth().covering(model.viewport).padding(8.dp), Arrangement.spacedBy(4.dp)) {
         if (open != null) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { when (open) {
             Drawer.LOOK -> Look(edit)
             Drawer.COLOR -> ColorRow(style.color ?: now.color, { edit.style = style.copy(color = it!!.and(0xFFFFFF).takeIf { c -> c != now.color }) })

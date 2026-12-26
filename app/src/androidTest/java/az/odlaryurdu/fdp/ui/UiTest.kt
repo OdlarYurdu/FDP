@@ -28,6 +28,7 @@ import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.net.toFile
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -48,6 +49,7 @@ import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.ThemeMode
 import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.AnnotKind
+import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Samples
@@ -367,6 +369,14 @@ class UiTest {
         find(By.clazz("android.widget.EditText")).text = "sürət"
         until("search results") { model.search.hits.size > 10 && !model.search.running }
         shot("07-search")
+        // What is found is not behind the bar, and the search key goes on only when it is pressed again.
+        until("the match in sight") { model.viewport.coverTop > model.viewport.topInset && model.isHitVisible }
+        val match = onMain { model.search.current }
+        device.pressEnter()
+        device.waitForIdle(1000)
+        assertEquals(match, onMain { model.search.current })
+        device.pressEnter()
+        until("the next match") { model.search.current == (match + 1) % model.search.hits.size && model.isHitVisible }
         // Alone it stands there ten times, and three times as often inside of longer words.
         val everywhere = onMain { model.search.hits.size }
         click(By.text(s(R.string.search_word)))
@@ -385,8 +395,12 @@ class UiTest {
         open(demoFile())
         fun count(word: String) = runBlocking { (0 until model.pageCount).sumOf { p -> Regex(word, RegexOption.IGNORE_CASE).findAll(model.plainText(p)).count() } }
         val before = count("qüvvə")
+        // Asked for while the search is open already, it is what the bar becomes.
+        press(R.string.search)
+        find(By.res("search-text"))
         tap(R.string.bar_tools)
         tap(R.string.find_replace)
+        find(By.res("replace-text"))
         find(By.res("search-text")).text = "qüvvə"
         until("search results") { model.search.hits.size == before && !model.search.running }
         find(By.res("replace-text")).text = "təsir"
@@ -1333,6 +1347,49 @@ class UiTest {
         until("all pages") { model.pageCount == 11 && marks() == listOf(1, 3) }
     }
 
+    @Test fun movesPages() {
+        open(demoFile())
+        fun texts() = runBlocking { (0..3).map { model.plainText(it) } }
+        val before = texts()
+        tap(R.string.bar_tools)
+        tap(R.string.tool_pages)
+        val to = find(By.desc(s(R.string.page_n, 3))).visibleCenter
+        settled(find(By.desc(s(R.string.page_n, 1)))).drag(to, 1500)
+        until("moved", SLOW) { model.isDirty && model.busy == null }
+        assertEquals(listOf(before[1], before[2], before[0], before[3]), texts())
+        assertEquals(11, onMain { model.pageCount })
+        // Another one, taken from where the grid has put it.
+        settled(find(By.desc(s(R.string.page_n, 2)))).drag(find(By.desc(s(R.string.page_n, 1))).visibleCenter, 1500)
+        until("moved back and forth", SLOW) { model.busy == null && runBlocking { model.plainText(0) } == before[2] }
+        assertEquals(listOf(before[2], before[1], before[0], before[3]), texts())
+        shot("32-pages-moved")
+        press(R.string.undo)
+        press(R.string.undo)
+        until("as before", SLOW) { !model.isDirty && model.busy == null }
+        assertEquals(before, texts())
+        press(R.string.back)
+    }
+
+    /** Two fingers move apart, the first of them on what is selected, which it has already pulled a little. */
+    private fun spread(at: Offset) {
+        val start = SystemClock.uptimeMillis()
+        val fingers = Array(2) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        fun send(action: Int, count: Int, first: Float, second: Float) {
+            val places = Array(2) { MotionEvent.PointerCoords().apply { x = at.x + if (it == 0) first else second; y = at.y; pressure = 1f; size = 1f } }
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, count, fingers, places, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            instrumentation.uiAutomation.injectInputEvent(event, true)
+            event.recycle()
+            SystemClock.sleep(12)
+        }
+        val other = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        send(MotionEvent.ACTION_DOWN, 1, 0f, 0f)
+        for (i in 1..6) send(MotionEvent.ACTION_MOVE, 1, i * 10f, 0f)
+        send(MotionEvent.ACTION_POINTER_DOWN or other, 2, 60f, 160f)
+        for (i in 1..12) send(MotionEvent.ACTION_MOVE, 2, 60f - i * 8f, 160f + i * 8f)
+        send(MotionEvent.ACTION_POINTER_UP or other, 2, -36f, 256f)
+        send(MotionEvent.ACTION_UP, 1, -36f, 0f)
+    }
+
     /** A finger that takes hold of what is selected, goes to the last of [way], and lifts when [there] is true. */
     private fun carry(way: List<Offset>, shot: String? = null, there: () -> Boolean) {
         val start = SystemClock.uptimeMillis()
@@ -1369,6 +1426,15 @@ class UiTest {
         }
         fun pages() = (0 until onMain { model.pageCount }).filter { annotations(it).any { a -> a.kind == AnnotKind.STAMP } }
         assertEquals(listOf(0), pages())
+        // Two fingers zoom the page, whatever is under them.
+        val place = onMain { model.selectedAnnot!!.rect }
+        val zoom = onMain { model.viewport.zoom }
+        spread(middle())
+        until("zoomed") { model.viewport.zoom > zoom * 1.3f && model.carried == null }
+        assertEquals(place, onMain { model.selectedAnnot!!.rect })
+        assertFalse("nothing was moved", onMain { model.canRedo })
+        onMain { model.viewport.applyFit(FitMode.WIDTH) }
+        device.waitForIdle(1000)
         val size = onMain { model.selectedAnnot!!.rect.width }
         // Held at the lower edge, the pages move on under it.
         val low = Offset(page.exactCenterX(), page.top + onMain { model.viewport.run { height - bottomInset } } - 20)
@@ -1509,6 +1575,43 @@ class UiTest {
         until("the other document", SLOW) { app.reader !== old && app.reader?.phase == ReaderModel.Phase.Ready }
         assertTrue(made!!.length() > 0)
         made!!.delete()
+    }
+
+    @Test fun picturesWaitForTheWorkOnADocument() {
+        open(demoFile())
+        val old = model
+        var made: File? = null
+        val picture = File(target.cacheDir, "wait.png").apply { writeBytes(Images.encode(Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888))) }
+        val uri = store(picture, "Gözləyən.png", "image/png")
+        onMain {
+            old.toWord { made = it }
+            assertNotNull(old.busy)
+            app.addPictures(listOf(uri))
+            assertSame(old, app.reader)
+        }
+        until("the pictures", SLOW) { app.screen == Screen.PICTURES && app.pictures.items.size == 1 }
+        assertTrue("the work was finished", made!!.length() > 0)
+        made!!.delete()
+        onMain { app.pictures.change(emptyList()); app.screen = Screen.HOME }
+    }
+
+    /** The copy in the app is all there is of an attachment, also while it waits for its password and is tapped once more. */
+    @Test fun aLockedDocumentOpenedTwiceIsNotLost() {
+        val locked = File(target.cacheDir, "locked.pdf")
+        runBlocking(Engine.dispatcher) { PdfSession.open(demoFile(), null, BundledFonts(target)).use { it.saver.save(locked, Encryption.Password("gizli")) } }
+        val uri = store(locked, "Kilidli.pdf", "application/pdf")
+        start(Intent(Intent.ACTION_MAIN))
+        onMain { app.open(uri) }
+        until("password question") { app.reader?.phase is ReaderModel.Phase.Password }
+        val first = onMain { model }
+        onMain { app.open(uri) }
+        until("asks again") { app.reader !== first && app.reader?.phase is ReaderModel.Phase.Password }
+        assertEquals(1, onMain { app.readers.size })
+        assertTrue(onMain { model.uri }.toFile().exists())
+        find(By.clazz("android.widget.EditText")).text = "gizli"
+        tap(R.string.ok)
+        until("unlocked") { model.phase == ReaderModel.Phase.Ready }
+        assertTrue(onMain { model.uri }.toFile().exists())
     }
 
     @Test fun givesDocumentsNames() {
@@ -1718,15 +1821,13 @@ class UiTest {
             onMain { app.scan.remove(0) }
         } else press(R.string.close)
 
-        val order = ArrayList<Int>()
         onMain {
             app.screen = Screen.SCAN
+            app.scan.bring(listOf("Birinci", "İkinci").mapIndexed { i, t -> { to -> to.writeBytes(Images.encode(sheet(t, 4f - i * 3))) } })
             // What is added while others are still being worked on comes after them.
-            app.scan.add(listOf("Birinci", "İkinci").mapIndexed { i, t -> { Images.encode(sheet(t, 4f - i * 3)) } }, { order += 1 })
-            app.scan.add(listOf({ Images.encode(sheet("Üçüncü", -2f)) }), { order += 2 })
+            app.scan.bring(listOf { it.writeBytes(Images.encode(sheet("Üçüncü", -2f))) })
         }
         until("three pages", SLOW) { app.scan.pages.size == 3 && app.scan.pending == 0 }
-        assertEquals(listOf(1, 1, 2), onMain { order.toList() })
         val began = System.currentTimeMillis()
         until("ready pages", SLOW * 2) { app.scan.pages.all(app.scan::isReady) }
         speed("three scanned pages were ready after ${System.currentTimeMillis() - began} ms more")
@@ -1886,6 +1987,14 @@ class UiTest {
             tap(R.string.update_now)
             assertNotNull("Android does not ask", device.wait(Until.findObject(By.pkg(Pattern.compile(".*packageinstaller"))), 60_000))
             shot("91-update-android")
+            // Left with the home button, that question gets no answer. Who asks again is not kept waiting for one.
+            onMain { app.updates.check(asked = true) }
+            until("offered again") { app.updates.state is Updates.State.Offered }
+            // An answer that comes after all is about something that does not matter any more.
+            device.pressBack()
+            find(By.text(s(R.string.update_title)))
+            tap(R.string.update_now)
+            assertNotNull("Android does not ask again", device.wait(Until.findObject(By.pkg(Pattern.compile(".*packageinstaller"))), 60_000))
             device.pressBack()
             until("declined") { app.updates.state == Updates.State.None }
             find(By.text(s(R.string.update_check)))
@@ -2333,8 +2442,17 @@ class UiTest {
         for (piece in listOf("<w:tbl>", "<w:tr[ >]", "<w:drawing", "<w:pict", "<w:numPr>", "<m:oMath>", "<w:headerReference", "<w:footerReference", "<w:sectPr")) {
             assertEquals(piece, Regex(piece).findAll(before).count(), Regex(piece).findAll(after).count())
         }
-        onMain { app.closeEditor(reopen = false) }
-        until("reader") { app.word == null && app.reader != null }
+        // What the reader has read is older now than the file. Who goes on editing must not undo what was saved.
+        onMain { app.word!!.save(app.reader!!.uri) }
+        until("saved", SLOW) { app.word!!.run { busy == null && !isDirty } }
+        onMain { app.closeEditor(reopen = false); app.editWord() }
+        until("editor again", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+        assertTrue("QWZYENI" in wordText())
+        // And while it is being read anew there is nothing to edit yet.
+        onMain { app.closeEditor(reopen = false); app.open(app.reader!!.uri); app.editWord() }
+        until("read anew", SLOW) { !app.opening && app.reader?.phase == ReaderModel.Phase.Ready }
+        assertNull(onMain { app.word })
+        assertTrue(runBlocking { model.plainText(0) }.contains("QWZYENI"))
     }
 
     /** A PDF of a new Word document is a copy: the document itself still has to be saved. */

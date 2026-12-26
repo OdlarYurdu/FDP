@@ -101,8 +101,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -118,6 +121,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -195,6 +199,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     var overlay by rememberSaveable { mutableStateOf(Overlay.NONE) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf(false) }
+    /** The bar for searching begins anew whenever a search is asked for, also while it is open. */
+    var searches by rememberSaveable { mutableIntStateOf(0) }
     var annotating by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     val marker = remember { MarkerPlace() }
@@ -260,6 +266,12 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         model.choose(Tool.VIEW)
     }
 
+    fun startSearch(replaces: Boolean = false) {
+        replacing = replaces
+        searching = true
+        searches++
+    }
+
     BackHandler {
         when {
             panel -> panel = false
@@ -299,9 +311,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 )
                 PageMarker(model, showChrome, marker, tabs) { overlay = Overlay.GO_TO }
                 SelectionBar(model, app.speech, onSearch = {
-                    replacing = false
-                    searching = true
                     model.find(it)
+                    startSearch()
                 })
                 AnnotationActions(model)
 
@@ -310,13 +321,22 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                     val shade = MaterialTheme.colorScheme.surface
                     Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(shade.copy(alpha = 0.92f), shade.copy(alpha = 0.7f), shade.copy(alpha = 0f)))).statusBarsPadding().height(BAR_HEIGHT / 2))
                 }
+                // The bar for searching is higher than the usual one. What is found must not disappear behind it.
+                var above by remember { mutableIntStateOf(0) }
+                LaunchedEffect(model, searching, above) {
+                    val seen = model.isHitVisible
+                    model.viewport.coverTopBy(if (searching) above.toFloat() else 0f)
+                    if (seen) model.showHit(model.search.current)
+                }
+                DisposableEffect(model) { onDispose { model.viewport.coverTopBy(0f) } }
                 androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically(BAR_MOVE) { -it } + fadeIn(), slideOutVertically(BAR_MOVE) { -it } + fadeOut()) {
-                    Panel(Modifier.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 720.dp)) {
+                    Panel(Modifier.onSizeChanged { above = it.height }.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 720.dp)) {
                         Column {
                             Swap(searching) { search ->
-                            if (search) SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
-                            else TopBar(
-                            model, onBack = ::leave, onOpen = { opening = true }.takeUnless { several }, onSearch = { replacing = false; searching = true }, onSave = { save() },
+                            if (search) key(searches) {
+                                SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
+                            } else TopBar(
+                            model, onBack = ::leave, onOpen = { opening = true }.takeUnless { several }, onSearch = { startSearch() }, onSave = { save() },
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
@@ -395,7 +415,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 ToolAction.FORMULA -> model.formula = FormulaDraft()
                 ToolAction.READ_ALOUD -> readAloud(app.speech, model)
                 ToolAction.PRESENTATION -> overlay = Overlay.PRESENTATION
-                ToolAction.REPLACE -> { replacing = true; searching = true }
+                ToolAction.REPLACE -> startSearch(replaces = true)
                 ToolAction.COPY_AREA -> model.choose(Tool.AREA)
                 ToolAction.REDACT -> model.choose(Tool.REDACT)
                 ToolAction.APPLY_REDACTIONS -> overlay = Overlay.REDACT
@@ -679,15 +699,21 @@ private fun KeepScreenOn(on: Boolean) {
 @Composable
 fun SystemBars(visible: Boolean, dark: Boolean? = null) {
     val view = LocalView.current
-    if (dark != null) DisposableEffect(dark) {
-        val controller = (view.context as? android.app.Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
-        val before = controller?.isAppearanceLightStatusBars
-        controller?.isAppearanceLightStatusBars = !dark
-        controller?.isAppearanceLightNavigationBars = !dark
-        onDispose {
-            if (before != null) {
-                controller.isAppearanceLightStatusBars = before
-                controller.isAppearanceLightNavigationBars = before
+    if (dark != null) {
+        val bars = (view.context as? android.app.Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+        val before = remember(bars) { arrayOfNulls<Boolean>(1) }
+        // Not an effect that runs once: after a rotation the theme sets the bars after that.
+        SideEffect {
+            if (before[0] == null) before[0] = bars?.isAppearanceLightStatusBars
+            bars?.isAppearanceLightStatusBars = !dark
+            bars?.isAppearanceLightNavigationBars = !dark
+        }
+        DisposableEffect(bars) {
+            onDispose {
+                before[0]?.let {
+                    bars?.isAppearanceLightStatusBars = it
+                    bars?.isAppearanceLightNavigationBars = it
+                }
             }
         }
     }

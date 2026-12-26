@@ -102,6 +102,14 @@ class WordFileTest {
         assertFalse(WordFile.isCompound(folder.newFile()))
     }
 
+    /** A small file can hold a drawing that would fill the memory. */
+    @Test fun refusesAGiantDrawing() {
+        val file = zip("word/media/a.emf" to { it.write(byteArrayOf(7, 8, 9)) }, "word/media/b.emf" to { z -> repeat(40) { z.write(ByteArray(1 shl 20)) } })
+        assertTrue(file.length() < 1 shl 20)
+        assertArrayEquals(byteArrayOf(7, 8, 9), WordFile.drawing(file, "word/media/a.emf"))
+        for (name in listOf("b", "c")) assertThrows(IOException::class.java) { WordFile.drawing(file, "word/media/$name.emf") }
+    }
+
     /** A few hundred kilobytes that would unpack to more than the memory of a phone. */
     @Test fun refusesAZipBomb() {
         val zeros = ByteArray(1 shl 20)

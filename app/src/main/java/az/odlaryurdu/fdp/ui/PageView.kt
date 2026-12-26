@@ -490,6 +490,7 @@ private class PageGestures(
             val fixed = model.selection ?: return@drag
             if (movesEnd) model.setSelection(s.page, fixed.from, p) else model.setSelection(s.page, p, fixed.to)
         }
+        zoom()
         return true
     }
 
@@ -538,6 +539,7 @@ private class PageGestures(
         if (moved == true && page != null && rect != null) model.moveSelected(page, rect)
         // A tap on the selected annotation deselects it.
         else if (moved == false) model.deselect()
+        zoom()
         return true
     }
 
@@ -574,8 +576,8 @@ private class PageGestures(
                 return if (free || onward) depth.coerceIn(-1f, 1f) else 0f
             }
             val x = pull(finger.x, start.x, 0f, vp.width.toFloat()).let { if (vp.continuous || abs(it) > 0.3f) it else 0f }
-            val y = pull(finger.y, start.y, vp.topInset, vp.height - vp.bottomInset)
-            if (finger.x in zone..vp.width - zone && finger.y in vp.topInset + zone..vp.height - vp.bottomInset - zone) free = true
+            val y = pull(finger.y, start.y, vp.upper, vp.lower)
+            if (finger.x in zone..vp.width - zone && finger.y in vp.upper + zone..vp.lower - zone) free = true
             if (x == 0f) held = 0f
             if (x == 0f && y == 0f) return false
             val step = EDGE_SPEED * motion.density.density * seconds
@@ -791,18 +793,26 @@ private class PageGestures(
             val start = from ?: (if (forward) s.from else s.to).also { from = it }
             if (forward) model.setSelection(box.page, start, p) else model.setSelection(box.page, p, start)
         }
+        zoom()
         return true
+    }
+
+    /** Two fingers zoom the page, whatever the first of them has held until now. */
+    private suspend fun AwaitPointerEventScope.zoom() {
+        if (currentEvent.changes.count { it.pressed } > 1) transform(currentEvent)
     }
 
     private suspend fun AwaitPointerEventScope.waitForUp() {
         while (awaitPointerEvent().changes.any { it.pressed }) Unit
     }
 
-    /** Follows one finger until it lifts. Returns whether it moved noticeably, or null when the touch was taken away. */
+    /** Follows one finger until it lifts. Returns whether it moved noticeably, or null when the touch was taken away or a second finger came. */
     private suspend fun AwaitPointerEventScope.drag(down: PointerInputChange, onMove: AwaitPointerEventScope.(PointerInputChange) -> Unit): Boolean? {
         var moved = false
         while (true) {
-            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return moved
+            val e = awaitPointerEvent()
+            if (e.changes.count { it.pressed } > 1) return null
+            val c = e.changes.firstOrNull { it.id == down.id } ?: return moved
             if (c.isTakenAway) return null
             if (!moved && (c.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) moved = true
             if (!c.pressed) return moved

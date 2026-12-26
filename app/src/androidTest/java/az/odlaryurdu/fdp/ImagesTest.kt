@@ -76,9 +76,11 @@ class ImagesTest {
         }
     }
 
+    private fun gallery(vararg titles: String): List<(File) -> Unit> = titles.map { t -> { to -> to.writeBytes(Images.encode(photo(t))) } }
+
     @Test fun makesPagesReadyByItself() {
         val scan = session()
-        onMain { scan.add(listOf({ Images.encode(photo("Birinci")) }, { ByteArray(50) }, { Images.encode(photo("İkinci")) })) }
+        onMain { scan.bring(listOf(Images.encode(photo("Birinci")), ByteArray(50), Images.encode(photo("İkinci"))).map { p -> { it.writeBytes(p) } }) }
         until("pages") { scan.pending == 0 && scan.pages.size == 2 && scan.pages.all(scan::isReady) }
         assertEquals("the broken one is told", 1, bad)
         val first = runBlocking { scan.finished(scan.pages[0]) }!!
@@ -101,7 +103,7 @@ class ImagesTest {
 
     @Test fun aRetakenPageKeepsItsPlace() {
         val scan = session()
-        onMain { scan.add(listOf({ Images.encode(photo("Birinci")) }, { Images.encode(photo("İkinci")) })) }
+        onMain { scan.bring(gallery("Birinci", "İkinci")) }
         until("pages") { scan.pages.size == 2 }
         val second = scan.pages[1]
         onMain { scan.retaking = scan.pages[0]; scan.newPhoto().let { it.writeBytes(Images.encode(photo("Yenisi"))); scan.taken(it, scan.takeRetaking()) } }
@@ -120,7 +122,7 @@ class ImagesTest {
             c.drawOval(500f, 620f, 1700f, 1500f, Paint().apply { color = Color.rgb(50, 95, 50) })
         }
         val scan = session()
-        onMain { scan.add(listOf { Images.encode(photo, 95) }) }
+        onMain { scan.bring(listOf { it.writeBytes(Images.encode(photo, 95)) }) }
         until("page") { scan.pages.size == 1 && scan.isReady(scan.pages[0]) }
         val page = scan.pages[0]
         assertNull(page.corners)
@@ -137,10 +139,24 @@ class ImagesTest {
         }
     }
 
+    /** The next run of the app may not read the pictures of the gallery any more. */
+    @Test fun picturesOfTheGallerySurviveARestart() {
+        val before = session()
+        onMain { before.bring(gallery("Birinci", "İkinci", "Yenisi")) }
+        assertEquals("told at once", 3, onMain { before.pending })
+        until("copies") { folder.list()!!.let { all -> all.none { it.endsWith(".part") } && all.count { it.endsWith(".photo") } + before.pages.size >= 3 } }
+        val after = restart()
+        until("all pages") { after.pages.size == 3 && after.pending == 0 && after.pages.all(after::isReady) }
+        for ((title, page) in listOf("Birinci", "İkinci", "Yenisi").zip(after.pages)) {
+            val words = runBlocking { after.finished(page) }!!.words.map { it.text }
+            assertTrue("$title in $words", title in words)
+        }
+    }
+
     /** The system may end the app at any time, also while a photo is being worked on. */
     @Test fun scannedPagesSurviveARestart() {
         val before = session()
-        onMain { before.add(listOf { Images.encode(photo()) }) }
+        onMain { before.bring(gallery("Birinci")) }
         until("page") { before.pages.size == 1 && before.isReady(before.pages[0]) }
         onMain {
             val shot = before.newPhoto()

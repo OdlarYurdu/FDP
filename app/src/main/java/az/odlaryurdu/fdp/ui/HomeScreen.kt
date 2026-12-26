@@ -146,6 +146,8 @@ fun HomeScreen(app: AppModel) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<LibraryEntry?>(null) }
+    /** The address of the file that is getting another name. */
+    var naming by rememberSaveable { mutableStateOf<String?>(null) }
     val open = rememberFilePicker(app)
     val newTitle = stringResource(R.string.new_document) + ".pdf"
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -231,7 +233,7 @@ fun HomeScreen(app: AppModel) {
                 Text(stringResource(R.string.recent), Modifier.padding(top = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
             }
             else if (finding) item("none", whole) { Text(stringResource(R.string.no_files_found), Modifier.padding(top = 48.dp), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
-            items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), if (selecting) e.uri in picked else null, { toggle(e) }, { hold(e) }, onRemove = { removing = e }) }
+            items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), if (selecting) e.uri in picked else null, { toggle(e) }, { hold(e) }, onRename = { naming = e.uri }, onRemove = { removing = e }) }
         }
         if (app.opening) Waiting()
     }
@@ -264,6 +266,10 @@ fun HomeScreen(app: AppModel) {
         }
     }
 
+    entries.firstOrNull { it.uri == naming }?.let { e ->
+        PromptDialog(stringResource(R.string.rename), Names.withoutExtension(e.title), { naming = null }, allowEmpty = false) { naming = null; app.rename(e, it) }
+    }
+
     removing?.let { e ->
         val own = app.files.isOwn(e.uri.toUri())
         ConfirmDialog(
@@ -279,7 +285,7 @@ fun HomeScreen(app: AppModel) {
 private fun SelectionBar(app: AppModel, chosen: List<LibraryEntry>, all: Boolean, onAll: (Boolean) -> Unit, onMerge: () -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     TopAppBar(
-        { Text(stringResource(R.string.selected_n, chosen.size), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        { Text(stringResource(R.string.selected_n, chosen.size), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
         navigationIcon = { IconAction(Icons.Rounded.Close, R.string.cancel, onClick = onClose) },
         actions = {
             IconAction(Icons.Rounded.SelectAll, R.string.select_all) { onAll(!all) }
@@ -349,10 +355,9 @@ private fun Progress(e: LibraryEntry, modifier: Modifier, track: Color) = Row(mo
 }
 
 @Composable
-private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
+private fun EntryMenu(app: AppModel, e: LibraryEntry, onRename: () -> Unit, onRemove: () -> Unit) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
     val own = app.files.isOwn(e.uri.toUri())
     Box {
         IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
@@ -365,14 +370,13 @@ private fun EntryMenu(app: AppModel, e: LibraryEntry, onRemove: () -> Unit) {
                 else runCatching { share(context, uri, fileType(e.title)) }.onFailure { app.messages.trySend(Message(R.string.msg_no_app)) }
             }, leadingIcon = { Icon(Icons.Rounded.Share, null) })
             // Files in other places belong to other apps, which may still look for them there.
-            if (own) DropdownMenuItem({ Text(stringResource(R.string.rename)) }, { menu = false; naming = true }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) })
+            if (own) DropdownMenuItem({ Text(stringResource(R.string.rename)) }, { menu = false; onRename() }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) })
             DropdownMenuItem(
                 { Text(stringResource(if (own) R.string.delete else R.string.remove)) }, { menu = false; onRemove() },
                 leadingIcon = { Icon(Icons.Rounded.Delete, null) },
             )
         }
     }
-    if (naming) PromptDialog(stringResource(R.string.rename), Names.withoutExtension(e.title), { naming = false }, allowEmpty = false) { naming = false; app.rename(e, it) }
 }
 
 /** A tap opens the document; holding it starts choosing several, and then taps choose. */
@@ -407,7 +411,7 @@ private fun ContinueBar(app: AppModel, e: LibraryEntry) {
 }
 
 @Composable
-private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onRemove: () -> Unit) {
+private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chosen: Boolean?, onToggle: () -> Unit, onHold: () -> Unit, onRename: () -> Unit, onRemove: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(20.dp)
     val touch = remember { MutableInteractionSource() }
@@ -423,7 +427,7 @@ private fun RecentCard(app: AppModel, e: LibraryEntry, modifier: Modifier, chose
                 Text(timeAgo(e.openedAt), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall)
                 if (e.pageCount > 0) Progress(e, Modifier.padding(top = 6.dp), scheme.outlineVariant.copy(alpha = 0.6f))
             }
-            if (chosen == null) EntryMenu(app, e, onRemove) else Tick(chosen)
+            if (chosen == null) EntryMenu(app, e, onRename, onRemove) else Tick(chosen)
         }
     }
 }

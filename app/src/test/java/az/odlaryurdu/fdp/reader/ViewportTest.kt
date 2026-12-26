@@ -153,6 +153,25 @@ class ViewportTest {
         assertNull(v.pageAt(5f, 5f))
     }
 
+    /** With a panel open, like that for marking, the next page lies where the one before lay. */
+    @Test fun aTurnedPageLiesLikeTheOneBefore() {
+        val v = viewport(continuous = false)
+        v.applyFit(FitMode.PAGE)
+        v.showRow(3)
+        val before = v.toScreen(v.layout.boxOf(3), a4)
+        v.coverBy(300f)
+        assertEquals(before, v.toScreen(v.layout.boxOf(3), a4))
+        v.showRow(4)
+        val after = v.toScreen(v.layout.boxOf(4), a4)
+        assertEquals(before.y0, after.y0, 0.01f)
+        assertEquals(before.x0, after.x0, 0.01f)
+        // From under the panel it can still be moved up, and no further.
+        v.panBy(0f, -1000f)
+        assertEquals(1700f, v.toScreen(v.layout.boxOf(4), a4).y1, DocLayout.MARGIN * v.scale + 1f)
+        v.coverBy(0f)
+        assertEquals(before.y0, v.toScreen(v.layout.boxOf(4), a4).y0, 0.01f)
+    }
+
     @Test fun commonCropIsTheUnionOfTheSamples() {
         val sizes = List(20) { a4 }
         val samples = DocLayout.sampleForCrop(sizes).associateWith { PRect(60f + it, 70f, 500f, 700f + it) }
@@ -220,6 +239,43 @@ class ViewportTest {
             assertTrue("$continuous $mode", v.toScreen(v.visibleBoxes().single { it.page == 1 }, paragraph).let { it.y0 >= 100f && it.y1 <= 800f })
             v.coverBy(0f)
             assertEquals("$continuous $mode", y, v.oy, 0.5f)
+        }
+    }
+
+    @Test fun ofSeveralPanelsTheHighestCounts() {
+        val v = viewport()
+        v.coverBy(300f, "old")
+        v.coverBy(700f, "new")
+        // The old one fades out while the new one is there already.
+        v.coverBy(0f, "old")
+        assertEquals(700f, v.cover, 0f)
+        v.coverBy(500f, "new")
+        assertEquals(500f, v.cover, 0f)
+        v.coverBy(0f, "new")
+        assertEquals(0f, v.cover, 0f)
+    }
+
+    @Test fun whatIsFoundIsNotBehindTheSearch() {
+        for (continuous in listOf(true, false)) for (mode in listOf(FitMode.WIDTH, FitMode.PAGE)) {
+            val v = viewport(List(3) { a4 }, continuous = continuous)
+            v.applyFit(mode)
+            val rests = v.oy
+            val first = PRect(60f, 10f, 500f, 25f)
+            assertTrue(v.isVisible(0, first))
+            v.coverTopBy(600f)
+            // The page does not jump, but its first line counts as hidden and can be brought down.
+            assertEquals("$continuous $mode", rests, v.oy, 0.5f)
+            assertTrue("$continuous $mode", !v.isVisible(0, first))
+            v.offsetFor(0, first).let { v.moveTo(it.first, it.second) }
+            assertTrue("$continuous $mode", v.isVisible(0, first))
+            assertTrue(v.toScreen(v.layout.boxOf(0), first).y0 >= 600f)
+            assertEquals(ReadingPosition(0, v.position().fraction, 0f), v.position())
+            assertEquals(0, v.currentPage)
+            // Further down there is nothing to see.
+            v.panBy(0f, 5000f)
+            assertTrue("$continuous $mode", v.toScreen(v.layout.boxOf(0), PPoint(0f, 0f)).y in 600f..700f)
+            v.coverTopBy(0f)
+            assertEquals("$continuous $mode", rests, v.oy, 0.5f)
         }
     }
 }

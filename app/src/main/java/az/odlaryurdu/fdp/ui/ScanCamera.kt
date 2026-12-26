@@ -240,7 +240,7 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
             scaleType = PreviewView.ScaleType.FIT_CENTER
         }
     }
-    val steady = remember { Steady() }
+    val steady = scan.steady
     val capture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setResolutionSelector(photos()).setJpegQuality(95).build() }
     val click = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } }
     DisposableEffect(Unit) { onDispose(click::release) }
@@ -341,6 +341,7 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
         try {
             val p = ProcessCameraProvider.awaitInstance(context).also { provider = it }
             val which = listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA).first(p::hasCamera)
+            synchronized(steady) { steady.rest() }
             // The finder is the same as for the photos, only that it looks once instead of thoroughly.
             analysis.setAnalyzer(worker) { image ->
                 val now = System.currentTimeMillis()

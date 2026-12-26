@@ -83,6 +83,9 @@ import kotlin.math.sqrt
 import kotlin.math.hypot
 
 class Message(@param:StringRes val text: Int, vararg val args: Any) {
+    override fun equals(other: Any?) = other is Message && other.text == text && other.args.contentEquals(args)
+    override fun hashCode() = 31 * text + args.contentHashCode()
+
     companion object {
         /** What went wrong, in words that help. Only what nobody could foresee is told as the system calls it. */
         fun of(e: Throwable, @StringRes other: Int = R.string.msg_failed): Message {
@@ -263,6 +266,7 @@ class ReaderModel(
     var afterSaveAs: () -> Unit = {}
     var wordFile: File? = null
     var attachment: AttachmentInfo? = null
+    var notes: NotesDocument? = null
     var saveAsProtection: Encryption = Encryption.Keep
     /** The signature field that the signature being drawn is for. */
     var signatureField: FormField? = null
@@ -823,6 +827,7 @@ class ReaderModel(
         val center = field?.rect?.let { PPoint(it.centerX, it.centerY) } ?: middleOf(page) ?: return
         choose(Tool.VIEW)
         edit(page, after = ::select) {
+            val before = position
             val id = annotations.addImage(page, encoded, center, widthFraction)
             if (field != null) {
                 // Fit into the field without distortion.
@@ -831,6 +836,7 @@ class ReaderModel(
                 val w = r.width * k
                 val h = r.height * k
                 annotations.setRect(id, PRect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2))
+                joinSince(before)
             }
             id
         }
@@ -917,7 +923,8 @@ class ReaderModel(
     suspend fun notesOf(page: Int): List<Note> = engine { runCatching { annotations.notes(page) }.getOrDefault(emptyList()) }.orEmpty()
 
     /** Writes what was marked and written into a document of its own. */
-    fun exportNotes(notes: NotesDocument, asWord: Boolean, to: Uri) = longTask(R.string.busy_saving) {
+    fun exportNotes(asWord: Boolean, to: Uri) = longTask(R.string.busy_saving) {
+        val notes = notes ?: return@longTask
         val file = files.newWorkFile("notes")
         try {
             withContext(Dispatchers.IO) {
@@ -1190,6 +1197,9 @@ class ReaderModel(
         if (n > 0) showHit(Math.floorMod(search.current + step, n))
     }
 
+    /** Whether the match that is counted as the current one is on the screen, and not behind a bar. */
+    val isHitVisible get() = search.hits.getOrNull(search.current)?.let { viewport.isVisible(it.page, it.quads.first().bounds) } == true
+
     fun showHit(index: Int, jump: Boolean = false) {
         val hit = search.hits.getOrNull(index) ?: return
         search = search.copy(current = index)
@@ -1278,12 +1288,14 @@ class ReaderModel(
         if (movedBookmarks != null) movedBookmarks = sorted else library.update(uri.toString(), title) { it.copy(bookmarks = sorted) }
     }
 
-    private var pageKeys: List<Int> = emptyList()
+    /** What tells the pages apart wherever they go; empty until [readKeys] has been called. */
+    var pageKeys by mutableStateOf<List<Int>>(emptyList())
+        private set
     /** Bookmarks of deleted pages, for when the user takes that back. */
     private val bookmarksOfDeleted = HashMap<Int, Bookmark>()
 
     /** Needed before pages move for the first time; until then it can wait, as every page has to be looked up. */
-    private suspend fun readKeys() {
+    suspend fun readKeys() {
         if (pageKeys.isNotEmpty()) return
         val keys = engine { pageKeys() }.orEmpty()
         if (pageKeys.isEmpty()) pageKeys = keys

@@ -17,11 +17,14 @@ import az.odlaryurdu.fdp.scan.Filter
 import az.odlaryurdu.fdp.scan.Flaw
 import az.odlaryurdu.fdp.scan.Flattener
 import az.odlaryurdu.fdp.scan.Scanner
+import az.odlaryurdu.fdp.scan.Steady
 import az.odlaryurdu.fdp.scan.shrunk
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -66,6 +69,9 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     var pending by mutableIntStateOf(0)
         private set
 
+    /** What the camera has seen. Kept here, or it would photograph the same page again when the phone is turned. */
+    val steady = Steady()
+
     /** Which hints the user has closed: once is enough until the app starts again. */
     val closedTips = HashSet<Flaw>()
 
@@ -89,6 +95,9 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
     /** What has been added last. What comes after it waits, or the pages would mix. */
     private var last: Job? = null
     private var worker: Job? = null
+    /** The time in the name of the last photo. */
+    private var latest = 0L
+    private val copying = Dispatchers.IO.limitedParallelism(1)
     private val shapes = object : LinkedHashMap<String, Flattener.Shape?>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, Flattener.Shape?>) = size > 60
     }
@@ -120,58 +129,81 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
 
     // ---- New pages ----------------------------------------------------------------------------
 
-    /** Where the camera may put a photo. */
-    fun newPhoto(): File = File(folder, "photo-${System.currentTimeMillis()}-${UUID.randomUUID()}.part")
+    /** Where the camera may put a photo. The names keep the order: no two have the same time. */
+    fun newPhoto(): File {
+        latest = maxOf(System.currentTimeMillis(), latest + 1)
+        return File(folder, "photo-$latest-${UUID.randomUUID()}.part")
+    }
+
+    private fun whole(photo: File) = File(folder, photo.name.removeSuffix(".part") + ".photo")
 
     /** The photo is there, now it becomes a page. */
     fun taken(photo: File, instead: ScannedPage?) {
-        val done = File(folder, photo.name.removeSuffix(".part") + ".photo")
+        val done = whole(photo)
         if (photo.renameTo(done)) take(done, instead) else onBad(null)
+    }
+
+    /**
+     * Makes pages of pictures from elsewhere, in this order and after what is there already.
+     * @param pictures each writes one of them into a file. All of that is done at once: the next run of the app may not read them any more.
+     */
+    fun bring(pictures: List<(File) -> Unit>) = pictures.forEach { copy ->
+        val part = newPhoto()
+        val photo = whole(part)
+        val copied = scope.async(adding + copying) {
+            try {
+                copy(part)
+                ensureActive()
+                if (!part.renameTo(photo)) throw IOException("Cannot keep ${photo.name}")
+            } finally {
+                part.delete()
+            }
+        }
+        take(photo, arrival = copied)
     }
 
     private fun photos() = folder.listFiles()?.filter { it.name.endsWith(".photo") }?.sortedBy { it.name }.orEmpty()
 
-    private fun take(photo: File, instead: ScannedPage? = null) {
-        // Until its page is kept the photo stays, so that the next run can go on with it.
-        add(listOf { photo.readBytes() }, { checked = it }, instead) { photo.delete() }
-    }
-
-    /** Which page the next photo or picture replaces. Asked once, at the start: later it may be another one. */
+    /** Which page the next photo replaces. Asked once, at the start: later it may be another one. */
     fun takeRetaking() = retaking.also { retaking = null }
 
-    /** Makes pages of pictures. They come in this order after what is there already, the first of them in the place of [instead]. */
-    fun add(pictures: List<() -> ByteArray>, onAdded: (ScannedPage) -> Unit = {}, instead: ScannedPage? = takeRetaking(), onKept: () -> Unit = {}): Job {
-        pending += pictures.size
-        var old = instead
+    /**
+     * Makes a page of a photo. Until that page is kept the photo stays, so that the next run can go on with it.
+     * @param instead the page whose place it takes; else it comes after what is there already
+     * @param arrival waits until the photo is there; null for one of the camera, which is there and gets [checked]
+     */
+    private fun take(photo: File, instead: ScannedPage? = null, arrival: Deferred<Unit>? = null) {
+        pending++
         val before = last
-        return scope.launch(adding) {
+        val job = scope.launch(adding) {
             // A page taken again has its place already.
             if (instead == null) before?.join()
-            var kept = true
-            for (picture in pictures) {
-                val made = lane.withLock { withContext(Dispatchers.Default) { runCatching { prepare(picture()) } } }
-                val page = made.getOrNull()
-                pending--
-                if (page == null) {
-                    // What is no picture will not be one at the next start either.
-                    if (made.exceptionOrNull() !is ImageDecoder.DecodeException) kept = false
-                    onBad(made.exceptionOrNull())
-                } else {
-                    // Taken again, a page keeps its place, even if its look has been changed meanwhile.
-                    val at = list.indexOfFirst { it.file == old?.file }
-                    old = null
-                    if (at >= 0) list[at] = page else list += page
-                    if (!save()) kept = false
-                    onAdded(page)
-                    work()
+            val made = withContext(Dispatchers.Default) {
+                runCatching {
+                    arrival?.await()
+                    lane.withLock { prepare(photo.readBytes()) }
                 }
             }
-            if (kept) onKept()
-        }.also { if (instead == null) last = it }
+            pending--
+            val page = made.getOrNull()
+            if (page == null) {
+                // What is no picture will not be one at the next start either.
+                if (made.exceptionOrNull() is ImageDecoder.DecodeException) photo.delete()
+                onBad(made.exceptionOrNull())
+                return@launch
+            }
+            // Taken again, a page keeps its place, even if its look has been changed meanwhile.
+            val at = list.indexOfFirst { it.file == instead?.file }
+            if (at >= 0) list[at] = page else list += page
+            if (save()) photo.delete()
+            if (arrival == null) checked = page
+            work()
+        }
+        if (instead == null) last = job
     }
 
     /** Finds the paper and decides whether cleaning up would help. Slow. */
-    fun prepare(bytes: ByteArray): ScannedPage {
+    private fun prepare(bytes: ByteArray): ScannedPage {
         // What shows through would become black.
         val bitmap = Images.onWhite(Images.decode(bytes, PHOTO))
         val file = File(folder, "page-${UUID.randomUUID()}.jpg")
@@ -350,14 +382,13 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         save()
     }
 
-    fun remove(at: Int) {
-        list.removeAt(at)
-        save()
-    }
+    fun remove(at: Int) = removeAll(listOf(list[at]))
 
     fun removeAll(gone: List<ScannedPage>) {
         val files = gone.mapTo(HashSet()) { it.file }
         list.removeAll { it.file in files }
+        // If the last one is among them, the camera may take it again.
+        synchronized(steady) { steady.forget() }
         save()
     }
 
@@ -367,6 +398,7 @@ class ScanSession(private val folder: File, private val scanner: Scanner, privat
         pending = 0
         retaking = null
         checked = null
+        synchronized(steady) { steady.forget() }
         // Otherwise they would become pages again at the next start.
         photos().forEach { it.delete() }
         list.clear()

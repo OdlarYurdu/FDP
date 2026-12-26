@@ -37,6 +37,7 @@ object WordFile {
     /** Far more than a real document needs; a small file can claim to hold petabytes. */
     private const val MAX_UNPACKED = 400L * 1024 * 1024
     private const val MAX_XML = 80L * 1024 * 1024
+    private const val MAX_DRAWING = 32L * 1024 * 1024
     private const val MAX_ENTRIES = 20_000
     private const val MAIN = "word/document.xml"
 
@@ -132,7 +133,11 @@ object WordFile {
 
     /** One of the [drawings]. */
     @Throws(IOException::class)
-    fun drawing(file: File, name: String): ByteArray = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry(name) ?: throw IOException("No drawing")).use { it.readBytes() } }
+    fun drawing(file: File, name: String): ByteArray = ZipFile(file).use { zip ->
+        // In a small file there can be a drawing that would fill the whole memory.
+        val entry = zip.getEntry(name)?.takeIf { it.size in 0..MAX_DRAWING } ?: throw IOException("No drawing")
+        zip.getInputStream(entry).use { it.head(entry.size.toInt()) }
+    }
 
     private val DRAWING = Regex("""word/media/[^/]+\.(emf|wmf)""", RegexOption.IGNORE_CASE)
 

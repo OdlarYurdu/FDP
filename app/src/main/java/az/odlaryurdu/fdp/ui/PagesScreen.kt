@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -91,7 +93,8 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
                     else IconAction(Icons.Rounded.Close, R.string.cancel) { selected = emptySet() }
                     Text(
                         if (selected.isEmpty()) stringResource(R.string.tool_pages) else stringResource(R.string.selected_n, selected.size),
-                        Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge,
+                        Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = if (selected.isEmpty()) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                     )
                     IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.canUndo, onClick = model::undo)
                     IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)
@@ -145,8 +148,12 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
 @Composable
 private fun PageGrid(model: ReaderModel, selected: Set<Int>, onToggle: (Int) -> Unit, onMoved: () -> Unit, modifier: Modifier) {
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = (model.currentPage - 2).coerceAtLeast(0))
+    // With its key a page keeps its card and its picture wherever it goes, while its number becomes another one.
+    val read by produceState(model.pageKeys.isNotEmpty(), model) { model.readKeys(); value = true }
+    if (!read) return Spacer(modifier)
+    val keys = model.pageKeys.takeIf { it.size == model.pageCount && it.toSet().size == it.size }
     ReorderGrid(
-        List(model.pageCount) { it }, model.pageCount to model.changes, state, "pages", modifier,
+        List(model.pageCount) { it }, keys ?: (model.pageCount to model.changes), state, "pages", modifier, key = { keys?.getOrNull(it) ?: it },
         onMove = { from, to ->
             onMoved()
             model.movePage(from, to)

@@ -87,8 +87,12 @@ class Updates(
     var address = "https://api.github.com/repos/OdlarYurdu/FDP/releases/latest"
     private var job: Job? = null
 
+    /** The installation that the answers of Android have to be about; those about an earlier one do not matter any more. */
+    private var session = -1
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != session) return
             when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
@@ -121,7 +125,9 @@ class Updates(
 
     /** Looks for a new version. Unless [asked] by the user, it is silent when there is nothing to say. */
     fun check(asked: Boolean) {
-        if (state != State.None) return
+        // Android tells nobody when its question was left with the home button, so asking again begins anew.
+        if (state != State.None && !(asked && state == State.Installing)) return
+        session = -1
         state = State.Checking
         job = scope.launch {
             var next: State = State.None
@@ -163,6 +169,8 @@ class Updates(
             var id = -1
             try {
                 withContext(Dispatchers.IO) {
+                    // An earlier attempt may have ended at the question, and its copy of the app takes much space.
+                    installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
                     val wanted = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                     wanted.setAppPackageName(context.packageName)
                     wanted.setSize(release.size)
@@ -171,6 +179,7 @@ class Updates(
                 }
                 if (!beforeInstall()) throw IOException(context.getString(R.string.update_save_first))
                 state = State.Installing
+                session = id
                 val answer = Intent(ACTION).setPackage(context.packageName)
                 // Android adds the result, so the intent has to be mutable.
                 val sender = PendingIntent.getBroadcast(context, id, answer, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

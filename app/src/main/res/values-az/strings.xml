@@ -49,7 +49,7 @@
     <string name="camera_search">Kameranı səhifəyə tutun</string>
     <string name="camera_shoot">Şəkil çək</string>
     <string name="camera_sound">Çəkiliş səsi</string>
-    <string name="camera_taken">%1$d. səhifə çəkildi</string>
+    <string name="camera_taken">Səhifə %1$d çəkildi</string>
     <string name="camera_tips">Yaxşı şəkil üçün məsləhətlər</string>
     <string name="camera_why">Skan üçün FDP-yə kamera lazımdır. Kamera yalnız bu ekranda işləyir, şəkillər telefonunuzdan çıxmır.</string>
     <string name="cancel">Ləğv et</string>
@@ -102,7 +102,7 @@
     <string name="edit_look">Şrift və üslub</string>
     <string name="edit_paragraph">Bütün abzas</string>
     <string name="edit_slides">Slaydların mətni</string>
-    <string name="edit_slides_hint">Mətni dəyiş və PowerPoint kimi saxla. Şəkillər, dizayn və animasiyalar olduğu kimi qalır.</string>
+    <string name="edit_slides_hint">Mətni dəyişin və PowerPoint kimi saxlayın. Şəkillər, dizayn və animasiyalar olduğu kimi qalır.</string>
     <string name="edit_text">Mətni düzəlt</string>
     <string name="edit_word">Word kimi</string>
     <string name="edit_word_hint">Mətnin sərbəst axdığı Word surətini açır. Sənədin özü dəyişmir.</string>
@@ -130,14 +130,14 @@
     <string name="fit_width">En</string>
     <string name="flatten">Sabitləşdir</string>
     <string name="flatten_page">Düzləndir</string>
-    <string name="flatten_text">Qeydlər və form sahələri səhifənin sabit hissəsinə çevrilir və daha ayrıca redaktə olunmur.</string>
+    <string name="flatten_text">Qeydlər və forma sahələri səhifənin sabit hissəsinə çevrilir və daha ayrıca redaktə olunmur.</string>
     <string name="flow_cover">Üz qabığı</string>
     <string name="flow_facing">Qoşa</string>
     <string name="flow_single">Tək</string>
     <string name="font_mono">Mono</string>
     <string name="font_sans">Sans</string>
     <string name="font_serif">Serif</string>
-    <string name="form_field">Form sahəsi</string>
+    <string name="form_field">Forma sahəsi</string>
     <string name="formula">Düstur</string>
     <string name="formula_discard">Düstur atılsın?</string>
     <string name="formula_delete">Düsturu sil</string>
@@ -367,7 +367,7 @@
     <string name="search_list">Siyahı</string>
     <string name="search_none">Tapılmadı</string>
     <string name="search_options">Axtarış seçimləri</string>
-    <string name="search_word">Tək söz</string>
+    <string name="search_word">Bütöv söz</string>
     <string name="security_none">Parol yoxdur</string>
     <string name="select_all">Hamısını seç</string>
     <string name="select_page">Səhifəni seç</string>
@@ -390,7 +390,7 @@
     <string name="signature_saved">Saxlanılmış imza</string>
     <string name="signature_unchanged">İmzadan sonra dəyişməyib</string>
     <string name="signature_unsigned">İmzalanmayıb</string>
-    <string name="slides_hint">Dəyişmək üçün mətnə toxun</string>
+    <string name="slides_hint">Dəyişmək üçün mətnə toxunun</string>
     <string name="slides_no_text">Bu slaydda dəyişdirilə bilən mətn yoxdur</string>
     <string name="slides_protected">bu təqdimat parolla qorunur. Əvvəlcə PowerPoint-də parolu götürün.</string>
     <string name="slides_text_after">Növbəti mətn</string>
@@ -403,10 +403,10 @@
     <string name="source_code">Mənbə kodu</string>
     <string name="speed">Sürət</string>
     <string name="split">Böl</string>
-    <string name="split_chapters">Fəsillərlə</string>
+    <string name="split_chapters">Fəsil üzrə</string>
     <string name="split_many">Bir dəfəyə ən çox %1$d sənəd</string>
     <string name="split_n">Yeni sənədlər: %1$d</string>
-    <string name="split_pages">Səhifələrlə</string>
+    <string name="split_pages">Səhifə üzrə</string>
     <string name="split_pages_hint">Vergüllə ayrılan hər hissə bir sənəd olur. Səhifələr: 1–%1$d.</string>
     <string name="split_pages_label">Səhifələr</string>
     <string name="split_size">Hər N səhifə</string>

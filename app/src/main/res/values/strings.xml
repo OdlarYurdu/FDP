@@ -501,7 +501,7 @@
     <string name="word_bold">Bold</string>
     <string name="word_bullets">Bullets</string>
     <string name="word_clear">Clear formatting</string>
-    <string name="word_color">Text colour</string>
+    <string name="word_color">Text color</string>
     <string name="word_highlight">Highlight</string>
     <string name="word_indent_less">Decrease indent</string>
     <string name="word_indent_more">Increase indent</string>

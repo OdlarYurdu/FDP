@@ -19,7 +19,7 @@ import az.odlaryurdu.fdp.R
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
-import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -119,7 +119,9 @@ abstract class OfflinePage(
             if (url.scheme != "https" || url.host != HOST || ".." in path) return refused()
             return try {
                 file(path)?.let { (type, body) -> answer(type, body) } ?: refused()
-            } catch (_: FileNotFoundException) {
+            } catch (_: IOException) {
+                refused()
+            } catch (_: OutOfMemoryError) {
                 refused()
             }
         }

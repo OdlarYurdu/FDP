@@ -110,7 +110,82 @@ internal class OperatorReader(private val bytes: ByteArray) {
         pos = bytes.size
     }
 
+    /**
+     * What an operator shows.
+     * @property items the codes of letters, as bytes, and the numbers between them, just as they are written
+     * @property numbers those in front of a string that is not in an array
+     */
+    class Shown(val items: List<Any>, val numbers: List<String>)
+
     companion object {
+        /** What the operator in [bytes] from [from] until [to] shows, or null when that is not clear. */
+        fun shown(bytes: ByteArray, from: Int, to: Int): Shown? {
+            val items = ArrayList<Any>()
+            val numbers = ArrayList<String>()
+            var inArray = false
+            var at = from
+            fun char(i: Int) = if (i < to) bytes[i].toInt().toChar() else ' '
+            while (at < to) {
+                val c = char(at)
+                when {
+                    bytes[at].toInt() in SPACES -> at++
+                    c == '%' -> while (at < to && char(at) != '\n' && char(at) != '\r') at++
+                    c == '[' -> { inArray = true; at++ }
+                    c == ']' -> { inArray = false; at++ }
+                    c == '<' -> {
+                        val digits = StringBuilder()
+                        while (++at < to && char(at) != '>') if (bytes[at].toInt() !in SPACES) digits.append(char(at))
+                        at++
+                        if (digits.length % 2 == 1) digits.append('0')
+                        if (digits.any { it.digitToIntOrNull(16) == null }) return null
+                        items += ByteArray(digits.length / 2) { digits.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+                    }
+                    c == '(' -> {
+                        val codes = java.io.ByteArrayOutputStream()
+                        var depth = 1
+                        at++
+                        while (at < to) {
+                            val b = bytes[at++].toInt()
+                            when (b.toChar()) {
+                                '(' -> { depth++; codes.write(b) }
+                                ')' -> if (--depth == 0) break else codes.write(b)
+                                // However a line ends, it counts as one sign.
+                                '\r' -> { if (char(at) == '\n') at++; codes.write(10) }
+                                '\\' -> when (val next = char(at++)) {
+                                    'n' -> codes.write(10)
+                                    'r' -> codes.write(13)
+                                    't' -> codes.write(9)
+                                    'b' -> codes.write(8)
+                                    'f' -> codes.write(12)
+                                    '\n' -> Unit
+                                    '\r' -> if (char(at) == '\n') at++
+                                    in '0'..'7' -> {
+                                        var code = next - '0'
+                                        repeat(2) { if (char(at) in '0'..'7') code = code * 8 + (char(at++) - '0') }
+                                        codes.write(code)
+                                    }
+                                    else -> codes.write(next.code)
+                                }
+                                else -> codes.write(b)
+                            }
+                        }
+                        if (depth > 0) return null
+                        items += codes.toByteArray()
+                    }
+                    else -> {
+                        val start = at
+                        while (at < to && bytes[at].toInt() !in SPACES && char(at) !in "[]()<>/%") at++
+                        val word = String(bytes, start, at - start, Charsets.ISO_8859_1)
+                        val isNumber = word.isNotEmpty() && word.all { it in "+-.0123456789" } && word.toFloatOrNull() != null
+                        if (inArray) items += word.takeIf { isNumber } ?: return null
+                        else if (isNumber) numbers += word
+                        else return Shown(items, numbers)
+                    }
+                }
+            }
+            return null
+        }
+
         /** Marks an operand whose value does not matter. */
         val OTHER = Any()
         val SPACES = setOf(0, 9, 10, 12, 13, 32)

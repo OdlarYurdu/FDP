@@ -65,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import az.odlaryurdu.fdp.R
@@ -97,6 +99,7 @@ import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.reader.Viewport
 import az.odlaryurdu.fdp.web.FormulaDraft
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -117,8 +120,8 @@ private fun BoxScope.Floating(vp: Viewport, target: () -> PRect?, content: @Comp
                 val x = (target.centerX - p.width / 2).roundToInt().coerceIn(0, (constraints.maxWidth - p.width).coerceAtLeast(0))
                 val above = target.y0.roundToInt() - p.height - gap
                 val below = target.y1.roundToInt() + gap + 24.dp.roundToPx()
-                val top = vp.topInset.roundToInt() + 8.dp.roundToPx()
-                val limit = constraints.maxHeight - p.height - BAR_HEIGHT.roundToPx() * 2
+                val top = vp.upper.roundToInt() + 8.dp.roundToPx()
+                val limit = min(constraints.maxHeight - BAR_HEIGHT.roundToPx() * 2, vp.lower.roundToInt()) - p.height
                 p.place(x, if (above >= top) above.coerceAtMost(limit) else below.coerceIn(top, limit.coerceAtLeast(top)))
             }
         }.graphicsLayer {
@@ -147,8 +150,9 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
                 model.clearSelection()
             }
             if (model.canAnnotate) {
-                for (t in listOf(Tool.HIGHLIGHT, Tool.UNDERLINE, Tool.STRIKEOUT)) {
-                    IconAction(t.icon, t.label, tint = Color(model.settings.style(t).color)) { model.markSelection(t) }
+                for (t in listOf(Tool.HIGHLIGHT, Tool.UNDERLINE, Tool.STRIKEOUT)) Box {
+                    IconAction(t.icon, t.label) { model.markSelection(t) }
+                    InkLine(model.settings.style(t).color, 6.dp)
                 }
             }
             IconAction(Icons.Rounded.SelectAll, R.string.select_page) { model.selectPage(s.page) }
@@ -169,8 +173,8 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
 fun BoxScope.AnnotationActions(model: ReaderModel) {
     val a = model.selectedAnnot ?: return
     val vp = model.viewport
-    var styling by remember(a.id) { mutableStateOf(false) }
-    var writing by remember(a.id) { mutableStateOf(false) }
+    var styling by rememberSaveable(a.id) { mutableStateOf(false) }
+    var writing by rememberSaveable(a.id) { mutableStateOf(false) }
     val canStyle = (a.kind != AnnotKind.STAMP || a.formula != null) && a.kind != AnnotKind.REDACT && a.kind != AnnotKind.FILE
     Floating(vp, { if (model.carried != null) null else vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
         Column(Modifier.widthIn(max = 360.dp)) {
@@ -269,12 +273,16 @@ val Tool.label: Int
         else -> kind?.label() ?: R.string.annotation
     }
 
+/** Below the picture of a tool: what it will draw with. The picture itself would be hard to see in a pale colour. */
+@Composable
+private fun BoxScope.InkLine(color: Int, bottom: Dp) = Box(Modifier.align(Alignment.BottomCenter).padding(bottom = bottom).size(16.dp, 3.dp).clip(CircleShape).background(Color(color)))
+
 /** Okular's quick annotation bar: one tap picks a tool, a second tap opens its settings. */
 @Composable
 fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit) {
     var settings by remember { mutableStateOf(false) }
     val tool = model.tool
-    Column {
+    Column(Modifier.covering(model.viewport)) {
         AnimatedVisibility(tool.hasColor) {
             Row(Modifier.padding(start = 12.dp, top = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val style = model.settings.style(tool)
@@ -320,8 +328,7 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                         Alignment.Center,
                     ) {
                         Icon(t.icon, null, tint = if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
-                        // What the tool will draw with.
-                        if (t.hasColor) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(16.dp, 3.dp).clip(CircleShape).background(Color(model.settings.style(t).color)))
+                        if (t.hasColor) InkLine(model.settings.style(t).color, 4.dp)
                     }
                 }
                 IconAction(Icons.Rounded.Functions, R.string.formula, tint = MaterialTheme.colorScheme.onSurfaceVariant) { model.formula = FormulaDraft() }
@@ -345,7 +352,7 @@ private val ANNOTATION_TOOLS = listOf(
 @Composable
 fun SpeechBar(speech: Speech, model: ReaderModel) {
     AnimatedVisibility(speech.state != Speech.State.OFF) {
-        Surface(Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer, shadowElevation = 4.dp) {
+        Surface(Modifier.covering(model.viewport).padding(12.dp).widthIn(max = 520.dp).fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer, shadowElevation = 4.dp) {
             Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp)) {
                 Text(speech.sentence, Modifier.padding(top = 8.dp, end = 12.dp), maxLines = 2, style = MaterialTheme.typography.bodySmall)
                 ValueSlider(R.string.speed, model.settings.speechRate, 0.5f..2.5f, { "%.1f×".format(it) }, Modifier.padding(end = 12.dp)) {

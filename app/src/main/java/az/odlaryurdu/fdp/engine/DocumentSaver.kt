@@ -94,7 +94,7 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
     private fun finish(copy: PDFDocument, destination: File, encryption: Encryption, change: (PDFDocument) -> Unit) {
         try {
             change(copy)
-            copy.subsetFonts()
+            copy.trimFonts()
             val garbage = if (copy.countObjects() < DEDUPLICATE_LIMIT) "deduplicate" else "compact"
             copy.save(destination.path, "garbage=$garbage,compress" + encryption.option())
         } finally {
@@ -186,7 +186,7 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
             try {
                 if (pdf.needsPassword()) pdf.authenticatePassword(password.orEmpty())
                 pdf.rearrangePages(pages.toIntArray())
-                pdf.subsetFonts()
+                pdf.trimFonts()
                 pdf.save(destination.path, "garbage=compact,compress")
             } finally {
                 pdf.destroy()
@@ -199,4 +199,9 @@ class DocumentSaver internal constructor(private val session: PdfSession) {
          */
         fun isValidPassword(password: String) = password.isNotEmpty() && password.toByteArray().size <= 127 && ',' !in password && password[0] != '"'
     }
+}
+
+/** Drops the letters of fonts that no page has. A page that cannot be read must not keep the rest from being saved. */
+internal fun PDFDocument.trimFonts() {
+    runCatching { subsetFonts() }
 }

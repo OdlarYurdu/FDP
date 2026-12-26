@@ -66,10 +66,27 @@ class SteadyTest {
         assertTrue("held anew", s.shoots(17000, 1500, page(1)) { moved(0.1f) })
     }
 
+    /** Opened again, the camera still knows the page it has taken, but the next one has to be held still anew. */
+    @Test fun startsAnewWhenTheCameraIsOpenedAgain() {
+        val s = Steady()
+        assertTrue(s.shoots(0, 1500, page(1)))
+        assertFalse(s.shoots(2000, 500, page(1)))
+        s.rest()
+        assertFalse("taken already", s.shoots(60_000, 3000, page(1)))
+        assertFalse(s.shoots(64_000, 500, page(2)) { moved(0.1f) })
+        s.rest()
+        assertFalse("not held still yet", s.shoots(90_000, 800, page(2)) { moved(0.1f) })
+        assertTrue(s.shoots(90_800, 500, page(2)) { moved(0.1f) })
+    }
+
     @Test fun triesAgainAfterAFailure() {
         val s = Steady()
         assertTrue(s.shoots(0, 1500, page(1)))
         s.forget()
         assertTrue(s.shoots(2000, 1500, page(1)))
+        // The same goes for a page that is chosen from the pages, whatever was asked for in the camera before.
+        s.again(same = false)
+        s.forget()
+        assertTrue(s.shoots(4000, 1500, page(1)))
     }
 }

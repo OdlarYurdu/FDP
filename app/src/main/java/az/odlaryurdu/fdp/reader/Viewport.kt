@@ -41,6 +41,12 @@ class Viewport {
     /** What a panel for writing covers from the lower edge. The page can be moved up from under it, but keeps its size. */
     var cover by mutableFloatStateOf(0f)
         private set
+    /** The same for the search at the upper edge, which is higher than the bar in its place. */
+    var coverTop by mutableFloatStateOf(0f)
+        private set
+    /** Between these two heights on the screen nothing covers the page. */
+    val upper get() = max(topInset, coverTop)
+    val lower get() = height - max(bottomInset, cover)
 
     var scale by mutableFloatStateOf(1f)
         private set
@@ -153,7 +159,8 @@ class Viewport {
 
     fun position(): ReadingPosition {
         if (!isReady) return pending
-        val top = (topInset - oy) / scale
+        // Pulled down from under the search, the first page can begin further below.
+        val top = max(0f, (topInset - oy) / scale)
         // The top of the screen may be in the gap above a row.
         val row = if (continuous) layout.rowsBetween(top, top + DocLayout.ROW_GAP + 1f).firstOrNull() ?: layout.rows.last() else layout.rows[row]
         val box = row.boxes.minBy { it.page }
@@ -179,19 +186,29 @@ class Viewport {
     /** Offsets that put [target] (page space) in view, leaving the zoom as it is. */
     fun offsetFor(page: Int, target: PRect?): Pair<Float, Float> {
         val box = layout.boxOf(page)
-        val free = height - topInset - bottomInset
-        if (target == null) return ox to topInset - (box.y - DocLayout.MARGIN / 2) * scale
+        if (target == null) return ox to upper - (box.y - DocLayout.MARGIN / 2) * scale
         val r = box.toLayout(target)
-        val y = topInset + free * 0.3f - r.y0 * scale
+        val y = upper + (lower - upper) * 0.3f - r.y0 * scale
         val left = r.x0 * scale + ox
         val right = r.x1 * scale + ox
         val x = if (left < 0 || right > width) width / 2f - (r.x0 + r.x1) / 2 * scale else ox
         return x to y
     }
 
-    fun coverBy(px: Float) {
-        if (px == cover) return
-        cover = px
+    private val covers = HashMap<Any, Float>()
+
+    /** [px] of the lower edge are under [panel], for as long as that is there. Of several the highest one counts. */
+    fun coverBy(px: Float, panel: Any = this) {
+        if (px > 0f) covers[panel] = px else covers.remove(panel)
+        val most = covers.values.maxOrNull() ?: 0f
+        if (most == cover) return
+        cover = most
+        clamp()
+    }
+
+    fun coverTopBy(px: Float) {
+        if (px == coverTop) return
+        coverTop = px
         clamp()
     }
 
@@ -199,8 +216,8 @@ class Viewport {
     fun offsetToReveal(page: Int, target: PRect, around: PRect = target): Pair<Float, Float> {
         fun shift(from: Float, to: Float, low: Float, high: Float) = if (to > high || from < low) (if (from < low || to - from > high - low) low - from else high - to) else 0f
         val gap = DocLayout.MARGIN * scale
-        val low = topInset + gap
-        val high = height - max(bottomInset, cover) - gap
+        val low = upper + gap
+        val high = lower - gap
         val box = layout.boxOf(page)
         val r = box.toLayout(around).takeIf { it.height * scale <= high - low } ?: box.toLayout(target)
         return ox + shift(r.x0 * scale + ox, r.x1 * scale + ox, 0f, width.toFloat()) to oy + shift(r.y0 * scale + oy, r.y1 * scale + oy, low, high)
@@ -209,7 +226,7 @@ class Viewport {
     fun isVisible(page: Int, target: PRect): Boolean {
         val box = visibleBoxes().firstOrNull { it.page == page } ?: return false
         val r = box.toLayout(target)
-        return r.y0 * scale + oy >= topInset && r.y1 * scale + oy <= height - bottomInset && r.x0 * scale + ox >= 0 && r.x1 * scale + ox <= width
+        return r.y0 * scale + oy >= upper && r.y1 * scale + oy <= lower && r.x0 * scale + ox >= 0 && r.x1 * scale + ox <= width
     }
 
     class Transform(val scale: Float, val ox: Float, val oy: Float)
@@ -218,8 +235,12 @@ class Viewport {
     fun transformFor(index: Int): Transform {
         val r = layout.rows[index]
         val s = if (fit != FitMode.FREE) fitScale(index) else scale
-        return clamped(s, width / 2f - (r.left + r.right) / 2 * s, topInset - (r.top - DocLayout.MARGIN) * s, index)
+        return clamped(s, width / 2f - (r.left + r.right) / 2 * s, rest(s, r.top - DocLayout.MARGIN, r.bottom + DocLayout.MARGIN), index)
     }
+
+    /** Where what goes from [top] to [bottom] lies by itself: in the middle if there is space for all of it, else at its beginning. */
+    private fun rest(scale: Float, top: Float, bottom: Float) =
+        topInset + max(0f, (height - topInset - bottomInset - (bottom - top) * scale) / 2) - top * scale
 
     fun showRow(index: Int) {
         row = index.coerceIn(layout.rows.indices)
@@ -283,12 +304,9 @@ class Viewport {
         val right = DocLayout.WIDTH + DocLayout.MARGIN
         val x = if ((right - left) * scale <= width + 0.5f) width / 2f - (left + right) / 2 * scale
         else ox.coerceIn(width - right * scale, -left * scale)
-        val free = height - topInset - bottomInset
-        // The lowest line can be moved up to the panel, wherever the page ends.
-        val lowest = height - max(bottomInset, cover) - bottom * scale
-        val rests = if ((bottom - top) * scale <= free + 0.5f) topInset + free / 2 - (top + bottom) / 2 * scale else topInset - top * scale
-        val y = if (rests <= lowest || cover <= bottomInset && (bottom - top) * scale <= free + 0.5f) rests else oy.coerceIn(lowest, rests)
-        return Transform(scale, x, y)
+        val rests = rest(scale, top, bottom)
+        // The lowest line can be moved up to the panel, wherever the page ends, and the highest one down from under the search.
+        return Transform(scale, x, oy.coerceIn(min(rests, lower - bottom * scale), max(rests, coverTop - top * scale)))
     }
 
     // ---- Lookup -------------------------------------------------------------------------------
@@ -314,8 +332,8 @@ class Viewport {
 
     /** Part of the page that is on screen, in points; null when none is. [clear] leaves out what the bars cover. */
     fun visiblePart(box: PageBox, clear: Boolean = false): PRect? {
-        val a = toPage(box, 0f, if (clear) topInset else 0f)
-        val b = toPage(box, width.toFloat(), height - if (clear) bottomInset else 0f)
+        val a = toPage(box, 0f, if (clear) upper else 0f)
+        val b = toPage(box, width.toFloat(), if (clear) lower else height.toFloat())
         return PRect(max(a.x, box.crop.x0), max(a.y, box.crop.y0), min(b.x, box.crop.x1), min(b.y, box.crop.y1)).takeUnless { it.isEmpty }
     }
 }

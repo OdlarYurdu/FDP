@@ -114,6 +114,8 @@ fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(o
                         val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         c.consume()
                         fun add(p: Offset, t: Long) {
+                            // Another finger may have tapped "Clear" meanwhile.
+                            val stroke = strokes.getOrNull(index) ?: return
                             val d = hypot(p.x - last.x, p.y - last.y)
                             if (d < 1.5f) return
                             // Quick strokes get thinner, like with a real pen.
@@ -121,7 +123,7 @@ fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(o
                             val goal = base * (1.25f - 0.28f * speed).coerceIn(0.45f, 1.25f)
                             last = InkPoint(p.x, p.y, last.width * 0.75f + goal * 0.25f)
                             time = t
-                            strokes[index] = strokes[index] + last
+                            strokes[index] = stroke + last
                         }
                         c.historical.forEach { add(it.position, it.uptimeMillis) }
                         add(c.position, c.uptimeMillis)
@@ -142,7 +144,8 @@ fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(o
         TextButton({ strokes.clear() }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.clear)) }
         Button({
             val png = toPng(strokes, ink.toArgb())
-            store.writeBytes(png)
+            // Without room for it the signature is only not there the next time.
+            runCatching { store.writeBytes(png) }.onFailure { store.delete() }
             onDone(png)
         }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.place)) }
     }

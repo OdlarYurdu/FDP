@@ -6,11 +6,13 @@ import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Image
 import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.PDFAnnotation
+import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Rect
 import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -468,15 +470,70 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
     fun applyRedactions(): Int {
         val pages = pagesWithRedactions()
         if (pages.isEmpty()) return 0
-        session.edit("Apply redactions") {
+        session.edit("Apply redactions") { pdf ->
             pages.forEach { p ->
-                session.pdfPage(p).applyRedactions(
-                    true, PDFPage.REDACT_IMAGE_PIXELS, PDFPage.REDACT_LINE_ART_REMOVE_IF_TOUCHED, PDFPage.REDACT_TEXT_REMOVE,
+                val page = session.pdfPage(p)
+                val places = page.annotations.orEmpty().filter { it.type == PDFAnnotation.TYPE_REDACT }.flatMap { a ->
+                    if (a.quadPointCount > 0) a.quadPoints.map { it.toPQuad().bounds } else listOf(a.rect.toPRect())
+                }
+                printAt(places, page, pdf)
+                val sparing = Sparing(pdf, page, places, drawings = true)
+                sparing.prepare()
+                page.applyRedactions(
+                    true, if (sparing.hasPicture || !sparing.isClear) PDFPage.REDACT_IMAGE_PIXELS else PDFPage.REDACT_IMAGE_NONE,
+                    if (sparing.isClear) PDFPage.REDACT_LINE_ART_NONE else PDFPage.REDACT_LINE_ART_REMOVE_IF_TOUCHED, PDFPage.REDACT_TEXT_REMOVE,
                 )
+                sparing.finish()
+                // Small pictures of the page and what the program that made it keeps for itself still show everything.
+                for (key in listOf("Thumb", "PieceInfo")) page.`object`.delete(key)
                 session.reloadPage(p)
             }
         }
         return pages.size
+    }
+
+    /**
+     * Makes fields, pictures and writing at these [places] a part of the page itself. Otherwise they would stay on top of the
+     * black, where black letters are only hidden from the eye.
+     */
+    private fun printAt(places: List<PRect>, page: PDFPage, pdf: PDFDocument) {
+        val all = page.annotations.orEmpty().filter { AnnotKind.of(it.type) in PRINTED } + page.widgets.orEmpty()
+        val touched = all.filter { a -> a.bounds.toPRect().let { r -> places.any(r::intersects) } }
+        if (touched.isEmpty()) return
+        val resources = pdf.copy(page.`object`.getInheritable("Resources"))
+        val drawings = pdf.copy(resources.get("XObject"))
+        val names = generateSequence(1) { it + 1 }.map { "FDPa$it" }.filter { drawings.get(it).isNull }.iterator()
+        val ops = StringBuilder("\nQ\n")
+        for (a in touched) {
+            val o = a.`object`
+            val looks = o.get("AP").get("N")
+            val look = if (looks.isStream) looks else o.get("AS").takeIf { it.isName }?.let { looks.get(it.asName()) }
+            if (look != null && look.isStream && a.flags and HIDDEN == 0) {
+                val name = names.next()
+                drawings.put(name, look)
+                // How its drawing is laid into its place, as the format has it.
+                val box = look.numbers("BBox", 4)?.let { (x0, y0, x1, y1) ->
+                    PRect.bounding(listOf(PPoint(x0, y0), PPoint(x1, y0), PPoint(x0, y1), PPoint(x1, y1)).map(look.matrix::apply))
+                }
+                val to = o.numbers("Rect", 4)?.let { (x0, y0, x1, y1) -> PRect.bounding(listOf(PPoint(x0, y0), PPoint(x1, y1))) }
+                if (box != null && to != null && box.width > 0 && box.height > 0) {
+                    val (sx, sy) = to.width / box.width to to.height / box.height
+                    ops.append("q ")
+                    for (v in listOf(sx, 0f, 0f, sy, to.x0 - box.x0 * sx, to.y0 - box.y0 * sy)) ops.append(String.format(Locale.ROOT, "%.5f ", v))
+                    ops.append("cm /$name Do Q\n")
+                }
+            }
+            page.deleteAnnotation(a)
+        }
+        resources.put("XObject", drawings)
+        page.`object`.put("Resources", resources)
+        val old = page.`object`.get("Contents")
+        val parts = pdf.newArray()
+        fun add(text: String) = parts.append(pdf.addStream(Buffer().also { it.writeBytes(text.toByteArray(Charsets.ISO_8859_1)) }))
+        add("q\n")
+        if (old.isArray) for (i in 0 until old.size()) parts.append(old.get(i)) else if (old.isStream) parts.append(old)
+        add(ops.toString())
+        page.`object`.put("Contents", parts)
     }
 
     /** Makes annotations and form fields a fixed part of the pages. */
@@ -600,6 +657,8 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         /** What the drawing of an arrow is called in the file. */
         const val ARROW = "Arrow"
         private const val HIDDEN = PDFAnnotation.IS_HIDDEN or PDFAnnotation.IS_NO_VIEW
+        /** What can tell something that has to be blacked out. Shapes, notes and marks on text do not. */
+        private val PRINTED = setOf(AnnotKind.STAMP, AnnotKind.INK, AnnotKind.FREE_TEXT, AnnotKind.OTHER)
         private const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY
         private const val NOTE_SIZE = 20f
         private const val ANNOTS = "Annots"

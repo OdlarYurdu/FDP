@@ -75,8 +75,9 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** The system may have ended the engine for good, so the next attempt begins with a new one. */
     private fun fail() {
-        stop()
+        shutdown()
         onFailure()
     }
 

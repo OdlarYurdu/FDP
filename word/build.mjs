@@ -281,6 +281,24 @@ handlers$1.beforeinput = (view, _event) => {
   ['result = createDocumentJson(this.convertedXml, this, editor);\n\t\t} catch (error) {', 'result = createDocumentJson(this.convertedXml, this, editor);\n\t\t} catch (error) {\n\t\t\tthis.fdpError = error;'],
   // Links are printed as they look on the page, without their address behind them.
   ['.superdoc-link::after {\n    content: " (" attr(href) ")";', '.superdoc-link::after {\n    content: none;'],
+  // What follows was lost, or made the file unreadable, when a document was saved.
+  // Embedded tables, equations of old versions and other objects: only the parts that are XML are known here, so a missing
+  // one of another kind is no mistake.
+  ['if (!(resolveOpcTargetPath(target, "word") in convertedXml)) if (!isImageType(type)) {', 'if (!(resolveOpcTargetPath(target, "word") in convertedXml) && (isImageType(type) || /\\.(xml|rels)$/i.test(target))) if (!isImageType(type)) {'],
+  // Endnotes were read but never written.
+  ['footnoteReference: translator$33,', 'footnoteReference: translator$33,\n\t\tendnoteReference: translator$37,'],
+  // A rectangle of older versions with text in it was taken for a line.
+  ['if (node.elements?.find((el) => el.name === "v:rect")) return {', 'if (node.elements?.find((el) => el.name === "v:rect" && !el.elements?.some((c) => c.name === "v:textbox"))) return {'],
+  // A text box with a table or a control in it became plain lines.
+  ['txbxContent.elements = liveParagraphs;', 'if (!window.fdpSameBox(txbxContent, liveParagraphs)) txbxContent.elements = liveParagraphs;'],
+  // WordArt became a picture. For other pictures the first of these two gives nothing, and the second is asked.
+  ['image: [translator$12, translator$31],', 'image: [translator$31, translator$12],'],
+  // Pictures in tables got smaller every time.
+  ['if (tableCell) {\n\t\tconst maxWidthEmu', 'if (false) {\n\t\tconst maxWidthEmu'],
+  // Narrow cells of a table were left out.
+  ['if (cell.attrs?.__placeholder) return true;\n\tconst widths = cell.attrs?.colwidth;', 'if (cell.attrs?.__placeholder) return true;\n\treturn false;\n\tconst widths = cell.attrs?.colwidth;'],
+  // With a picture in a comment a document could not be saved at all.
+  [': comment.commentJSON ? [comment.commentJSON] : []).map((node) => translator.decode({\n\t\teditor,\n\t\tnode\n\t}))', ': comment.commentJSON ? [comment.commentJSON] : []).map((node) => translator.decode({\n\t\teditor,\n\t\tnode,\n\t\trelationships: [],\n\t\tmedia: {},\n\t\tfilename: "comments.xml",\n\t\tcurrentPartPath: "word/comments.xml"\n\t}))'],
 ];
 const applied = patches.map(() => 0);
 const correct = {

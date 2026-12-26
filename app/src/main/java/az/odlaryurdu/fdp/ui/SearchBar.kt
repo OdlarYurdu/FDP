@@ -84,14 +84,17 @@ fun SearchBar(search: Searching, onClose: () -> Unit, modifier: Modifier = Modif
     var options by remember { mutableStateOf(s.options) }
     var replacing by rememberSaveable { mutableStateOf(replaces) }
     var menu by remember { mutableStateOf(false) }
+    /** What the search key of the keyboard has been pressed for. */
+    var asked by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
     LaunchedEffect(text.text, options) {
-        if (text.text == search.state.query && options == search.state.options) return@LaunchedEffect
+        fun isFound() = text.text == search.state.query && options == search.state.options
+        if (isFound()) return@LaunchedEffect
         // Wait for a pause in typing.
         delay(300)
-        search.find(text.text, options)
+        if (!isFound()) search.find(text.text, options)
     }
     val scheme = MaterialTheme.colorScheme
     val plain = TextFieldDefaults.colors(
@@ -108,7 +111,9 @@ fun SearchBar(search: Searching, onClose: () -> Unit, modifier: Modifier = Modif
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
                     keyboard?.hide()
-                    if (text.text == search.state.query) search.go(1) else search.find(text.text, options)
+                    // While typing, the first match has been found already. The key goes on to the next one when it is pressed again.
+                    if (text.text != search.state.query) search.find(text.text, options) else if (asked == text.text) search.go(1)
+                    asked = text.text
                 }),
                 colors = plain,
             )

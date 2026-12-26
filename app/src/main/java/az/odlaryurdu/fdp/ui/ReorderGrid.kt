@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -35,6 +36,8 @@ import androidx.compose.ui.zIndex
 import az.odlaryurdu.fdp.R
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+private val PADDING = 16.dp
 
 /**
  * Pages or pictures that change places when one is held and dragged. While dragging only what is shown changes.
@@ -57,8 +60,12 @@ fun <T : Any> ReorderGrid(
     val earlier = stringResource(R.string.move_earlier)
     val later = stringResource(R.string.move_later)
 
+    // Items know their places without the padding around all of them.
+    val padding = with(LocalDensity.current) { PADDING.toPx() }
     fun itemAt(p: Offset) = state.layoutInfo.visibleItemsInfo.firstOrNull {
-        p.x >= it.offset.x && p.x < it.offset.x + it.size.width && p.y >= it.offset.y && p.y < it.offset.y + it.size.height
+        val x = p.x - padding - it.offset.x
+        val y = p.y - padding - it.offset.y
+        x >= 0 && x < it.size.width && y >= 0 && y < it.size.height
     }
 
     fun follow() {
@@ -104,7 +111,7 @@ fun <T : Any> ReorderGrid(
                 onDragCancel = { dragged = null; order = items },
             )
         },
-        state, PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        state, PaddingValues(PADDING), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(order, key = { _, item -> key(item) }) { i, item ->
             val lifted = key(item) == dragged

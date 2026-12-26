@@ -127,7 +127,7 @@ class Shrinker(source: File, password: String?, private val how: Shrink) : Close
     }
 
     fun save(destination: File) {
-        pdf.subsetFonts()
+        pdf.trimFonts()
         pdf.save(destination.path, "garbage=deduplicate,compress,objstms")
     }
 

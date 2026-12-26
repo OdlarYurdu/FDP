@@ -2,7 +2,7 @@
 import './polyfills.js';
 import './memo.js';
 import './looks.js';
-import { nameAll, ordered, whole } from './names.js';
+import { nameAll, ordered, sameBox, whole } from './names.js';
 import { SuperDoc } from 'superdoc';
 import { createHeadlessToolbar } from 'superdoc/headless-toolbar';
 import { installTouch } from './touch.js';
@@ -17,6 +17,7 @@ for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChan
 window.fdpNameAll = nameAll;
 window.fdpOrder = ordered;
 window.fdpWhole = whole;
+window.fdpSameBox = sameBox;
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const app = window.app ?? { on: (name, value) => console.log(name, value) };
 const post = (name, value = null) => app.on(name, JSON.stringify(value));

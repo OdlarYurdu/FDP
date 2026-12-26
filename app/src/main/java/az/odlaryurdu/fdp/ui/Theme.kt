@@ -14,6 +14,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -92,6 +93,8 @@ fun ColorScheme.warmed(comfort: Float): ColorScheme {
         outline = outline.warm(), outlineVariant = outlineVariant.warm(), surfaceBright = surfaceBright.warm(), surfaceDim = surfaceDim.warm(),
         surfaceContainerLowest = surfaceContainerLowest.warm(), surfaceContainerLow = surfaceContainerLow.warm(), surfaceContainer = surfaceContainer.warm(),
         surfaceContainerHigh = surfaceContainerHigh.warm(), surfaceContainerHighest = surfaceContainerHighest.warm(),
+        // Red hardly stands out from yellow, so it gets darker, and in dark colours lighter.
+        error = lerp(error, onErrorContainer, comfort).warm(),
     )
 }
 

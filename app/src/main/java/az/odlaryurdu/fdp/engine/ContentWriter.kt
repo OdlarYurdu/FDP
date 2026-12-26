@@ -126,20 +126,18 @@ internal class ContentWriter(private val pdf: PDFDocument, private val pageObjec
 
     /** A copy of [resources] in which the drawing at the end of [path] has the content [stream] and knows the new [fonts]. */
     private fun changed(resources: PDFObject, path: List<String>, stream: Buffer, fonts: PDFObject): PDFObject {
-        val drawings = copy(resources.get("XObject"))
+        val drawings = pdf.copy(resources.get("XObject"))
         val old = drawings.get(path[0])
         val form = pdf.addStream(if (path.size == 1) stream else Buffer().also { it.writeBytes(old.readStream()) })
         for (key in old.keys()) if (key !in PACKING) form.put(key, old.get(key))
-        form.put("Resources", if (path.size > 1) changed(old.get("Resources"), path.drop(1), stream, fonts) else copy(old.get("Resources")).also { own ->
-            val known = copy(own.get("Font"))
+        form.put("Resources", if (path.size > 1) changed(old.get("Resources"), path.drop(1), stream, fonts) else pdf.copy(old.get("Resources")).also { own ->
+            val known = pdf.copy(own.get("Font"))
             for (name in fontNames.values + shared.values) known.put(name, fonts.get(name))
             own.put("Font", known)
         })
         drawings.put(path[0], form)
-        return copy(resources).also { it.put("XObject", drawings) }
+        return pdf.copy(resources).also { it.put("XObject", drawings) }
     }
-
-    private fun copy(dictionary: PDFObject): PDFObject = pdf.newDictionary().also { new -> for (key in dictionary.keys()) new.put(key, dictionary.get(key)) }
 
     /** Names no font has yet, neither on the page nor in a drawing within it. */
     private val freeNames by lazy {

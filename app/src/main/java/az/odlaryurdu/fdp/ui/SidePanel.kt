@@ -350,15 +350,16 @@ private fun ExportNotes(model: ReaderModel, notes: List<Note>, ready: Boolean) {
     val name = model.title.substringBeforeLast('.')
     val file = "$name (${stringResource(R.string.panel_annotations).lowercase()})"
     val document = NotesDocument(name, notes, { resources.getString(R.string.page_n, it + 1) }, { resources.getString(it.label()) })
-    val word = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { it?.let { to -> model.exportNotes(document, true, to) } }
-    val text = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let { to -> model.exportNotes(document, false, to) } }
+    // The list may be read anew when the answer comes, so what is exported waits in the model.
+    val word = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { it?.let { to -> model.exportNotes(true, to) } }
+    val text = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let { to -> model.exportNotes(false, to) } }
     Box {
         IconAction(Icons.Rounded.IosShare, R.string.notes_export, ready && notes.isNotEmpty()) { open = true }
         DropdownMenu(open, { open = false }) {
             @Composable
             fun item(label: Int, icon: ImageVector, action: () -> Unit) = DropdownMenuItem({ Text(stringResource(label)) }, { open = false; runCatching(action).onFailure { model.say(R.string.msg_no_app) } }, leadingIcon = { Icon(icon, null) })
-            item(R.string.notes_word, Icons.Rounded.Description) { word.launch("$file.docx") }
-            item(R.string.notes_text, Icons.AutoMirrored.Rounded.Notes) { text.launch("$file.txt") }
+            item(R.string.notes_word, Icons.Rounded.Description) { model.notes = document; word.launch("$file.docx") }
+            item(R.string.notes_text, Icons.AutoMirrored.Rounded.Notes) { model.notes = document; text.launch("$file.txt") }
             item(R.string.share, Icons.Rounded.Share) { shareText(context, document.text()) }
         }
     }
@@ -368,7 +369,8 @@ private fun ExportNotes(model: ReaderModel, notes: List<Note>, ready: Boolean) {
 private fun BookmarkList(model: ReaderModel, onPicked: () -> Unit) {
     val marks = model.bookmarks
     val page = model.currentPage
-    var renaming by remember { mutableStateOf<Bookmark?>(null) }
+    /** The page of the bookmark that gets another name. */
+    var renaming by rememberSaveable { mutableStateOf<Int?>(null) }
     val marked = marks.any { it.page == page }
     FilledTonalButton({ model.toggleBookmark(page) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Icon(if (marked) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, null)
@@ -379,12 +381,12 @@ private fun BookmarkList(model: ReaderModel, onPicked: () -> Unit) {
         items(marks) { m ->
             val name = stringResource(R.string.page_n, m.page + 1)
             Entry(m.title.ifBlank { name }, if (m.title.isBlank()) null else name, selected = m.page == page, onClick = { model.goTo(m.page); onPicked() }) {
-                IconAction(Icons.Rounded.Edit, R.string.rename) { renaming = m }
+                IconAction(Icons.Rounded.Edit, R.string.rename) { renaming = m.page }
                 IconAction(Icons.Rounded.Delete, R.string.delete) { model.removeBookmark(m) }
             }
         }
     }
-    renaming?.let { m ->
+    marks.firstOrNull { it.page == renaming }?.let { m ->
         PromptDialog(stringResource(R.string.rename), m.title, { renaming = null }) {
             model.renameBookmark(m, it.trim())
             renaming = null

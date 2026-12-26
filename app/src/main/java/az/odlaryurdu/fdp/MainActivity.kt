@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -51,6 +52,8 @@ import az.odlaryurdu.fdp.ui.SlidesScreen
 import az.odlaryurdu.fdp.ui.UpdateDialog
 import az.odlaryurdu.fdp.ui.WordScreen
 import az.odlaryurdu.fdp.ui.sideInsetsPadding
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     private val app: AppModel by viewModels()
@@ -70,7 +73,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         smoothDisplay()
         // After a rotation the document is still open; the intent must not open it again.
-        app.begin(comesBack = savedInstanceState != null)
+        app.begin(comesBack = savedInstanceState != null, scanning = savedInstanceState?.getBoolean(SCANNING) == true)
         if (savedInstanceState == null) handle(intent)
         // Started with a document, FDP shows that at once and not its list first, unless it takes too long.
         val patience = SystemClock.uptimeMillis() + 900
@@ -78,7 +81,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }
-                LaunchedEffect(Unit) { for (m in app.messages) snackbar.showSnackbar(getString(m.text, *m.args)) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        val m = snapshotFlow { app.told.firstOrNull() }.filterNotNull().first()
+                        snackbar.showSnackbar(getString(m.text, *m.args))
+                        app.told.remove(m)
+                    }
+                }
                 val scheme = MaterialTheme.colorScheme
                 // Also seen beside the content in landscape, where it continues the bars.
                 val background = if (app.screen == Screen.READER || app.screen == Screen.WORD || app.screen == Screen.SLIDES || app.screen == Screen.SCAN) scheme.surfaceContainer else scheme.surface
@@ -111,6 +120,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SCANNING, app.screen == Screen.SCAN)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -149,6 +163,10 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations) app.updates.inFront = false
         if (!isChangingConfigurations) app.onBackground()
+    }
+
+    private companion object {
+        const val SCANNING = "scanning"
     }
 }
 

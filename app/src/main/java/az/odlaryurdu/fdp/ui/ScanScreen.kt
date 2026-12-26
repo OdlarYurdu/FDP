@@ -130,7 +130,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
     val gallery = rememberPicturePickers { uris ->
         camera = false
         scan.retaking = null
-        scan.add(uris.map { uri -> { app.files.readBytes(uri) } })
+        scan.bring(uris.map { uri -> { to -> app.files.copy(uri, to) } })
     }.first
     fun closeCamera() {
         camera = false
@@ -209,6 +209,8 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                     } else if (page != null && !arranging) {
                         fun retake() {
                             scan.retaking = page
+                            // It may be the page that was photographed last, and that is wanted now.
+                            synchronized(scan.steady) { scan.steady.forget() }
                             camera = true
                         }
                         page.flaw?.takeIf { it != Flaw.NO_PAGE }?.let { flaw ->
