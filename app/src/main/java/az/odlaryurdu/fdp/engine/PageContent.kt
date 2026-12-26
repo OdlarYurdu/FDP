@@ -325,10 +325,11 @@ internal class PageContent(page: PDFPage) {
             var at: PPoint? = null
             for ((name, all) in figure) {
                 val from = at
-                val end = all.lastOrNull() ?: from
-                val whole = if (from == null || name == "l" || name == "h") null else {
+                // At the end of a figure the pen goes back to its beginning.
+                val end = all.lastOrNull() ?: points.firstOrNull()
+                val whole = if (from == null || end == null || all.size < 2) null else {
                     // Where a corner goes over into an upright side, that side can get longer, and the corner stays round.
-                    val (upper, lower) = listOf(from to all[0], end!! to all[all.size - 2]).sortedBy { it.first.y }
+                    val (upper, lower) = listOf(from to all[0], end to all[all.size - 2]).sortedBy { it.first.y }
                     fun isUpright(side: Pair<PPoint, PPoint>) = abs(side.first.x - side.second.x) < 0.01f && abs(side.first.y - side.second.y) > 0.01f
                     if (down(upper.first) == down(lower.first)) null else if (isUpright(upper)) below else if (isUpright(lower)) above else null
                 }

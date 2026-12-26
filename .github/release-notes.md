@@ -17,6 +17,7 @@ A free reader and editor of PDF, Word and PowerPoint documents for Android 12 an
 
 - A longer word in a table no longer pushes the next cell, and the points of a list keep their distance from the text.
 - Every point of a list and every cell of a table is now a text of its own. Two of them could be taken for one.
+- What stands at the right end or in the middle of a cell, like a price, stays there when it gets longer or shorter.
 - When a cell or a paragraph gets longer, all that stands below it goes down together and in its order: the points of a list, the name under a letter, frames, and a coloured band at the end of the page.
 - The lines of a table and the frames around a text stay thin, and round corners stay round. They could turn into black bars.
 - In forms made with Word, new text stays in its cell.

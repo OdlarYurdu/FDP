@@ -115,14 +115,18 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
     private val frames: List<Frame> = pieces.filter { it.kind == PageContent.Kind.PATH && it.box.y0 <= cut && it.box.y1 > cut && !it.box.isGround }
         .mapNotNull { p -> if (p.box.isBehind) Frame(p, true) else if (p.isPlain) Frame(p, false) else null }
 
-    /** How far to the right the paragraph may reach before it meets a picture or the end of the frame it is in. */
-    fun rightLimit(right: Float): Float {
+    /**
+     * How far to the right the paragraph may reach before it meets a picture or the end of the frame it is in.
+     * @param isCell whether [right] is already the end of that frame
+     */
+    fun rightLimit(right: Float, isCell: Boolean = false): Float {
         fun PRect.isBeside() = x0 >= paragraph.right - paragraph.size * 0.1f && y0 < paragraph.baseline && y1 > paragraph.top
         val picture = obstacles.filter { it.isBeside() }.minOfOrNull { it.x0 - paragraph.size * 0.4f }
-        val drawn = pieces.filter { it.kind == PageContent.Kind.PATH && it.isPlain }.map { it.box }
-        // The cells of a table have some room on both sides of their text.
-        val frame = drawn.filter { it.isBehind && !it.isGround }.minOfOrNull { it.x1 - (paragraph.left - it.x0).coerceIn(0f, paragraph.size) }
-        val line = drawn.filter { it.width < 3f && it.height > paragraph.size && it.isBeside() }.minOfOrNull { it.x0 - paragraph.size * 0.3f }
+        if (isCell) return minOf(right, maxOf(paragraph.right, picture ?: right))
+        val drawn = pieces.filter { it.kind == PageContent.Kind.PATH }
+        // The cells of a table have some room on both sides of their text, and so have round frames.
+        val frame = drawn.map { it.box }.filter { it.isBehind && !it.isGround }.minOfOrNull { it.x1 - (paragraph.left - it.x0).coerceIn(0f, paragraph.size) }
+        val line = drawn.filter { it.isPlain }.map { it.box }.filter { it.width < 3f && it.height > paragraph.size && it.isBeside() }.minOfOrNull { it.x0 - paragraph.size * 0.3f }
         return minOf(right, maxOf(paragraph.right, listOfNotNull(picture, frame, line).minOrNull() ?: right))
     }
 
@@ -319,7 +323,7 @@ internal class Reflow(private val page: PDFPage, private val bounds: PRect, priv
         if (taller > 0f) {
             // A coloured band at the end of the page goes down with the end, and so does all that stands on it.
             val bands = groups.filter { it.isFixed && it.isDrawing }
-            for (g in groups) if (g.isFixed || bands.any { g.box.y0 >= it.box.y0 - TOUCH && g.box.isOver(it.box) }) { g.down = taller; moving += g }
+            for (g in groups) if (g.isFixed || bands.any { g.box.y0 >= it.box.y0 - TOUCH && g.box.isOver(it.box) }) { g.down = maxOf(g.down, taller); moving += g }
             // What was cut off below the page stays out of sight.
             for (p in pieces) if ((p.start?.y ?: p.box.y0) >= bounds.y1 - 1f) changes[p] = PageContent.Change(taller)
             // What lies behind the whole page gets as long as the page.

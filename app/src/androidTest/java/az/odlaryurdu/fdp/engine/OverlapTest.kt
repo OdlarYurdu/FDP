@@ -499,6 +499,64 @@ class OverlapTest {
         }
     }
 
+    /** A price in a cell stays at its right end and as large as it is, and what is in the middle stays there. */
+    @Test fun textsKeepTheirPlaceInACell() {
+        // Helvetica: 7.90 is 23.35 wide at this size, Yes is 20.68.
+        val cells = listOf(700, 684, 668).joinToString("\n") { y -> "56 $y 200 16 re S 256 $y 80 16 re S 336 $y 80 16 re S" }
+        val s = page("$cells\n" + listOf("One" to 704, "Another" to 688, "Three" to 672).joinToString("\n") { (t, y) -> text(60, y, t) + "\nBT /F1 12 Tf 309.65 $y Td (7.90) Tj ET\nBT /F1 12 Tf 365.66 $y Td (Yes) Tj ET" })
+        fun PRect.isIn(x0: Float, x1: Float) = this.x0 > x0 && this.x1 < x1
+        for (new in listOf("17.90", "1 250.00", "9")) {
+            val line = s.text.lines(0).filter { it.rect.isIn(256f, 336f) }.sortedBy { it.rect.y0 }[1]
+            assertTrue(s.write(line, new))
+            val now = s.text.lines(0).filter { it.rect.isIn(256f, 336f) }.sortedBy { it.rect.y0 }[1]
+            assertEquals(new, now.text.trim())
+            assertEquals(new, 333f, now.rect.x1, 0.3f)
+            assertEquals(new, 12f, now.style.size, 0.05f)
+        }
+        for (new in listOf("Maybe", "No")) {
+            val line = s.text.lines(0).filter { it.rect.isIn(336f, 416f) }.sortedBy { it.rect.y0 }[1]
+            assertTrue(s.write(line, new))
+            val now = s.text.lines(0).filter { it.rect.isIn(336f, 416f) }.sortedBy { it.rect.y0 }[1]
+            assertEquals(new, now.text.trim())
+            assertEquals(new, 376f, now.rect.centerX, 0.6f)
+        }
+        // What begins at the left goes on from there.
+        assertTrue(s.write(s.lineOf("Another"), "Another one"))
+        assertEquals(60f, s.lineOf("Another one").rect.x0, 1f)
+        assertEquals(0, s.collisions())
+    }
+
+    /** How long the lines in the other cells are shows where a paragraph ends. */
+    @Test fun paragraphsOfACellStayApart() {
+        val cells = listOf(700, 640).joinToString("\n") { "50 $it 320 60 re S" }
+        val s = page("$cells\n" + text(56, 746, "A line of the first cell that goes on nearly to the other side", "and ends there.") + "\n" + text(56, 686, "The goods will be sent back at no cost to you.", "However, when no fault has been found with them it", "should be yours to pay."))
+        assertEquals("The goods will be sent back at no cost to you.", s.text.paragraph(s.lineOf("The goods")).text.trim())
+        assertEquals("However, when no fault has been found with them it should be yours to pay.", s.text.paragraph(s.lineOf("However")).text.trim())
+        assertEquals("A line of the first cell that goes on nearly to the other side and ends there.", s.text.paragraph(s.lineOf("A line")).text.trim())
+    }
+
+    /** The numbers of lines, printed after the text or before it, do not take it apart. */
+    @Test fun numbersOfLinesLeaveTheTextTogether() {
+        val rows = listOf("The first line of a text that is so long that", "there are some more of them, and in front", "of every one there is a number of its own")
+        val s = page(text(90, 700, *rows.toTypedArray()) + "\n" + rows.indices.joinToString("\n") { text(66, 700 - it * 14, "${it + 1}") })
+        assertEquals(rows.joinToString(" "), s.text.paragraph(s.lineOf("there are some")).text.trim())
+    }
+
+    /** What stands on the band at the end of the page goes down as far as the text above needs, when the page gets a little longer. */
+    @Test fun whatStandsOnTheBandMakesRoom() {
+        val filled = (0 until 34).joinToString("\n") { text(60, 790 - it * 18, "Row $it of the page") }
+        val s = page("0.8 0.9 1 rg 0 0 595 150 re f 0 g\n$filled\n" + text(60, 160, "The last paragraph above the band") + "\n" + text(60, 122, "Call us any time") + "\n" + text(60, 50, "Page one"))
+        for (n in 3..12) {
+            val target = s.text.paragraph(s.lineOf("The last paragraph"))
+            assertTrue(s.write(target, target.text.trimEnd() + " and so on, with a good many more words than there were in it before.".repeat(n)))
+            assertEquals("$n", 0, s.collisions())
+            val end = s.text.lines(0).filter { it.rect.y0 < s.lineOf("Call us").rect.y0 }.maxOf { it.rect.y1 }
+            assertTrue("$n: $end ${s.lineOf("Call us").rect}", s.lineOf("Call us").rect.y0 > end - 4f)
+            assertTrue("$n", s.lineOf("Page one").rect.y0 > s.lineOf("Call us").rect.y1)
+            s.undo()
+        }
+    }
+
     /** Two cells can stand so close to each other that their texts look like one line, with lines or with frames around them. */
     @Test fun everyCellIsATextOfItsOwn() {
         val lines = "56 700 200 0.5 re f 56 684 200 0.5 re f 56 684 0.5 16 re f 117.5 684 0.5 16 re f 256 684 0.5 16 re f"

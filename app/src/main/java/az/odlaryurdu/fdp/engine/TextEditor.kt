@@ -315,7 +315,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         if (line.isHorizontal && isCrossed(page, block, index) && !followers(page, line).isEmpty) return squeeze(page, block, mapOf(index to newText), override)
         // Bigger letters need the lines below to make room.
         if (line.isHorizontal && (override.size ?: 0f) > line.size * 1.02f) return replaceParagraph(page, listOf(line), newText, override, whole = block)
-        if (line.isHorizontal && block.size == 1 && columnOf(page, block).align == Align.RIGHT) return replaceParagraph(page, block, newText, override)
+        if (line.isHorizontal && block.size == 1 && columnOf(page, block).let { it.align == Align.RIGHT || it.isCell }) return replaceParagraph(page, block, newText, override)
         val old = line.glyphs.dropLastWhile { it.c <= 32 }
         val new = composed(newText, old)
         // Untouched letters at the start stay exactly as they are in the file.
@@ -602,7 +602,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val align = area.align
         val bodyLeft = area.left
         val firstLeft = if (from == 0 && align != Align.CENTER && align != Align.RIGHT) block.first().left else bodyLeft
-        val right = room.reflow.rightLimit(area.right)
+        val right = room.reflow.rightLimit(area.right, area.isCell)
         val oldSize = dominant(old).style.size
         val steps = block.map { it.baseline }.zipWithNext { a, b -> b - a }.sorted()
         // Lines around a formula may stand further apart than the others.
@@ -771,7 +771,8 @@ class TextEditor internal constructor(private val session: PdfSession) {
         }
     }
 
-    private class Column(val left: Float, val right: Float, val align: Align)
+    /** @property isCell whether the lines around the cell of a table say how the text stands in it */
+    private class Column(val left: Float, val right: Float, val align: Align, val isCell: Boolean = false)
 
     /** The strip a paragraph may fill when it is laid out again. */
     private fun columnOf(page: Int, block: List<Line>): Column {
@@ -785,6 +786,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
             // The cells of a table can be in the middle by chance, but they are not alone at their height.
             val alone = lines.none { it !== first && it.rect.y0 < first.baseline && it.rect.y1 > first.baseline - first.size * 0.5f }
             val centered = alone && abs((first.left + own) - (left + right)) < first.size && first.left - left > first.size * 2
+            if (!centered) cellOf(first, lines)?.let { return it }
             val beside = lines.filter { it !== first && it.right <= first.left && it.rect.y0 < first.baseline && it.rect.y1 > first.baseline - first.size * 0.5f }.maxByOrNull { it.right }
             // Numbers under each other that end together, but do not begin together. A line that comes from the column beside them can end there by chance.
             val under = lines.filter { it !== first && it.left < own && it.right > first.left && abs(it.size - first.size) < first.size * 0.06f && (beside == null || it.left > beside.left + first.size) && !isParted(first, it.left, first.left) }
@@ -799,6 +801,32 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val left = block.drop(1).minOf { it.left }
         val right = lines.filter { abs(it.left - left) < first.size }.maxOfOrNull { it.right } ?: own
         return Column(left, maxOf(own, right), align)
+    }
+
+    /** The upright lines at both sides of [line] when it stands in the cell of a table. */
+    private fun wallsOf(line: Line): Pair<PRect, PRect>? {
+        val walls = uprights.filter { it.y0 < line.baseline - line.size * 0.6f && it.y1 > line.baseline }
+        val left = walls.filter { it.x1 < line.left + line.size * 0.1f }.maxByOrNull { it.x1 } ?: return null
+        val right = walls.filter { it.x0 > line.right - line.size * 0.1f }.minByOrNull { it.x0 } ?: return null
+        return left to right
+    }
+
+    /** The strip for a text in the middle or at the right end of a cell. Null when it is somewhere else. */
+    private fun cellOf(line: Line, lines: List<Line>): Column? {
+        val size = line.size
+        val top = line.baseline - size * 0.6f
+        val (left, right) = wallsOf(line) ?: return null
+        val across = levels.filter { it.x0 < left.x1 + 1.5f && it.x1 > right.x0 - 1.5f && it.y1 > maxOf(left.y0, right.y0) - 1.5f && it.y0 < minOf(left.y1, right.y1) + 1.5f }
+        if (across.none { it.y1 < top } || across.none { it.y0 > line.baseline - size * 0.05f }) return null
+        // Not when there is something beside it, or when others in this column begin with it and end elsewhere.
+        if (lines.any { it !== line && it.right > left.x1 && it.left < right.x0 && (it.rect.y0 < line.baseline && it.rect.y1 > top || abs(it.left - line.left) < 0.5f && abs(it.right - line.right) >= 0.5f) }) return null
+        val before = line.left - left.x1
+        val behind = right.x0 - line.right
+        return when {
+            behind <= size * 1.2f && before >= maxOf(size * 1.5f, behind * 3) -> Column(minOf(line.left, left.x1 + maxOf(behind, size * 0.2f)), line.right, Align.RIGHT, isCell = true)
+            abs(before - behind) <= maxOf(1f, size * 0.1f) && behind >= size * 0.8f -> Column(left.x1 + size * 0.3f, right.x0 - size * 0.3f, Align.CENTER, isCell = true)
+            else -> null
+        }
     }
 
     // ---- Reading ------------------------------------------------------------------------------
@@ -1136,9 +1164,11 @@ class TextEditor internal constructor(private val session: PdfSession) {
         // The sign or the number of an item, which stands in front of its text, is no part of the paragraph above. Some pages have it after the text.
         val signs = HashSet<Line>()
         val items = HashSet<Line>()
-        for (sign in lines) if (sign.isHorizontal && sign.isListSign) {
-            items += lines.filter { it.left - sign.right in 0f..sign.size * 6 && abs(it.baseline - sign.baseline) < sign.size * 0.1f }.minByOrNull { it.left } ?: continue
+        for ((i, sign) in lines.withIndex()) if (sign.isHorizontal && sign.isListSign) {
+            val item = lines.filter { it.left - sign.right in 0f..sign.size * 6 && abs(it.baseline - sign.baseline) < sign.size * 0.1f }.minByOrNull { it.left } ?: continue
             signs += sign
+            // Numbers without a dot can count the lines of a text beside it, too. Those are not printed together with their line.
+            if (sign.text.any { !it.isDigit() && !it.isWhitespace() } || lines.getOrNull(i + 1) === item) items += item
         }
         for (line in lines) {
             val run = runs.lastOrNull { it[0] !in signs }
@@ -1150,7 +1180,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
                 else -> runs.add(arrayListOf(line))
             }
         }
-        return runs.flatMap(::splitAtShortLines)
+        return runs.flatMap { splitAtShortLines(it, lines) }
     }
 
     private fun continues(run: List<Line>, next: Line): Boolean {
@@ -1172,16 +1202,24 @@ class TextEditor internal constructor(private val session: PdfSession) {
     }
 
     /** A line that had room for the next word was ended on purpose, so a new paragraph starts there. */
-    private fun splitAtShortLines(run: List<Line>): List<List<Line>> {
+    private fun splitAtShortLines(run: List<Line>, all: List<Line>): List<List<Line>> {
         if (run.size < 2) return listOf(run)
         val centered = alignment(run) == Align.CENTER || alignment(run) == Align.RIGHT
-        val limit = if (centered) run.maxOf { it.right - it.left } else run.maxOf { it.right }
+        val limit = if (centered) run.maxOf { it.right - it.left } else maxOf(run.maxOf { it.right }, endOfCells(run, all))
         val result = arrayListOf(arrayListOf(run.first()))
         run.zipWithNext { line, next ->
             val used = if (centered) line.right - line.left else line.right
             if (used + next.firstWordWidth + line.size * 0.55f <= limit) result.add(arrayListOf(next)) else result.last().add(next)
         }
         return result
+    }
+
+    /** How far the texts go in the cells above and below that of [run]: all of them are equally wide. */
+    private fun endOfCells(run: List<Line>, all: List<Line>): Float {
+        val first = run.last()
+        val (left, right) = wallsOf(first) ?: return 0f
+        return all.filter { abs(it.left - first.left) < 0.5f && it.right > first.right && it.right < right.x0 && abs(it.size - first.size) < first.size * 0.06f && it.isHorizontal }
+            .filter { line -> wallsOf(line)?.let { (l, r) -> abs(l.x1 - left.x1) < 1f && abs(r.x0 - right.x0) < 1f } == true }.maxOfOrNull { it.right } ?: 0f
     }
 
     /** @property starts where each line begins in [glyphs] */
