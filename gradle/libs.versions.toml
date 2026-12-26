@@ -9,8 +9,6 @@ lifecycle = "2.11.1"
 coroutines = "1.11.0"
 icons = "1.7.8"
 mupdf = "1.28.5"
-# From 1.29 on it sends statistics to Microsoft unless it is built without them, and asks for the network.
-onnxruntime = "1.28.0"
 camera = "1.7.0"
 junit = "4.13.2"
 json = "20261213"
@@ -31,8 +29,6 @@ compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-icons = { module = "androidx.compose.material:material-icons-extended", version.ref = "icons" }
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 mupdf = { module = "com.artifex.mupdf:fitz", version.ref = "mupdf" }
-onnxruntime-desktop = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
-onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 camera-core = { module = "androidx.camera:camera-core", version.ref = "camera" }
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }

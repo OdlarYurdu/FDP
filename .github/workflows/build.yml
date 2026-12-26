@@ -24,6 +24,8 @@ jobs:
           cache-provider: basic
       - name: Unit tests, lint, release APKs
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+      # What release.yml looks at before it signs an APK.
+      - run: .github/inspect.sh "$(sed -nE 's/^ *versionName = "(.*)"$/\1/p' app/build.gradle.kts)" app/build/outputs/apk/release/*.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FDP-apk

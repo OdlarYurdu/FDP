@@ -1,6 +1,6 @@
 # Models of the scanner
 
-The six small networks in `app/src/main/assets/scan` run on the phone with [ONNX Runtime](https://onnxruntime.ai/). Nothing here is needed to build the app; these files show where the models come from and how to make them again.
+The scanner has six small networks. They are kept here in `models`, in the usual format of ONNX. The phone gets them as `app/src/main/assets/scan/*.bin`, which `engine/pack.py` makes of them (only `letters.txt` lies there as it is), and runs them with a small build of [ONNX Runtime](https://onnxruntime.ai/): see [engine](engine/README.md). Nothing here is needed to build the app; these files show where the models come from and how to make them again.
 
 | File | What it does | From |
 |---|---|---|
@@ -27,7 +27,7 @@ The six small networks in `app/src/main/assets/scan` run on the phone with [ONNX
 Pages and their "photos" are drawn by `clean/data.py`: random words with Azerbaijani letters, tables, drawings and handwriting, then folds, shadows, haze, blur, noise and JPEG. No pictures of other people are used. It needs PyTorch, OpenCV, Pillow, onnx and fonts that have Azerbaijani letters (`fc-list :lang=az`).
 
 ```bash
-cd scan/clean && T=2 W=2 LR=1.8e-3 python train.py 240 && python export.py n-14000.pt ../../app/src/main/assets/scan/print.onnx
+cd scan/clean && T=2 W=2 LR=1.8e-3 python train.py 240 && python export.py n-14000.pt ../models/print.onnx
 ```
 
 `print.onnx` is the state after 14000 of 21109 steps (four hours on four processor cores). Compared in black and white:
@@ -45,7 +45,7 @@ The state after 8000 steps leaves fewer half-tones on a leaflet with a coloured 
 `print` makes coloured boxes much darker and takes the half-tones out of photographs. `clean.onnx` is for the filters that keep them. It starts from the state that became `print.onnx` (as `start.pt`) and learns, with `TONES=1`, that everything printed stays as bright as it is, on pages with many more pictures:
 
 ```bash
-cd scan/clean && TONES=1 T=2 W=2 LR=1.5e-3 python train.py 300 && python export.py n-16000.pt ../../app/src/main/assets/scan/clean.onnx
+cd scan/clean && TONES=1 T=2 W=2 LR=1.5e-3 python train.py 300 && python export.py n-16000.pt ../models/clean.onnx
 ```
 
 Alone it takes some shadows for grey print. `print` knows paper better, so the app asks both (`Cleaner.joined`): a light grey without colour becomes white where `print` sees paper. `before` is the model of FDP 1.9, an early state of the training of `print`:
@@ -59,4 +59,4 @@ Alone it takes some shadows for grey print. `print` knows paper better, so the a
 
 `clean.onnx` is the state after 16000 of 23702 steps. The last one is no better: 16.0 % instead of 16.3 % for colours and half-tones, and 0.72 % instead of 0.70 % on real paper.
 
-What is left grey on real paper are mostly printed grey bands and the edges of sheets. Numbers do not tell everything: look at real photos in all filters before replacing one of the files.
+What is left grey on real paper are mostly printed grey bands and the edges of sheets. Numbers do not tell everything: look at real photos in all filters before replacing one of the files. What to do then for the phone is said in [engine](engine/README.md#when-a-model-changes).

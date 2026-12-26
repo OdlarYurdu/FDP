@@ -12,13 +12,25 @@ MuPDF 1.28.5 - PDF engine
   zxing-cpp and others under their own free licenses, see
   https://mupdf.com/releases
 
-ONNX Runtime 1.28.0 - runs the models of the scanner
+ONNX Runtime 1.32.0 - runs the models of the scanner
   Copyright (c) Microsoft Corporation
   MIT License (text below)
-  It includes Eigen (Mozilla Public License 2.0, source code:
-  https://gitlab.com/libeigen/eigen), Protocol Buffers and FlatBuffers by
-  Google, Abseil, XNNPACK and others under their own free licenses, see
-  https://github.com/microsoft/onnxruntime/blob/v1.28.0/ThirdPartyNotices.txt
+  https://github.com/microsoft/onnxruntime
+  Only a small part of it, not changed; how it is built into FDP: folder
+  "scan/engine" of the source code. It includes
+  - Eigen, Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/); its
+    source code: https://gitlab.com/libeigen/eigen, with the corrections
+    in the folder "cmake/patches/eigen" of ONNX Runtime
+  - under the Apache License 2.0: ONNX, Copyright (c) ONNX Project
+    Contributors; Abseil, Copyright The Abseil Authors; FlatBuffers,
+    Copyright Google Inc.; with the LLVM Exceptions also the C++ library
+    of the LLVM Project
+  - under the BSD 3-Clause License (text below): Protocol Buffers,
+    Copyright 2008 Google Inc.
+  - under the MIT License (text below): GSL, Copyright (c) 2015 Microsoft
+    Corporation; SafeInt, Copyright (c) 2018 Microsoft; utf8_range,
+    Copyright (c) 2019 Yibo Cai, Copyright 2022 Google LLC; date,
+    Copyright (c) 2015-2017 Howard Hinnant and others
 
 DocAligner (LCNet100) - finds the corners of a sheet of paper
   Copyright DocsaidLab

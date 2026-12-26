@@ -61,11 +61,19 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // Libraries bring it for phones with old Intel processors. None of them has Android 12, and the scanner has no engine for them.
+        jniLibs.excludes += "lib/x86/**"
+        // As it is in the repository, so that .github/inspect.sh can compare it.
+        jniLibs.keepDebugSymbols += "**/libscan.so"
     }
 
     testOptions.unitTests.all {
         // The tests read the models and fonts right from the sources, so they have to run again when these change.
         it.inputs.dir("src/main/assets").withPropertyName("assets").withPathSensitivity(PathSensitivity.RELATIVE)
+        // The engine of the scanner, built for Linux.
+        val engine = rootProject.file("scan/engine/linux")
+        it.inputs.dir(engine).withPropertyName("engine").withPathSensitivity(PathSensitivity.RELATIVE)
+        it.systemProperty("java.library.path", engine.path)
     }
 
     lint {
@@ -87,7 +95,6 @@ dependencies {
     implementation(libs.compose.icons)
     implementation(libs.coroutines)
     implementation(libs.mupdf)
-    implementation(libs.onnxruntime)
     implementation(libs.camera.core)
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
@@ -95,7 +102,6 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.json)
-    testImplementation(libs.onnxruntime.desktop)
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.runner)

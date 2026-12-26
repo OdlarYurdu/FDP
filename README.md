@@ -127,7 +127,7 @@ Testlər:
 | `word` | Word və slayd redaktorlarının ekrana, Word sənədinin və təqdimatın PDF-ə bağlanması |
 | `web` | Şəbəkədən ayrılmış veb səhifə (Word və düstur redaktoru bunun üzərindədir) |
 | `reader` | Açıq sənədin vəziyyəti, səhifə düzülüşü, çəkim, səsli oxu, skan olunan səhifələr |
-| `scan` | Skanın modelləri: künclər, düzləndirmə, təmizləmə, mətn. Android-dən asılı deyil; modellərin mənbəyi [scan/README.md](scan/README.md)-də |
+| `scan` | Skanın modelləri: künclər, düzləndirmə, təmizləmə, mətn. Android-dən asılı deyil; modellərin mənbəyi [scan/README.md](scan/README.md)-də, onları işlədən kiçik kitabxana isə [scan/engine](scan/engine/README.md)-dədir |
 | `data` | Ayarlar, son fayllar, faylların oxunub-yazılması |
 | `ui` | Jetpack Compose ekranları |
 
