@@ -535,6 +535,17 @@ class OverlapTest {
         assertEquals("A line of the first cell that goes on nearly to the other side and ends there.", s.text.paragraph(s.lineOf("A line")).text.trim())
     }
 
+    /** A text beside a picture stays one text on a page with a frame around it, and in a cell. */
+    @Test fun textBesideAPictureStaysTogether() {
+        val beside = listOf("This text stands beside a picture", "and is as wide as that lets it be,", "so all of its lines end long before", "the others do, as they have to.")
+        val wide = listOf("This one has all the width of the page for itself, and its lines go on to the end of it, as", "those of most texts do.")
+        val picture = "0.5 g 300 560 200 100 re f 0 g"
+        val framed = page("20 20 555 802 re S $picture\n" + text(40, 640, *beside.toTypedArray()) + "\n" + text(40, 500, *wide.toTypedArray()))
+        assertEquals(beside.joinToString(" "), framed.text.paragraph(framed.lineOf("and is as wide")).text.trim())
+        val cells = page("20 540 555 130 re S 20 440 555 100 re S $picture\n" + text(40, 640, *beside.toTypedArray()) + "\n" + text(40, 500, *wide.toTypedArray()))
+        assertEquals(beside.joinToString(" "), cells.text.paragraph(cells.lineOf("and is as wide")).text.trim())
+    }
+
     /** The numbers of lines, printed after the text or before it, do not take it apart. */
     @Test fun numbersOfLinesLeaveTheTextTogether() {
         val rows = listOf("The first line of a text that is so long that", "there are some more of them, and in front", "of every one there is a number of its own")

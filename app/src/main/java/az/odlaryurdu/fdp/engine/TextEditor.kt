@@ -823,7 +823,7 @@ class TextEditor internal constructor(private val session: PdfSession) {
         val before = line.left - left.x1
         val behind = right.x0 - line.right
         return when {
-            behind <= size * 1.2f && before >= maxOf(size * 1.5f, behind * 3) -> Column(minOf(line.left, left.x1 + maxOf(behind, size * 0.2f)), line.right, Align.RIGHT, isCell = true)
+            behind <= size && before >= maxOf(size * 1.5f, behind * 3) -> Column(minOf(line.left, left.x1 + maxOf(behind, size * 0.2f)), line.right, Align.RIGHT, isCell = true)
             abs(before - behind) <= maxOf(1f, size * 0.1f) && behind >= size * 0.8f -> Column(left.x1 + size * 0.3f, right.x0 - size * 0.3f, Align.CENTER, isCell = true)
             else -> null
         }
@@ -1205,21 +1205,28 @@ class TextEditor internal constructor(private val session: PdfSession) {
     private fun splitAtShortLines(run: List<Line>, all: List<Line>): List<List<Line>> {
         if (run.size < 2) return listOf(run)
         val centered = alignment(run) == Align.CENTER || alignment(run) == Align.RIGHT
-        val limit = if (centered) run.maxOf { it.right - it.left } else maxOf(run.maxOf { it.right }, endOfCells(run, all))
-        val result = arrayListOf(arrayListOf(run.first()))
-        run.zipWithNext { line, next ->
-            val used = if (centered) line.right - line.left else line.right
-            if (used + next.firstWordWidth + line.size * 0.55f <= limit) result.add(arrayListOf(next)) else result.last().add(next)
+        val own = if (centered) run.maxOf { it.right - it.left } else run.maxOf { it.right }
+        /** Which lines had room for the word that begins the next one, when there is as much as up to [limit]. */
+        fun short(limit: Float) = run.zipWithNext { line, next -> (if (centered) line.right - line.left else line.right) + next.firstWordWidth + line.size * 0.55f <= limit }
+        var ends = short(own)
+        if (!centered) short(maxOf(own, endOfCells(run, all))).let { wide ->
+            // When all of them had, and look like one text for themselves, there is something else beside them.
+            if (run.size < 3 || !wide.all { it } || ends.any { it }) ends = wide
         }
+        val result = arrayListOf(arrayListOf(run.first()))
+        ends.forEachIndexed { i, isEnd -> if (isEnd) result.add(arrayListOf(run[i + 1])) else result.last().add(run[i + 1]) }
         return result
     }
 
-    /** How far the texts go in the cells above and below that of [run]: all of them are equally wide. */
+    /** How far the texts go in the cells above and below that of [run]: all of them are equally wide. Nothing when it is in no cell. */
     private fun endOfCells(run: List<Line>, all: List<Line>): Float {
-        val first = run.last()
+        val first = run.first()
         val (left, right) = wallsOf(first) ?: return 0f
-        return all.filter { abs(it.left - first.left) < 0.5f && it.right > first.right && it.right < right.x0 && abs(it.size - first.size) < first.size * 0.06f && it.isHorizontal }
-            .filter { line -> wallsOf(line)?.let { (l, r) -> abs(l.x1 - left.x1) < 1f && abs(r.x0 - right.x0) < 1f } == true }.maxOfOrNull { it.right } ?: 0f
+        val across = levels.filter { it.x0 < left.x1 + 1.5f && it.x1 > right.x0 - 1.5f }
+        val top = across.filter { it.y1 < first.baseline - first.size * 0.6f }.maxOfOrNull { it.y1 } ?: return 0f
+        val end = across.filter { it.y0 > run.last().baseline - first.size * 0.05f }.minOfOrNull { it.y0 } ?: return 0f
+        return all.filter { (it.baseline < top || it.baseline > end) && abs(it.left - first.left) < 0.5f && it.right < right.x0 && abs(it.size - first.size) < first.size * 0.06f && it.isHorizontal }
+            .sortedByDescending { it.right }.firstOrNull { line -> wallsOf(line)?.let { (l, r) -> abs(l.x1 - left.x1) < 1f && abs(r.x0 - right.x0) < 1f } == true }?.right ?: 0f
     }
 
     /** @property starts where each line begins in [glyphs] */
