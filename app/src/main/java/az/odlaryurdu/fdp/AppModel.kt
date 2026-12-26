@@ -49,6 +49,8 @@ import az.odlaryurdu.fdp.reader.ScannedPage
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.workAhead
 import az.odlaryurdu.fdp.scan.onPage
+import az.odlaryurdu.fdp.ui.forgetPictures
+import az.odlaryurdu.fdp.ui.forgetThumbnails
 import az.odlaryurdu.fdp.word.OpenEditor
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.SlidesModel
@@ -808,6 +810,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- Recovery -----------------------------------------------------------------------------
+
+    /** Android needs memory. What FDP can make again goes, so that the app itself need not be ended. */
+    fun spareMemory() {
+        readers.forEach { it.renderer.spare() }
+        forgetThumbnails()
+        forgetPictures()
+        scope.launch(Engine.dispatcher) { PdfSession.spareMemory() }
+    }
 
     /** Called when the app leaves the screen; from then on the system may end it at any time. */
     fun onBackground() {

@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -865,7 +866,12 @@ class UiTest {
         assertEquals(AppModel.MOST_OPEN, onMain { app.readers.size })
         assertTrue(onMain { first in app.readers && other in app.readers && app.readers.none { it.title.startsWith("Əlavə 1") } })
         shot("05-many-documents")
+        // When memory is short, only the page on the screen stays.
+        onMain { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).first().onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) }
+        assertTrue(onMain { app.readers.all { it === app.reader || it.renderer.base.isEmpty() } })
+        assertTrue(onMain { model.renderer.base.isNotEmpty() })
         onMain { app.switchTo(first) }
+        until("the first document again") { first.renderer.base[first.currentPage] != null }
         click(By.descStartsWith(s(R.string.close_document, name)))
         find(By.text(s(R.string.unsaved_title)))
         tap(R.string.discard)
@@ -1946,6 +1952,29 @@ class UiTest {
         device.pressBack()
         assertTrue("back only ends the selection", device.wait(Until.gone(By.text(s(R.string.selected_n, 2))), TIMEOUT))
         assertEquals(2, onMain { app.library.entries.size })
+    }
+
+    /** The name of a file and what its sender says about it prove nothing. FDP looks at the file itself, and goes on when it is something else. */
+    @Test fun filesThatAreNotWhatTheySayAreHarmless() {
+        start(Intent(Intent.ACTION_MAIN))
+        fun file(name: String, bytes: ByteArray) = File(target.cacheDir, name).apply { writeBytes(bytes) }
+        val whole = demoFile("teqdimat.pptx").readBytes()
+        val web = "<html><script>location='https://example.com'</script><img src='../shared_prefs/settings.xml'><p>Web page</p></html>".toByteArray()
+        for ((n, sent) in listOf(
+            Triple("page.pdf", web, "application/pdf"),
+            Triple("text.docx", "Only a text".toByteArray(), DOCX_TYPE),
+            Triple("half.pptx", whole.copyOf(whole.size / 2), "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+            Triple("empty.pdf", ByteArray(0), "application/pdf"),
+            Triple("cut.pdf", demoFile("formula.pdf").readBytes().copyOf(700), "application/pdf"),
+        ).withIndex()) {
+            val uri = store(file(sent.first, sent.second), sent.first, sent.third)
+            onMain { app.open(uri) }
+            until("an end of ${sent.first}", SLOW) { !app.opening && app.reader?.phase != ReaderModel.Phase.Loading }
+            println("wrong file $n: ${onMain { app.reader?.title }}")
+        }
+        val good = store(demoFile("formula.pdf"), "Düzgün.pdf", "application/pdf")
+        onMain { app.open(good) }
+        until("a good document", SLOW) { app.reader?.let { it.title.startsWith("Düzgün") && it.phase == ReaderModel.Phase.Ready } == true }
     }
 
     /** Libraries bring permissions along that FDP has no use for. */

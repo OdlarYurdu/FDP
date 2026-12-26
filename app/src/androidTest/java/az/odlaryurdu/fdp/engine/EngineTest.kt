@@ -101,6 +101,20 @@ class EngineTest {
 
     // ---- Reading ------------------------------------------------------------------------------
 
+    /** Giving memory back must not harm a document that is open, or one with changes. */
+    @Test fun goesOnAfterItsMemoryIsGivenBack() {
+        val s = session(textPdf(listOf("First line", "Second line"), listOf("Next page")))
+        s.annotations.addInk(0, listOf(listOf(PPoint(20f, 300f), PPoint(90f, 340f))), AnnotStyle(0xFF0000))
+        val before = s.pixels(0)
+        PdfSession.spareMemory()
+        assertTrue(before.contentEquals(s.pixels(0)))
+        assertEquals(1, s.annotations.list(0).size)
+        PdfSession.spareMemory()
+        s.undo()
+        assertEquals(0, s.annotations.list(0).size)
+        assertTrue("Next page" in s.plainText(1))
+    }
+
     @Test fun readsPagesTextAndSearch() {
         val s = session(textPdf(listOf("Salam dunya", "Second line"), listOf("Page two salam")))
         assertEquals(2, s.pageCount)

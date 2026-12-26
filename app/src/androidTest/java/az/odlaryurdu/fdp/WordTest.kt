@@ -8,6 +8,8 @@ import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.reader.Engine
+import az.odlaryurdu.fdp.web.OfflinePage
+import az.odlaryurdu.fdp.word.SlidesPage
 import az.odlaryurdu.fdp.word.WordPage
 import az.odlaryurdu.fdp.word.WordPasswordException
 import az.odlaryurdu.fdp.word.WordToPdf
@@ -29,6 +31,7 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URL
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -166,6 +169,85 @@ class WordTest {
             }
             assertEquals(0, visits.get())
         }
+    }
+
+    /**
+     * Whatever is written in a document is text: as a web page, none of it may become a script, a frame or a link that runs
+     * something. Here every text and many properties of a document are such an attempt.
+     */
+    @Test fun aDocumentCannotRunScripts() {
+        for (name in listOf("hesabat.docx", "teqdimat.pptx")) {
+            val attack = attacked(asset(name), File(context.cacheDir, "attack-$name"))
+            val events = CopyOnWriteArrayList<String>()
+            val laidOut = CompletableDeferred<Unit>()
+            val listen = { event: String, value: Any? ->
+                events += event
+                if (event == "print") laidOut.complete(Unit)
+                if (event == "error" || event == "gone") laidOut.completeExceptionally(AssertionError("$name: $event: $value"))
+            }
+            lateinit var view: WebView
+            instrumentation.runOnMainSync {
+                view = if (name.endsWith(".docx")) WordPage(context, attack, printing = true, author = "", on = listen) else SlidesPage(context, attack, on = listen)
+                view.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
+                view.layout(0, 0, 1200, 1600)
+            }
+            fun ask(script: String): String = runBlocking {
+                val answer = CompletableDeferred<String>()
+                withContext(Dispatchers.Main) { view.evaluateJavascript(script) { answer.complete(it) } }
+                withTimeout(30_000) { answer.await() }
+            }
+            runBlocking { withTimeout(120_000) { laidOut.await() } }
+            assertEquals("$name: the attack is not in the document", "true", ask("document.body.textContent.includes('onerror')"))
+            val found = ask(
+                """(() => { const bad = []; const look = (root) => root.querySelectorAll('*').forEach((e) => {
+                    for (const a of e.attributes) if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) bad.push(e.tagName + ' ' + a.name);
+                    if (/^(iframe|object|embed)${'$'}/i.test(e.tagName) || /^script${'$'}/i.test(e.tagName) && !e.src) bad.push(e.tagName);
+                    if (e.shadowRoot) look(e.shadowRoot) }); look(document); return bad.join() })()""",
+            )
+            assertEquals(name, "\"\"", found)
+            // Neither the files of the phone nor the private ones of the app are to be had, however they are asked for.
+            ask(
+                """Promise.all(['file:///system/etc/hosts', 'content://settings/system', 'https://example.com/', '/..%2fshared_prefs%2fsettings.xml', '/fonts/..%2f..%2fshared_prefs%2fsettings.xml',
+                    '/fonts/%2e%2e%2f%2e%2e%2flibrary.json', '//word.invalid/%2fdata%2fsystem%2fpackages.xml'].map((u) => fetch(u).then((r) => r.ok && u, () => false))).then((all) => { window.got = 'done ' + all.filter(Boolean).join() }); 0""",
+            )
+            Thread.sleep(2000)
+            assertEquals(name, "\"done \"", ask("window.got"))
+            // Even if one of them got through, the page itself would not run it.
+            ask("""(() => { const d = document.createElement('div'); d.innerHTML = '<img src=x onerror="app.on(\'hit\', null)">'; document.body.append(d) })()""")
+            Thread.sleep(2000)
+            assertFalse("$name ran a script", "hit" in events)
+            instrumentation.runOnMainSync { (view as OfflinePage).close() }
+        }
+    }
+
+    /** A copy of a document in which texts and properties try to leave their place in the page. */
+    private fun attacked(from: File, to: File): File {
+        val tries = listOf(
+            "<img src=x onerror=\"app.on('hit', null)\">", "\"><img src=x onerror=app.on('hit',null)>", "'><svg onload=app.on('hit',null)>",
+            "</style><script>app.on('hit', null)</script><b title=onerror>", "\" onfocus=\"app.on('hit', null)\" autofocus x=\"onerror",
+            "</text></svg><iframe srcdoc=\"<script>parent.app.on('hit', null)</script>\" onerror=1>",
+        )
+        var n = 0
+        fun next() = tries[n++ % tries.size].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+        val texts = Regex("""(<(?:w:t|a:t|m:t|w:instrText|dc:title|dc:creator)(?: [^>]*)?>)([^<]*[^<\s][^<]*)(?=</)""")
+        val properties = Regex(""" (descr|title|name|typeface|tooltip|w:author|w:ascii|w:hAnsi|w:anchor|w:tooltip|w:color|w:fill)="[^"]*"""")
+        val parts = Regex("""word/(document|styles|numbering|header\d*|footer\d*|footnotes|comments|fontTable)\.xml|ppt/(slides|slideLayouts|slideMasters|theme)/[^/]*\.xml|docProps/core\.xml""")
+        ZipFile(from).use { zip ->
+            ZipOutputStream(to.outputStream()).use { out ->
+                for (entry in zip.entries()) {
+                    var bytes = zip.getInputStream(entry).readBytes()
+                    if (parts.matches(entry.name)) bytes = bytes.decodeToString()
+                        .replace(texts) { it.groupValues[1] + next() }
+                        .replace(properties) { " ${it.groupValues[1]}=\"${next()}\"" }
+                        .encodeToByteArray()
+                    if (entry.name.endsWith(".rels")) bytes = bytes.decodeToString().replace(Regex("Target=\"https?:[^\"]*\""), "Target=\"javascript:app.on('hit',null)\"").encodeToByteArray()
+                    out.putNextEntry(ZipEntry(entry.name))
+                    out.write(bytes)
+                }
+            }
+        }
+        assertTrue(n > 20)
+        return to
     }
 
     /** res/xml/network.xml: no other address is trusted, whatever part of the app tries it. */

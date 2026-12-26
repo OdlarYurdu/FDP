@@ -170,6 +170,14 @@ class PageRenderer(
         scope.launch(Engine.dispatcher) { scratch = null }
     }
 
+    /** The phone is short of memory. Only the pages on the screen stay; [refresh] brings back the rest. */
+    fun spare() {
+        val visible = plan.visible.mapTo(HashSet()) { it.page }
+        base.keys.filter { it !in visible }.forEach(base::remove)
+        thumbs.evictAll()
+        scope.launch(Engine.dispatcher) { scratch = null }
+    }
+
     suspend fun thumbnail(page: Int, width: Int, oled: Boolean = isOled()): ImageBitmap? {
         thumbs[thumbKey(page, oled)]?.let { return it }
         val request = ThumbRequest(page, width, oled, CompletableDeferred())

@@ -44,7 +44,7 @@ internal class Traces(private val pdf: PDFDocument, private val page: PDFObject)
     /** Call after the page was blacked out. */
     fun erase() {
         // Small pictures of the page and what the program that made it keeps for itself still show everything.
-        for (key in listOf("Thumb", "PieceInfo", "AF")) page.delete(key)
+        for (key in listOf("Thumb", "PieceInfo", "AF", "Metadata")) page.delete(key)
         root.get("AcroForm").takeIf { !it.get("XFA").isNull }?.delete("XFA")
         val left = annotations().map { it.asIndirect() }.toSet()
         links.filter { it.isIndirect && it.asIndirect() !in left }.forEach(::forget)

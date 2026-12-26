@@ -292,6 +292,38 @@ class RedactionTest {
         assertEquals(before, contents())
     }
 
+    @Test fun theTitleAndTheKeywordsForgetBlackedOutWords() {
+        val body = "BT /F1 12 Tf 72 700 Td (A letter from Ali Aliyev to us) Tj 0 -40 Td (Works in Baku) Tj ET"
+        fun document(about: String) = session(written(listOf(
+            "<</Type/Catalog/Pages 2 0 R/Metadata 6 0 R>>",
+            "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 595 842]/Resources<</Font<</F1 5 0 R>>>>>>",
+            "<</Type/Page/Parent 2 0 R/Contents 4 0 R>>",
+            "<</Length ${body.length}>>\nstream\n$body\nendstream",
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            "<</Type/Metadata/Subtype/XML/Length ${about.length}>>\nstream\n$about\nendstream",
+        )))
+        fun PdfSession.blackOut(word: String) {
+            annotations.addShape(0, AnnotKind.REDACT, search(0, word, SearchOptions()).first().quads.first().bounds, AnnotStyle())
+            assertEquals(1, annotations.applyRedactions())
+        }
+        val told = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><dc:title a='1'>Ali&#x20;Aliyev</dc:title></x:xmpmeta>"
+        val s = document(told)
+        s.setInfo("Training: letter from Ali  Aliyev", "Aliyev", "Baku", "work, ali aliyev; Alis")
+        val before = s.info().let { listOf(it.title, it.author, it.subject, it.keywords) }
+        s.blackOut("Ali Aliyev")
+        fun about(s: PdfSession) = s.info().let { listOf(it.title, it.author, it.subject, it.keywords) }
+        assertEquals(listOf("Training: letter from …", "…", "Baku", "work,…; Alis").map { it.replace(" ", "") }, about(s).map { it.replace(" ", "") })
+        checkNowhere(s, "Aliyev")
+        s.undo()
+        assertEquals(before, about(s))
+        // A short word is no reason to change longer ones, or what is told about the document elsewhere.
+        val other = document(told)
+        other.setInfo("Training in Baku", "", "", "")
+        other.blackOut("in")
+        assertEquals("Training … Baku", other.info().title)
+        assertTrue(other.pdf!!.trailer.get("Root").get("Metadata").isStream)
+    }
+
     /** What MuPDF loses when it writes the operators of a page anew. */
     @Test fun aChangedWordLeavesTheLookOfThePage() {
         val s = page(

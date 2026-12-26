@@ -273,6 +273,9 @@ private fun PictureCell(at: Int, p: PickedPicture, on: Boolean, modifier: Modifi
 
 /** Small pictures that have been shown. A few at a time are read, so that scrolling through hundreds stays smooth. */
 private val small = LruCache<Uri, Result<ImageBitmap>>(150)
+
+internal fun forgetPictures() = small.evictAll()
+
 private val thumbs = Dispatchers.IO.limitedParallelism(3)
 
 private fun thumbnail(source: ImageDecoder.Source): ImageBitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->

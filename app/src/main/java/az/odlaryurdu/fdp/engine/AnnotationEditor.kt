@@ -503,6 +503,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             places.map { r -> letters.filter { r.contains(it.quad.toPQuad().bounds.let { q -> PPoint(q.centerX, q.centerY) }) }.text() }.filter { it.length > 1 }.map { it to letters.text() }
         }
         if (words.isEmpty()) return
+        forgetAbout(words.mapTo(LinkedHashSet()) { it.first }, pdf)
         fun plain(text: String) = text.filterNot { it.isWhitespace() }
         for (a in page.annotations.orEmpty()) if (a.type != PDFAnnotation.TYPE_REDACT && !a.contents.isNullOrBlank() && a.bounds.toPRect().let { r -> places.any(r::intersects) }) {
             val said = plain(a.contents)
@@ -533,6 +534,31 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         } finally {
             all.destroy()
         }
+    }
+
+    /** The title, the author and the keywords of the document can have the words that are [gone], too. Here only whole words count: "in" is no reason to change "Training". */
+    private fun forgetAbout(gone: Set<String>, pdf: PDFDocument) {
+        val told = gone.map { word ->
+            Regex("(?<![\\p{L}\\p{N}])" + word.map { Regex.escape(it.toString()) }.joinToString("\\s*") + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+        }
+        fun without(text: String) = told.fold(text) { left, word -> left.replace(word, LEFT_OUT) }.split(PARTS).joinToString("") { part ->
+            // What was blacked out can also be more than what is told here.
+            val plain = part.filterNot { it.isWhitespace() }
+            if (plain.length > 3 && gone.any { it.contains(plain, ignoreCase = true) }) LEFT_OUT else part
+        }
+        val info = pdf.trailer.get("Info")
+        if (info.isDictionary) for (key in info.keys()) {
+            val text = info.get(key).takeIf { it.isString }?.asString() ?: continue
+            val left = without(text)
+            if (left != text) info.put(key, pdf.newString(left))
+        }
+        // The same once more, as XML. Nobody needs it to read the document.
+        val root = pdf.trailer.get("Root")
+        val xml = root.get("Metadata").takeIf { it.isStream } ?: return
+        val text = runCatching { xml.readStream().let { String(it, if (it.size > 1 && it[1] == 0.toByte()) Charsets.UTF_16LE else if (it.isNotEmpty() && it[0] == 0.toByte()) Charsets.UTF_16BE else Charsets.UTF_8) } }.getOrDefault("")
+        val values = text.replace(TAGS) { tag -> VALUES.findAll(tag.value).joinToString("\n", "\n", "\n") { it.groupValues[2] } }
+            .replace(ENTITIES) { e -> e.groupValues[1].let { n -> NAMED[n] ?: (if (n.startsWith("#x")) n.drop(2).toIntOrNull(16) else n.drop(1).toIntOrNull())?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) } } ?: e.value }
+        if (values.lines().any { it.isNotBlank() && !it.startsWith("http") && without(it) != it }) root.delete("Metadata")
     }
 
     /**
@@ -705,6 +731,12 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         private val PRINTED = setOf(AnnotKind.STAMP, AnnotKind.INK, AnnotKind.FREE_TEXT, AnnotKind.OTHER)
         /** Stands for blacked out words in the table of contents. */
         private const val LEFT_OUT = "…"
+        /** Between keywords. */
+        private val PARTS = Regex("(?=[,;])|(?<=[,;])")
+        private val TAGS = Regex("<[^>]*>")
+        private val VALUES = Regex("=\\s*([\"'])(.*?)\\1")
+        private val ENTITIES = Regex("&(#x?[0-9a-fA-F]+|[a-z]+);")
+        private val NAMED = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'")
         private const val MOST_TITLES = 10_000
         private const val MOST_DEPTH = 20
         private const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY

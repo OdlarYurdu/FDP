@@ -476,6 +476,9 @@ class PdfSession private constructor(
         /** Loads the engine, which takes a moment the first time. */
         fun warmUp() = Context.init()
 
+        /** Gives up the fonts and pictures that the engine keeps for the next page. It reads them again when it needs them. */
+        fun spareMemory() = Context.emptyStore()
+
         /** @throws PasswordRequiredException when the password is missing or wrong. */
         fun open(file: File, password: String? = null, fonts: FontProvider): PdfSession {
             val doc = Document.openDocument(file.path)

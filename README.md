@@ -50,7 +50,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Səhifələr: yerini dəyişmək, döndərmək, silmək, surətini çıxarmaq, boş səhifə, şəkil və başqa PDF əlavə etmək, ayrı fayla çıxarmaq
 - Birləşdirmək (PDF, Word, PowerPoint və şəkillər bir PDF-də), səhifələrə və ya fəsillərə görə bölmək, faylı kiçiltmək
 - Formalar, əllə çəkilmiş imza, şəkil yerləşdirmək; onları istənilən səhifəyə sürüşdürmək
-- Məzmunu həqiqətən silən gizlətmə (redaksiya): qaranın altındakı mətn, şəkil, forma və əl yazısı fayldan çıxır, mündəricatdakı və ekran oxuyucuları üçün saxlanan surətləri də
+- Məzmunu həqiqətən silən gizlətmə (redaksiya): qaranın altındakı mətn, şəkil, forma və əl yazısı fayldan çıxır, mündəricatdakı, sənədin başlığındakı, açar sözlərindəki və ekran oxuyucuları üçün saxlanan surətləri də
 - AES-256 parol, sənəd xüsusiyyətləri, geri al / təkrarla
 
 **Skan və mətn tanıma** (hamısı telefonun özündə, internetsiz)

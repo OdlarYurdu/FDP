@@ -326,6 +326,8 @@ private fun Welcome() = Column(Modifier.fillMaxWidth().padding(top = 72.dp, star
 /** First pages that have been shown, so that they are there at once when the list comes back. */
 private val shownThumbs = LruCache<String, ImageBitmap>(40)
 
+internal fun forgetThumbnails() = shownThumbs.evictAll()
+
 @Composable
 fun Thumbnail(app: AppModel, e: LibraryEntry, modifier: Modifier) {
     val shown = "${e.uri} ${e.openedAt}"

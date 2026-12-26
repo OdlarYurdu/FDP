@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -157,6 +158,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.updates.inFront = true
+        // What was given up in the background is needed again.
+        app.reader?.renderer?.refresh()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Merely leaving the screen is no reason: the user may be back in a moment.
+        if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && level >= LITTLE_MEMORY) app.spareMemory()
     }
 
     override fun onResume() {
@@ -177,6 +186,9 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val SCANNING = "scanning"
+
+        /** TRIM_MEMORY_RUNNING_LOW: from here on Android begins to end apps. Since Android 14 only apps in the background are told. */
+        const val LITTLE_MEMORY = 10
     }
 }
 
