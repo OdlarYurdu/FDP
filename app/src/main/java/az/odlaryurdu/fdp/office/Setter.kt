@@ -34,6 +34,7 @@ internal class Setter(val pen: Pen, private val tabs: Float, val formats: Number
 
     private fun letters(l: RunLook) = Letters(l.size * (if (l.raised != 0) SMALL else 1f), l.bold, l.italic, l.colour, l.font, gap = l.gap)
     private val widths = HashMap<Pair<String, Letters>, Float>()
+    fun width(text: String, l: RunLook) = width(text, letters(l))
     private fun width(text: String, l: Letters): Float = widths.getOrPut(text to l) { if (widths.size > 20_000) widths.clear(); pen.width(text, l) }
     private fun depth(l: RunLook) = DEPTH.getValue(l.font) * l.size * Pen.PX
     private fun rise(l: RunLook) = l.high * l.size * Pen.PX - depth(l)

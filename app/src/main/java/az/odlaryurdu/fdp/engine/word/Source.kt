@@ -85,4 +85,6 @@ class SourcePage(
     val ground: (PRect) -> Picture? = { null },
     /** Only for a slide: draws it without its text, but with the text in the first areas and without the tables in the second. */
     val backdrop: ((List<PRect>, List<PRect>) -> Picture?)? = null,
+    /** The page was made of a presentation, where words in shapes are text like any other. */
+    val fromSlides: Boolean = false,
 )

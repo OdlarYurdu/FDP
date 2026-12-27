@@ -51,8 +51,8 @@ internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: 
         private val main = files.links(zip, "").values.firstOrNull { it.type.endsWith("/officeDocument") }?.path ?: "ppt/presentation.xml"
         private val links = files.links(zip, main)
         private val tree = whole(main) ?: throw IOException("No presentation")
-        private val wide = tree.child("sldSz")?.float("cx")?.toDouble() ?: 9_144_000.0
-        private val high = tree.child("sldSz")?.float("cy")?.toDouble() ?: 6_858_000.0
+        private val wide = tree.child("sldSz")?.let { it.float("cx")?.toDouble() ?: throw IOException("Bad size of slides") } ?: 9_144_000.0
+        private val high = tree.child("sldSz")?.let { it.float("cy")?.toDouble() ?: throw IOException("Bad size of slides") } ?: 6_858_000.0
         private val width = (wide / Inks.EMU).toFloat()
         private val height = (high / Inks.EMU).toFloat()
         private val order = tree.child("sldIdLst")?.all("sldId").orEmpty().mapNotNull { links[it["id"]]?.path ?: links[it.values.lastOrNull { v -> v in links }]?.path }

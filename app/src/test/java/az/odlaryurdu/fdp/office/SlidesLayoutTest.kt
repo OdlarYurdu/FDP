@@ -22,7 +22,7 @@ class SlidesLayoutTest {
     private fun pen(to: StringBuilder = StringBuilder()) = SvgPen(to, "a", HashSet(), { t, l -> t.length * (l.size * Pen.PX * 0.5f + l.gap) })
 
     /** Slides of 960 × 540 pixels with one layout and one master. */
-    private fun pptx(vararg slides: String, layout: String = "", master: String = "", styles: String = "", more: String = ""): File {
+    private fun pptx(vararg slides: String, layout: String = "", master: String = "", styles: String = "", more: String = "", size: String = "9144000"): File {
         val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         val names = """xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="$rel""""
         fun links(vararg all: Pair<String, String>) = "<Relationships>" + all.joinToString("") { (id, to) -> """<Relationship Id="$id" Type="$rel/${to.substringAfterLast('/').trimEnd { it.isDigit() }}" Target="$to.xml"/>""" } +
@@ -31,7 +31,7 @@ class SlidesLayoutTest {
         return folder.newFile().also { f ->
             ZipOutputStream(f.outputStream()).use { zip ->
                 fun add(name: String, text: String) { zip.putNextEntry(ZipEntry(name)); zip.write(text.encodeToByteArray()); zip.closeEntry() }
-                add("ppt/presentation.xml", """<p:presentation $names><p:sldIdLst>${slides.indices.joinToString("") { """<p:sldId id="${256 + it}" r:id="s$it"/>""" }}</p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/>$more</p:presentation>""")
+                add("ppt/presentation.xml", """<p:presentation $names><p:sldIdLst>${slides.indices.joinToString("") { """<p:sldId id="${256 + it}" r:id="s$it"/>""" }}</p:sldIdLst><p:sldSz cx="$size" cy="5143500"/>$more</p:presentation>""")
                 add("ppt/_rels/presentation.xml.rels", links(*slides.indices.map { "s$it" to "slides/slide${it + 1}" }.toTypedArray(), "m" to "slideMasters/slideMaster1"))
                 add("ppt/slideMasters/slideMaster1.xml", sheet("sldMaster", master, "<p:txStyles>$styles</p:txStyles>"))
                 add("ppt/slideMasters/_rels/slideMaster1.xml.rels", links("l" to "../slideLayouts/slideLayout1"))
@@ -101,6 +101,12 @@ class SlidesLayoutTest {
         assertEquals(listOf("1.One", "a)Two", "b)Three", "2.Four", "I.Five"), text(pages(pptx(shape(all, listOf(0, 0, 600, 400)))).single()))
     }
 
+    /** A sign that is wider than its place must not push the words away. */
+    @Test fun wideSignsFit() {
+        val page = pages(pptx(shape(p("Text", """<a:pPr marL="95250" indent="-95250"><a:buChar char="##"/></a:pPr>""")))).single()
+        assertEquals(106f, page.first { it.first == "Text" }.second, 0.1f)
+    }
+
     @Test fun laysTablesOut() {
         fun cell(text: String, more: String = "") = """<a:tc $more><a:txBody><a:bodyPr/>${p(text)}</a:txBody><a:tcPr marL="0" marR="0" marT="0" marB="0"/></a:tc>"""
         val table = """<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="t"/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="381000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="914400"/><a:gridCol w="914400"/></a:tblGrid>
@@ -146,6 +152,7 @@ class SlidesLayoutTest {
             }
         }
         assertThrows(IOException::class.java) { SlidesLayout(file, pen()) }
+        assertThrows(IOException::class.java) { SlidesLayout(pptx(shape(p("a")), size = "1e999"), pen()) }
     }
 
     @Test(timeout = 120_000) fun damagedPresentationsAreHarmless() {

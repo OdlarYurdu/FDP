@@ -155,7 +155,7 @@ internal object PageReader {
         fun Grid.filled() = cells.count { c -> val b = PRect(xs[c.column], ys[c.row], xs[c.column + c.columns], ys[c.row + c.rows]); all.any { b.contains(it.box.centerX, it.box.centerY) } }
         // Most cells of a table have text. Between the lines of a chart there is hardly any.
         val real = grids.filter { it.cells.size > 3 && it.filled() * 3 > it.cells.size && !Rules.isChart(it, found, page) }
-        val charts = grids.filter { it.cells.size > 3 && it !in real }.map { it.box } + axes(found, all) + drawings(page, all).filter { d -> isDiagram(d, all) && real.none { it.box.intersects(d) } }
+        val charts = grids.filter { it.cells.size > 3 && it !in real }.map { it.box } + axes(found, all) + (if (page.fromSlides) emptyList() else drawings(page, all).filter { d -> isDiagram(d, all) && real.none { it.box.intersects(d) } })
         // Words of charts, formulas and text that is turned to the side stay in the picture.
         val formulas = FormulaFinder.displays(printed, found, emptyList(), emptyList(), ::segments)
         val keep = merge(charts.map { withLabels(it, all) }) + (formulas.items.map { it.box } + formulas.pictures).map { it.inset(-3f) } + page.turned.map { it.inset(-1f) }

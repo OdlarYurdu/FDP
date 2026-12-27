@@ -82,7 +82,11 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
         letters.color = l.colour ?: Styles.BLACK
     }
 
-    override fun width(text: String, letters: Letters): Float { set(letters); return this.letters.measureText(text) }
+    override fun width(text: String, letters: Letters): Float {
+        set(letters)
+        // What measures text as a whole rounds up, which leaves gaps where words of two kinds meet.
+        return this.letters.getRunAdvance(text, 0, text.length, 0, text.length, false, text.length)
+    }
 
     override fun write(text: String, x: Float, y: Float, letters: Letters, turn: Float) {
         set(letters)

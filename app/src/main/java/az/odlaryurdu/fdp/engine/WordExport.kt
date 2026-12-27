@@ -79,6 +79,7 @@ class WordExport(private val folder: File, private val slides: Boolean = false) 
                 page.links.orEmpty().mapNotNull { l -> l.uri?.takeIf { l.isExternal }?.let { SourceLink(l.bounds.toPRect(), it) } },
                 walker.turned, scanned = walker.hidden > walker.shown, photos = { photos(page) }, render = { render(page, it) }, picture = { render(page, it) { to -> SlideDevice(to, 1f, emptyList(), emptyList()) } }, ground = { box -> draw(page, box, min(1f, sqrt(MAX_PIXELS / max(1f, box.width * box.height))), { GroundDevice(it, box.width * box.height * 0.3f) }, ::encode) },
                 backdrop = if (lines.size < MOST_LINES && (slides || isSlide(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0) && walker.hidden <= walker.shown)) { keep, tables -> backdrop(page, keep, tables) } else null,
+                fromSlides = slides,
             )
             letters += walker.lines.sumOf { l -> l.count { it.c > 32 } }
             pages += PageReader.read(source)

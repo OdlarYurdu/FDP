@@ -160,6 +160,9 @@ internal class SlideWords(private val setter: Setter, private val inks: Inks, pr
             "buAutoNum" -> numbered((b.int("startAt") ?: 1).coerceIn(1, 32_767) + counts[depth]++, b["type"].orEmpty())
             else -> "•"
         }
+        // The signs of another font can be wider than those that were meant, and would push the words away.
+        val room = -l.para.first - 1.5f
+        if (b.name == "buChar" && room > 0) setter.width(text, look).let { w -> if (w > room) look = look.copy(size = look.size * (room / w).coerceAtLeast(0.5f)) }
         // The first line stands as far to the left as the sign, and its words where the others are.
         return Para.Label(text, look, if (l.para.first < 0) 't' else 'n', Side.LEFT)
     }
