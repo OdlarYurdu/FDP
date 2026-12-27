@@ -214,7 +214,7 @@ fun HomeScreen(app: AppModel) {
             }
         },
         floatingActionButton = {
-            if (!selecting) ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, null) }, open, expanded = atTop)
+            if (!selecting) ExtendedFloatingActionButton({ Text(stringResource(R.string.open_file)) }, { Icon(Icons.Rounded.FolderOpen, stringResource(R.string.open_file)) }, open, expanded = atTop)
         },
     ) { padding ->
         val whole: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }

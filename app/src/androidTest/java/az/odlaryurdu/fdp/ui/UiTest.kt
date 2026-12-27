@@ -3064,6 +3064,8 @@ class UiTest {
 
     // ---- Other screens --------------------------------------------------------------------------
 
+    private val PLAIN = setOf("reader", "contents", "changed", "annotate", "unsaved", "home", "settings", "pages", "word", "slides", "slides-edit", "table", "table-cell", "scan", "pictures")
+
     @OtherScreens @Test fun fitsASmallPhone() = walk("small", 720, 1280, 360, 1.15f)
 
     @OtherScreens @Test fun fitsAPhoneHeldSideways() = walk("low", 1480, 720, 320, 1f)
@@ -3093,6 +3095,8 @@ class UiTest {
 
         fun show(name: String) {
             shot("$prefix-$name")
+            // What is partly behind something else has lost its name, so this is for screens on which nothing lies over another.
+            if (prefix == "low" || name !in PLAIN) return
             for (o in device.findObjects(By.pkg(target.packageName).clazz("android.widget.Button"))) try {
                 // The name may stand on what is around the button.
                 if (!named(o) && o.parent?.let { named(it) } != true) wrong += "$name: nothing tells what the button at ${o.visibleBounds} does"

@@ -9,6 +9,7 @@ All screens were looked at again, also on a small phone, on one held sideways, w
 - Changing the text of a page works on small phones and held sideways too: the page stays in sight and no button is squeezed.
 - The names of buttons are no longer cut off: their letters get a little smaller instead.
 - The button that places a signature has its own row, and Word pages stand in the middle of a tablet.
+- Screen readers now say the names of the button that opens a file and of the page number.
 - A changed document has more room for its name at the top.
 - Sliders stay still under the finger while their number changes.
 - Word styles of lists have a name in your language.

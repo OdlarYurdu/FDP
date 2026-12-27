@@ -133,6 +133,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -380,7 +381,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 // What is found must not be behind the keyboard either.
                 if (searching) Spacer(Modifier.align(Alignment.BottomCenter).covering(model.viewport).imePadding().fillMaxWidth().height(1.dp))
                 androidx.compose.animation.AnimatedVisibility(showChrome && !typing, Modifier.align(Alignment.BottomCenter), slideInVertically(BAR_MOVE) { it } + fadeIn(), slideOutVertically(BAR_MOVE) { it } + fadeOut()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // On a small phone the panel for text may need all the height there is, but not the place of the clock.
+                    Column(Modifier.statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                         SpeechBar(app.speech, model)
                         Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = if (model.textEdit != null && LocalConfiguration.current.screenHeightDp < 480) 800.dp else 560.dp)) {
                             val edit = model.textEdit
@@ -663,7 +665,7 @@ private fun RowScope.BarButton(icon: ImageVector, label: Int, enabled: Boolean =
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, Modifier.size(22.dp), tint)
-        Label(label, tint, MaterialTheme.typography.labelSmall, Modifier.padding(top = 2.dp))
+        Label(label, tint, MaterialTheme.typography.labelSmall, Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp))
     }
 }
 
@@ -688,6 +690,7 @@ private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: Mar
     if (model.pageCount < 2 || !vp.isReady) return
     val density = LocalDensity.current
     val name = stringResource(R.string.go_to)
+    val page = stringResource(R.string.page_of, model.currentPage + 1, model.pageCount)
     val track = with(density) { vp.height - (BAR_HEIGHT * 2 + tabs + 130.dp).toPx() }
     if (track <= 0) return
     AnimatedVisibility(visible, Modifier.align(Alignment.TopEnd), fadeIn(), fadeOut()) {
@@ -700,6 +703,7 @@ private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: Mar
                     place.track = track
                 }
                 .semantics(mergeDescendants = true) {
+                    contentDescription = page
                     role = Role.Button
                     onClick(name) { onClick(); true }
                 }

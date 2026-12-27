@@ -225,6 +225,8 @@ private data class WholeWords(private val largest: TextUnit) : TextAutoSize {
         fun fits(size: TextUnit): Boolean {
             val r = performLayout(constraints, text, size)
             if (r.hasVisualOverflow || r.isLineEllipsized(r.lineCount - 1)) return false
+            // Drawn, a line may be a little wider than it was measured.
+            if ((0 until r.lineCount).any { r.getLineRight(it) - r.getLineLeft(it) > constraints.maxWidth - 2.dp.toPx() }) return false
             return (0 until r.lineCount - 1).all { val end = r.getLineEnd(it); end !in 1 until text.length || !text[end - 1].isLetter() || !text[end].isLetter() }
         }
         return (20 downTo 13).map { largest * (it / 20f) }.firstOrNull(::fits) ?: largest * 0.6f
