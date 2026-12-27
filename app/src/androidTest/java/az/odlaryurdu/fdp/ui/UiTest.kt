@@ -1803,6 +1803,11 @@ class UiTest {
         assertTrue(onMain { model.isTable && !model.isDirty && grid.frozenRows == 1 && grid.frozenColumns == 2 })
         assertEquals(3, device.findObjects(By.res("sheet-tab")).size)
         shot("52-xlsx")
+        // To be there is not enough: the drawing of the table must not cover the bar above it.
+        val name = find(By.text("Balıqlar.xlsx")).visibleBounds
+        val screen = instrumentation.uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false)
+        val colours = (name.left until name.right step 2).map { screen.getPixel(it, name.centerY()) }.toSet()
+        assertTrue("Nothing is seen of the name", colours.size > 3)
 
         // One cell, with how it is computed, and its note.
         tapCell("B3")
@@ -1810,21 +1815,21 @@ class UiTest {
         find(By.text("B3"))
         shot("52-cell")
         // Several, by a finger that rests and then goes on.
-        val from = cell("C5")
-        val to = cell("E12")
+        val from = cell("A5")
+        val to = cell("C12")
         assertTrue(device.swipe(arrayOf(from, from, from, to), 60))
-        until("several cells") { grid.area?.run { top == 4 && left == 2 && bottom >= 10 && right >= 3 } == true }
+        until("several cells") { grid.area?.toString() == "A5:C12" }
         find(By.text(s(R.string.table_sum)))
         shot("52-range")
         // A whole column by its letter.
-        val head = cell("E2").let { Point(it.x, find(By.res("table")).visibleBounds.top + onMain { grid.headHeight / 2 }.toInt()) }
+        val head = cell("A2").let { Point(it.x, find(By.res("table")).visibleBounds.top + onMain { grid.headHeight / 2 }.toInt()) }
         device.click(head.x, head.y)
-        until("a column") { grid.choice?.kind == Choice.Kind.COLUMNS && grid.area?.left == 4 }
+        until("a column") { grid.choice?.kind == Choice.Kind.COLUMNS && grid.area?.left == 0 }
         find(By.text(s(R.string.table_average)))
         shot("52-column")
-        val width = onMain { grid.columns.size(4) }
+        val width = onMain { grid.columns.size(0) }
         press(R.string.table_fit)
-        until("another width") { grid.columns.size(4) != width }
+        until("another width") { grid.columns.size(0) != width }
 
         // Moving and growing.
         val middle = find(By.res("table")).visibleBounds
@@ -1840,9 +1845,14 @@ class UiTest {
         find(By.res("search-text")).text = "nərə"
         until("found") { model.table!!.run { !state.running && count > 3 && hit != null } }
         shot("52-search")
-        device.pressBack()
+        // The first one may only put the keyboard away.
+        for (i in 1..3) {
+            device.pressBack()
+            val end = SystemClock.uptimeMillis() + 3000
+            while (onMain { model.table!!.count } != 0 && SystemClock.uptimeMillis() < end) Thread.sleep(100)
+            if (onMain { model.table!!.count } == 0) break
+        }
         until("the end of the search") { model.table!!.count == 0 }
-        if (device.hasObject(By.res("search-text"))) device.pressBack()
 
         // Another sheet, with joined cells and lines.
         click(By.res("sheet-tab").hasDescendant(By.text("Hesabat")))
@@ -2408,14 +2418,18 @@ class UiTest {
                 """{"name":"FDP-99.0.0-universal.apk","size":${apk.length()},"browser_download_url":"$here/apk"}]}"""
             thread(isDaemon = true) {
                 while (true) runCatching {
-                    server.accept().use { s ->
-                        val path = s.getInputStream().bufferedReader().readLine()
+                    val connection = server.accept()
+                    // One that says nothing must not keep the others waiting.
+                    thread(isDaemon = true) { runCatching { connection.use { s ->
+                        val asks = s.getInputStream().bufferedReader()
+                        val path = asks.readLine()
+                        while (!asks.readLine().isNullOrEmpty()) Unit
                         val out = s.getOutputStream()
                         val length = if ("/apk" in path) apk.length() else json.toByteArray().size.toLong()
                         out.write("HTTP/1.1 200 OK\r\nContent-Length: $length\r\nConnection: close\r\n\r\n".toByteArray())
                         if ("/apk" in path) apk.inputStream().use { it.copyTo(out) } else out.write(json.toByteArray())
                         out.flush()
-                    }
+                    } } }
                 }.onFailure { if (server.isClosed) return@thread }
             }
             start(Intent(Intent.ACTION_MAIN))

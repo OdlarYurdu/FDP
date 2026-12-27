@@ -41,6 +41,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -109,7 +110,8 @@ fun BoxScope.Grid(v: SheetView, painter: GridPainter, hits: Set<Long>, hit: Long
     val chosen = a?.let { "$it: " + v.text(v.sheet.cell(it.top, it.left), it.top, it.left) } ?: v.sheet.name
     val ways = listOf(stringResource(R.string.cell_below) to (1 to 0), stringResource(R.string.cell_above) to (-1 to 0), stringResource(R.string.cell_right) to (0 to 1), stringResource(R.string.cell_left) to (0 to -1))
     Canvas(
-        Modifier.fillMaxSize().testTag("table").onSizeChanged { v.resize(it.width.toFloat(), it.height.toFloat()) }
+        // Without this the paper would be drawn over the bar above, too.
+        Modifier.fillMaxSize().clipToBounds().testTag("table").onSizeChanged { v.resize(it.width.toFloat(), it.height.toFloat()) }
             .semantics {
                 contentDescription = chosen
                 liveRegion = LiveRegionMode.Polite

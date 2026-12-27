@@ -13,6 +13,7 @@ data class Choice(val row: Int, val column: Int, val toRow: Int = row, val toCol
 }
 
 /** What adding up the chosen cells comes to. */
+/** @property format how these numbers are written in the sheet, or [NumberFormats.GENERAL] when they are not all of one kind */
 class Totals(val filled: Int, val numbers: Int, val sum: Double, val least: Double, val most: Double, val format: String)
 
 /** Where one is in a sheet. Places in the sheet are in pixels of which 96 make an inch, those on the screen in its own. */
@@ -189,7 +190,8 @@ class SheetView(val sheet: Sheet, val formats: NumberFormats, val density: Float
                 sum = next
                 least = minOf(least, v)
                 most = maxOf(most, v)
-                if (format == null) format = sheet.look(cell, r, c).format
+                val own = sheet.look(cell, r, c).format
+                if (format == null) format = own else if (format != own) format = NumberFormats.GENERAL
             }
         }
         return Totals(filled, numbers, sum, least, most, format ?: NumberFormats.GENERAL)

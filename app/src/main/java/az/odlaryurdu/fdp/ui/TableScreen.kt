@@ -332,19 +332,17 @@ private fun RangeCard(v: SheetView, area: Area, onGo: () -> Unit, onCopyText: (S
         Row(Modifier.weight(1f).testTag("totals").horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             val t = totals
             if (t != null) {
-                fun shown(value: Double, exact: Boolean = false): String {
-                    // An average of whole numbers is seldom one, and a sum of dates is no date.
-                    val format = if (exact || !v.formats.isDate(t.format)) t.format else NumberFormats.GENERAL
-                    return v.formats.show(value, format).text.trim()
-                }
-                if (t.numbers > 0) {
+                fun shown(value: Double) =
+                    if (t.format == NumberFormats.GENERAL) v.formats.show(value, "#,##0.####").text.trimEnd('.', ',') else v.formats.show(value, t.format).text.trim()
+                // Days cannot be added up.
+                if (t.numbers > 0 && !v.formats.isDate(t.format)) {
                     Total(R.string.table_sum, shown(t.sum), scheme.primary, onCopyText)
                     Total(R.string.table_average, average(v, t), scheme.onSurface, onCopyText)
                 }
                 Total(R.string.table_count, v.formats.show(t.filled.toDouble(), "#,##0").text, scheme.onSurface, onCopyText)
                 if (t.numbers > 0) {
-                    Total(R.string.table_least, shown(t.least, true), scheme.onSurface, onCopyText)
-                    Total(R.string.table_most, shown(t.most, true), scheme.onSurface, onCopyText)
+                    Total(R.string.table_least, shown(t.least), scheme.onSurface, onCopyText)
+                    Total(R.string.table_most, shown(t.most), scheme.onSurface, onCopyText)
                 }
             }
         }
@@ -355,7 +353,7 @@ private fun RangeCard(v: SheetView, area: Area, onGo: () -> Unit, onCopyText: (S
 
 private fun average(v: SheetView, t: Totals): String {
     val value = t.sum / t.numbers
-    if (v.formats.isDate(t.format) || t.format == NumberFormats.GENERAL) return v.formats.show(value, "#,##0.##").text.trimEnd('.', ',')
+    if (t.format == NumberFormats.GENERAL) return v.formats.show(value, "#,##0.##").text.trimEnd('.', ',')
     // A format without places would hide what an average is asked for.
     return v.formats.show(value, if ('.' in t.format || '%' in t.format) t.format else "#,##0.##").text.trim().trimEnd('.', ',')
 }
