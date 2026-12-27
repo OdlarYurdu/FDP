@@ -1716,6 +1716,61 @@ class UiTest {
         assertTrue(shared.readBytes().contentEquals(demoFile("teqdimat.pptx").readBytes()))
     }
 
+    private fun written(name: String, text: String) = File(target.cacheDir, name).apply { writeText(text) }
+
+    /** Laid out on pages like a PDF, while the file itself stays what it was. */
+    @Test fun readsTextAndMarkdown() {
+        val md = written("qeyd.md", "# Xəzər dənizi\n\nBurada **nərə** və *kütüm* yaşayır, [sayt](https://example.com/x).\n\n| Növ | Çəki |\n|---|--:|\n| Nərə | 25 |\n\n- [x] Nümunə\n- [ ] Hesabat\n\n```\nkod  {}\n```\n")
+        open(md, "Qeyd.md", "text/markdown")
+        shot("51-markdown")
+        assertTrue(onMain { model.title.startsWith("Qeyd") && model.title.endsWith(".md") && model.isText && model.pageCount == 1 })
+        val text = runBlocking { model.plainText(0) }
+        assertTrue(text, "Xəzər dənizi" in text && "nərə" in text && "**" !in text && "|" !in text)
+        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        assertTrue(shared.name.endsWith(".md") && shared.readText() == md.readText())
+        // What is changed is the PDF, and it says so.
+        note("Yoxla")
+        until("marked") { model.isDirty }
+        assertTrue(runBlocking(Dispatchers.Main) { model.sharedCopy() }!!.name.endsWith(".pdf"))
+        assertFalse(onMain { model.canSaveInPlace() })
+
+        val long = (1..400).joinToString("\n") { "Sətir $it: çay axır, göl durur." }
+        open(written("uzun.txt", long), "Uzun.txt", "text/plain")
+        shot("51-text")
+        assertTrue(onMain { model.title.endsWith(".txt") && model.pageCount in 6..14 })
+        val all = runBlocking { (0 until model.pageCount).map { model.plainText(it) }.joinToString("\n") }
+        for (n in listOf(1, 57, 199, 400)) assertTrue("$n", "Sətir $n: çay axır, göl durur." in all)
+    }
+
+    @Test fun readsTablesOfText() {
+        val rows = (1..90).joinToString("\n") { "Nərə $it;Acipenser gueldenstaedtii;\"Kür; Mingəçevir\";${it * 3},5;Qeyd nömrə $it" }
+        open(written("cedvel.csv", "Növ;Latınca;Bölgə;Çəki;Qeyd\n$rows\n"), "Cədvəl.csv", "text/csv")
+        shot("51-table")
+        assertTrue(onMain { model.pageCount in 2..6 })
+        val last = runBlocking { model.plainText(model.pageCount - 1) }
+        assertTrue(last, "Latınca" in last && "Kür; Mingəçevir" in last && "270,5" in last && "Qeyd nömrə 90" in last)
+    }
+
+    /** A page from anywhere can neither run anything, nor call home, nor go elsewhere, nor see files. */
+    @Test fun webPagesAreCutOff() {
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            thread(isDaemon = true) { while (!server.isClosed) runCatching { server.accept().use { calls.incrementAndGet() } } }
+            val here = "http://127.0.0.1:${server.localPort}"
+            val html = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=$here/r"><link rel="stylesheet" href="$here/c.css">
+                <style>@import "$here/i.css"; h1 { color: #2f5bb7 } body { background: url($here/b.png) }</style><script src="$here/s.js"></script></head>
+                <body onload="document.body.textContent='SKRIPT'"><h1>Göllər</h1><p>Göygöl və Maralgöl</p><img src="$here/p.png"><iframe src="file:///system/etc/hosts"></iframe><iframe src="$here/f"></iframe>
+                <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40'%3E%3Crect width='80' height='40' fill='green'/%3E%3C/svg%3E">
+                <script>document.body.append("SKRIPT")</script></body></html>"""
+            open(written("sehife.html", html), "Səhifə.html", "text/html")
+            shot("51-web")
+            val text = runBlocking { model.plainText(0) }
+            assertTrue(text, "Göllər" in text && "Göygöl və Maralgöl" in text && "SKRIPT" !in text && "localhost" !in text)
+            Thread.sleep(500)
+            assertEquals(0, calls.get())
+        }
+    }
+
     /** What PowerPoint wrote before 2007 is read like any other presentation. Its text goes to a new file when it is changed. */
     @Test fun readsOldPresentations() {
         val old = demoFile("teqdimat.ppt")

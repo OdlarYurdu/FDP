@@ -128,7 +128,7 @@ import kotlinx.coroutines.withContext
 /** File types the app opens. All but PDF and Word are for reading only. */
 val OPEN_TYPES = arrayOf(
     "application/pdf", DOCX_TYPE, OLD_WORD_TYPE, *SLIDES_TYPES.values.toTypedArray(), OLD_SLIDES_TYPE, "application/epub+zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/oxps",
-    "application/vnd.ms-xpsdocument", "application/x-fictionbook+xml", "application/x-mobipocket-ebook", "application/octet-stream",
+    "application/vnd.ms-xpsdocument", "application/x-fictionbook+xml", "application/x-mobipocket-ebook", "text/*", "application/xhtml+xml", "application/octet-stream",
 )
 
 /** Lets the user choose a file on the phone or in a cloud, which then opens. */

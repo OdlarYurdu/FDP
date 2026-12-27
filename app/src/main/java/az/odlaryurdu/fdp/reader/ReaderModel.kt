@@ -58,6 +58,7 @@ import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.web.FormulaDraft
+import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.word.OLD_SLIDES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -200,6 +201,8 @@ class ReaderModel(
         private set
     /** Presentations are for reading: there is no editor for them, only for the PDF that shows them. */
     val isSlides get() = fromSlides && word != null
+    /** Text, Markdown, a table or a web page: read as the PDF that shows it, and edited as that. */
+    val isText get() = word != null && Names.extension(title) in TextPages.TYPES
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
 

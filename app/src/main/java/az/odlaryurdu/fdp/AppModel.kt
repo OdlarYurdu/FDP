@@ -29,6 +29,8 @@ import az.odlaryurdu.fdp.engine.PageEditor
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.word.WordPasswordException
+import az.odlaryurdu.fdp.text.TextPages
+import az.odlaryurdu.fdp.web.TextToPdf
 import kotlinx.coroutines.CancellationException
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Picture
@@ -227,6 +229,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val isOldSlides = !isWord && withContext(Dispatchers.IO) { OldSlides.isOldSlides(work) }
                 val isSlides = isOldSlides || !isWord && withContext(Dispatchers.IO) { WordFile.isSlides(work) }
                 val isOldWord = !isWord && !isSlides && withContext(Dispatchers.IO) { OldWord.isOldWord(work) }
+                val text = if (isWord || isSlides || isOldWord) null else withContext(Dispatchers.IO) { TextPages.kindOf(work, opened.title) }
                 when {
                     isWord || isSlides || isOldWord -> {
                         val pdf = files.newWorkFile("x.pdf")
@@ -245,6 +248,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             throw e
                         }
                         if (later()) { office.delete(); pdf.delete() } else show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
+                    }
+                    text != null -> {
+                        val pdf = files.newWorkFile("x.pdf")
+                        try {
+                            val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
+                            if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
+                                TextToPdf.convert(getApplication(), work, text, pdf)
+                                withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+                            }
+                        } catch (e: Throwable) {
+                            work.delete()
+                            pdf.delete()
+                            throw e
+                        }
+                        if (later()) pdf.delete() else show(opened.uri, opened.title, pdf, unsaved = false, word = work)
                     }
                     // Only the editor can ask for the password of a Word document.
                     withContext(Dispatchers.IO) { WordFile.isEncrypted(work, opened.title) } -> {
@@ -429,7 +447,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      */
     fun editWord(first: (then: () -> Unit) -> Unit = { it() }) {
         val doc = reader ?: return
-        val source = doc.word?.takeUnless { doc.isSlides } ?: return
+        val source = doc.word?.takeUnless { doc.isSlides || doc.isText } ?: return
         if (isComing(doc)) return
         // A document of the old Word was only read: what is written goes to a new one.
         val isOld = Names.extension(doc.title) == "doc"
@@ -683,6 +701,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { files.copy(entry.uri.toUri(), file) }
         val isOldSlides = withContext(Dispatchers.IO) { OldSlides.isOldSlides(file) }
         if (isOldSlides || withContext(Dispatchers.IO) { OldWord.isOldWord(file) }) file = fromOld(file, isOldSlides).also(used::add)
+        withContext(Dispatchers.IO) { TextPages.kindOf(file, entry.title) }?.let { kind ->
+            return files.newWorkFile("x.pdf").also(used::add).also { TextToPdf.convert(getApplication(), file, kind, it) }
+        }
         val isWord = withContext(Dispatchers.IO) { WordFile.isWord(file) }
         if (!isWord && !withContext(Dispatchers.IO) { WordFile.isSlides(file) }) {
             if (withContext(Dispatchers.IO) { WordFile.isCompound(file) }) throw WordPasswordException()

@@ -3,10 +3,12 @@ A free reader and editor of PDF, Word and PowerPoint documents for Android 12 an
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-- Presentations of PowerPoint 97 to 2003 (.ppt, .pps) open like all others: with their design, pictures, tables and charts. You can search them, have them read aloud, turn them into Word or PDF, and merge them.
-- Their text can be changed as well. The old file stays as it is, and what you write goes to a new PPTX.
-- Selecting text with a finger no longer waits for a page that is still being drawn. It also works when you press again at once, when the finger slips a little, and right beside the handles of an earlier selection.
-- Old drawings (WMF and EMF) in presentations and Word documents no longer have black areas where they should be transparent.
+- Text (.txt), Markdown (.md), web pages (.html) and tables (.csv, .tsv) open on pages like a PDF. You can search them, have them read aloud, mark and note things, merge them, and turn them into PDF or Word. The file itself stays as it is.
+- Tables get paper as wide as they need, and their head is repeated on every page.
+- Web pages open without scripts and without the network, so they cannot tell anybody that you read them.
+- Some shapes in old presentations that LibreOffice had saved were missing. Now a plain shape stands in their place.
+
+New in 2.4.0: presentations of PowerPoint 97 to 2003 (.ppt) open and can be changed, and selecting text with a finger no longer waits.
 
 New in 2.3.3: reading aloud shows the sentence and the word on the page and speaks more calmly.
 

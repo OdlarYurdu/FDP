@@ -60,6 +60,14 @@
                 <data android:mimeType="application/oxps" />
                 <data android:mimeType="application/vnd.ms-xpsdocument" />
                 <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/tab-separated-values" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -72,6 +80,11 @@
                 <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroenabled.12" />
                 <data android:mimeType="application/vnd.ms-powerpoint.slideshow.macroenabled.12" />
                 <data android:mimeType="application/vnd.ms-powerpoint" />
+                <!-- Not text/plain: whoever shares words from anywhere would be offered FDP for them. -->
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/tab-separated-values" />
             </intent-filter>
             <!-- A gallery can send any number of pictures at once. -->
             <intent-filter>

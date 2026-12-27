@@ -428,6 +428,9 @@ internal class OldSlidesWriter(private val deck: OldDeck) {
             points.size == 4 && v + 0x8000 in formulas.indices -> formulas[v + 0x8000].coerceIn(-1e8, 1e8).roundToInt()
             else -> v
         }
+        // LibreOffice writes some ready forms with all points in one place. Then the plain form at least shows where it is.
+        val start = points.pair(0).let { number(it.first) to number(it.second) }
+        if ((1 until points.count).all { n -> points.pair(n).let { number(it.first) to number(it.second) } == start }) return null
         val path = StringBuilder()
         var next = 0
         fun point(): String {

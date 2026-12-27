@@ -7,7 +7,7 @@ import java.util.zip.ZipFile
 
 /** Names of documents that come from other apps: some come without an extension, and some say nothing at all. */
 object Names {
-    private val KNOWN = setOf("pdf", "docx", "docm", "dotx", "dotm", "pptx", "ppsx", "pptm", "ppsm", "potx", "potm", "odt", "odp", "ods", "rtf", "csv", "xlsm", "epub", "cbz", "xps", "oxps", "fb2", "mobi", "txt", "html", "xhtml", "svg", "png", "jpg", "jpeg", "tif", "tiff", "doc", "ppt", "pps", "pot", "xlsx", "xls")
+    private val KNOWN = setOf("pdf", "docx", "docm", "dotx", "dotm", "pptx", "ppsx", "pptm", "ppsm", "potx", "potm", "odt", "odp", "ods", "rtf", "csv", "xlsm", "epub", "cbz", "xps", "oxps", "fb2", "mobi", "txt", "md", "markdown", "html", "htm", "xhtml", "tsv", "svg", "png", "jpg", "jpeg", "tif", "tiff", "doc", "ppt", "pps", "pot", "xlsx", "xls")
 
     /** Not to be seen, or turning letters around so that a name pretends to have another extension. */
     private val UNSEEN = Regex("""[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]""")

@@ -149,6 +149,7 @@ import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.web.FormulaDraft
+import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.OLD_SLIDES
 import az.odlaryurdu.fdp.word.OLD_SLIDES_TYPE
@@ -373,7 +374,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                         annotating = true
                                         model.choose(Tool.HIGHLIGHT)
                                     },
-                                    onEditText = { if (model.word != null && !model.isSlides) editSettled() else overlay = Overlay.EDIT },
+                                    onEditText = { if (model.word != null && !model.isSlides && !model.isText) editSettled() else overlay = Overlay.EDIT },
                                     onTools = { overlay = Overlay.TOOLS },
                                 )
                                 else -> ModeHint(tool, ::endModes)
@@ -606,7 +607,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
                 if (model.isPdf) item(if (model.word != null) R.string.word_save_pdf else R.string.save_as, Icons.Rounded.SaveAs) { onMenu(FileAction.SAVE_AS) }
                 item(R.string.share, Icons.Rounded.Share) { onMenu(FileAction.SHARE) }
                 if (model.isPdf) item(R.string.print, Icons.Rounded.Print) { onMenu(FileAction.PRINT) }
-                if (model.word == null || model.isSlides) item(R.string.export_word, Icons.Rounded.Description, model.canCopy) { onMenu(FileAction.WORD) }
+                if (model.word == null || model.isSlides || model.isText) item(R.string.export_word, Icons.Rounded.Description, model.canCopy) { onMenu(FileAction.WORD) }
                 item(R.string.export_text, Icons.AutoMirrored.Rounded.Notes, model.canCopy) { onMenu(FileAction.TEXT) }
                 item(R.string.export_image, Icons.Rounded.Image, model.canCopy) { onMenu(FileAction.IMAGE) }
                 HorizontalDivider()
@@ -734,7 +735,7 @@ fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "docx" -> DOCX_TYPE
     "doc" -> OLD_WORD_TYPE
     in OLD_SLIDES -> OLD_SLIDES_TYPE
-    else -> SLIDES_TYPES[name.substringAfterLast('.').lowercase()] ?: "*/*"
+    else -> name.substringAfterLast('.').lowercase().let { SLIDES_TYPES[it] ?: TextPages.TYPES[it] } ?: "*/*"
 }
 
 /** Links to other places, such as files or commands of other apps, are not followed: a document may come from anyone. */

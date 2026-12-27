@@ -19,6 +19,7 @@ import az.odlaryurdu.fdp.reader.PickedPicture
 import az.odlaryurdu.fdp.engine.word.old.OldSlides
 import az.odlaryurdu.fdp.engine.word.old.OldWord
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.word.OLD_SLIDES_TYPE
 import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
@@ -99,7 +100,11 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         "application/oxps" -> "oxps"
         "application/vnd.ms-xpsdocument" -> "xps"
         "application/x-fictionbook+xml" -> "fb2"
+        "text/x-markdown" -> "md"
+        "text/comma-separated-values" -> "csv"
         else -> SLIDES_TYPES.entries.firstOrNull { it.value.equals(type, ignoreCase = true) }?.key
+            ?: TextPages.TYPES.entries.firstOrNull { it.value == type }?.key
+            ?: "txt".takeIf { type?.startsWith("text/") == true }
     }
 
     /** Gives a document in the app's own folder another name, or one like it when that is taken. Null when it cannot be done. Blocking. */

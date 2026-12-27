@@ -36,6 +36,8 @@ class OldSlidesTest {
         assertFalse("ppt/slides/slide7.xml" in after)
         val slides = (1..6).map { after.getValue("ppt/slides/slide$it.xml").decodeToString() }
         for (part in listOf(""" b="1"""", """ i="1"""", """ u="sng"""", """typeface="Times New Roman"""", "<a:buChar ", "<p:grpSp>", "<p:pic>", "<a:custGeom>")) assertTrue(part, slides.any { part in it })
+        // A form of which all points are in one place could not be seen.
+        for (form in slides.flatMap { Regex("<a:custGeom>.*?</a:custGeom>").findAll(it).map(MatchResult::value) }) assertTrue(form, Regex("<a:pt [^>]*>").findAll(form).map { it.value }.distinct().count() > 1)
         // Everything that is named is there, and every part can be read.
         for ((name, bytes) in after) if (name.endsWith(".xml") || name.endsWith(".rels")) DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(bytes.inputStream())
         for ((name, bytes) in after) if (name.endsWith(".rels")) {
