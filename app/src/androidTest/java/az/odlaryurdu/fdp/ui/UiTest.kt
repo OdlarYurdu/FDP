@@ -3210,6 +3210,9 @@ class UiTest {
                 show("edit-look")
                 press(R.string.math_symbols)
                 show("edit-signs")
+                // At least a row of them.
+                val signs = find(By.res("symbols")).visibleBounds
+                assertTrue("the signs are out of sight: $signs", signs.height() >= 40 * density / 160)
                 onMain { model.cancelText() }
             }
             part("sheets") {

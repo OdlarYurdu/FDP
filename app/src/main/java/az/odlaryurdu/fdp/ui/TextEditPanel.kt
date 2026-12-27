@@ -117,7 +117,9 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
     val height = LocalWindowInfo.current.containerDpSize.height
     val isLow = height < 480.dp
     val typing = WindowInsets.isImeVisible
-    LaunchedEffect(typing) { if (typing && isLow) open = null }
+    // The signs need more room than the other drawers.
+    fun isInstead(d: Drawer?) = isLow || d == Drawer.SIGNS && height < 600.dp
+    LaunchedEffect(typing) { if (typing && isInstead(open)) open = null }
     Column(Modifier.fillMaxWidth().covering(model.viewport).padding(8.dp), Arrangement.spacedBy(4.dp)) {
         if (open != null) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { when (open) {
             Drawer.LOOK -> Look(edit)
@@ -168,7 +170,7 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             fun toggle(d: Drawer) {
                 open = d.takeIf { it != open }
-                if (isLow && open != null) keyboard?.hide()
+                if (open != null && isInstead(open)) keyboard?.hide()
             }
             if (isLow) field(Modifier.weight(1f))
             Row(if (isLow) Modifier else Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
