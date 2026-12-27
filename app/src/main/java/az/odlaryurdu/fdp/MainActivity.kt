@@ -160,7 +160,6 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.updates.inFront = true
-        app.onForeground()
         // What was given up in the background is needed again.
         app.reader?.renderer?.refresh()
     }

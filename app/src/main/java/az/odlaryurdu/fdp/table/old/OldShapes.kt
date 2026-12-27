@@ -132,7 +132,7 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
         val n = s.value(PICTURE_NUMBER)?.takeIf { it > 0 } ?: return null
         fun cut(id: Int) = ((s.value(id) ?: 0) / 65536f).coerceIn(0f, 0.99f)
         val cut = floatArrayOf(cut(0x102), cut(0x100), cut(0x103), cut(0x101)).takeIf { c -> c.any { it > 0 } && c[0] + c[2] < 1 && c[1] + c[3] < 1 }
-        return Picture("", cut, if (s.flag(0x1FF, 3) == true) line(s) else null) { picture(n)?.bytes }
+        return Picture("", cut, if (s.flag(0x1FF, 3) == true) Figure("rect", null, line(s)) else null) { picture(n)?.bytes }
     }
 
     private fun colour(v: Int?, usual: Int): Int = when {

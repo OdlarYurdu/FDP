@@ -19,7 +19,7 @@ import kotlin.math.sqrt
 internal typealias Refer = (reference: String) -> List<Pair<Any?, String>>?
 
 /** Reads the charts of Excel since 2007. */
-internal class ChartReader(private val theme: List<Int>, private val refer: Refer) {
+internal class ChartReader(private val theme: List<Int>, private val isFramed: Boolean = true, private val refer: Refer) {
     private val inks = Inks(theme)
     private val dark = inks.named("tx1") ?: Styles.BLACK
     private val pale = inks.named("bg1") ?: Styles.WHITE
@@ -41,7 +41,7 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
         val night = style > 40
         return Chart(
             groups, axes, title, chart.child("legend")?.let { legend(it, letters) },
-            inks.fill(root.child("spPr"), Ground(if (night) dark else pale)), inks.line(root.child("spPr"), Stroke(Styles.mix(pale, dark, 0.52f))),
+            inks.fill(root.child("spPr"), Ground(if (night) dark else pale).takeIf { isFramed || night }), inks.line(root.child("spPr"), Stroke(Styles.mix(pale, dark, 0.52f)).takeIf { isFramed }),
             inks.fill(plot?.child("spPr"), null), inks.line(plot?.child("spPr")),
             place(plot, true), plot?.at("layout", "manualLayout")?.value("layoutTarget") == "inner",
             if (night && root.child("txPr") == null) letters.copy(colour = pale) else letters,

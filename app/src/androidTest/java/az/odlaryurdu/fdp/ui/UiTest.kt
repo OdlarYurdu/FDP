@@ -1730,18 +1730,29 @@ class UiTest {
             return SystemClock.uptimeMillis() - from
         }
         // Only a document with something unusual in it takes the longer way.
-        val changed = File(target.cacheDir, "changed.docx")
-        ZipFile(demoFile("hesabat.docx")).use { from ->
-            ZipOutputStream(changed.outputStream()).use { to ->
-                for (e in from.entries()) {
-                    var bytes = from.getInputStream(e).readBytes()
-                    if (e.name == "word/document.xml") bytes = bytes.decodeToString().replaceFirst("<w:body>", """<w:body><w:p><w:ins w:id="901" w:author="A"><w:r><w:t>Yeni</w:t></w:r></w:ins></w:p>""").encodeToByteArray()
-                    to.putNextEntry(ZipEntry(e.name))
-                    to.write(bytes)
+        fun changed(name: String, change: (part: String, text: String) -> String?) = File(target.cacheDir, "changed-$name").also { f ->
+            ZipFile(demoFile(name)).use { from ->
+                ZipOutputStream(f.outputStream()).use { to ->
+                    for (e in from.entries()) {
+                        val bytes = from.getInputStream(e).readBytes()
+                        to.putNextEntry(ZipEntry(e.name))
+                        to.write(change(e.name, bytes.decodeToString())?.encodeToByteArray() ?: bytes)
+                    }
                 }
             }
         }
-        for ((file, title, type) in listOf(Triple(demoFile("teqdimat.pptx"), "Erkən.pptx", SLIDES_TYPES.getValue("pptx")), Triple(changed, "Erkən.docx", DOCX_TYPE))) {
+        val text = changed("hesabat.docx") { part, x ->
+            if (part == "word/document.xml") x.replaceFirst("<w:body>", """<w:body><w:p><w:ins w:id="901" w:author="A"><w:r><w:t>Yeni</w:t></w:r></w:ins></w:p>""") else null
+        }
+        // Bent words, and so many slides that the first one is seen for a while. FDP knows a document again by what is in it, so each is another one.
+        fun slides(times: Int) = changed("teqdimat.pptx") { part, x ->
+            when (part) {
+                "ppt/slides/slide2.xml" -> x.replaceFirst("<a:bodyPr/>", """<a:bodyPr><a:prstTxWarp prst="textPlain"/></a:bodyPr>""")
+                "ppt/presentation.xml" -> x.replace(Regex("(?<=<p:sldIdLst>).*(?=</p:sldIdLst>)")) { it.value.repeat(times) }
+                else -> null
+            }
+        }
+        for ((file, title, type) in listOf(Triple(slides(6), "Erkən.pptx", SLIDES_TYPES.getValue("pptx")), Triple(text, "Erkən.docx", DOCX_TYPE))) {
             val seen = begin(file, title, type)
             shot("55-early-${title.substringAfter('.')}")
             until("document", SLOW) { app.preview == null && app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.title == title } == true }
@@ -1749,7 +1760,7 @@ class UiTest {
             assertTrue(onMain { !app.opening && model.currentPage == 0 })
             onMain { app.closeReader() }
         }
-        begin(demoFile("teqdimat.pptx"), "Geri.pptx", SLIDES_TYPES.getValue("pptx"))
+        begin(slides(7), "Geri.pptx", SLIDES_TYPES.getValue("pptx"))
         onMain { app.preview?.cancel?.invoke() }
         until("home") { !app.opening && app.preview == null }
         assertTrue(onMain { app.told.isEmpty() && app.reader?.title != "Geri.pptx" })

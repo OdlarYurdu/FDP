@@ -22,12 +22,8 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
     override fun draw(route: Route, fill: Ground?, line: Stroke?, box: FloatArray?) {
         if (route.size == 0 || fill == null && line == null) return
         val paint = if (fill == null) "none" else if (fill.isPlain) rgb(fill.stops[0].second) else gradient(fill, box ?: route.bounds())
-        out.append("<path d=\"")
-        route.each { kind, p, at ->
-            out.append(kind)
-            for (i in 0 until when (kind) { 'C' -> 6; 'Z' -> 0; else -> 2 }) { if (i > 0) out.append(' '); out.append(n(p[at + i])) }
-        }
-        out.append("\" fill=\"").append(paint).append('"')
+        path(route)
+        out.append(" fill=\"").append(paint).append('"')
         if (route.holes) out.append(" fill-rule=\"evenodd\"")
         if (fill != null && fill.isPlain) opacity("fill-opacity", fill.stops[0].second)
         if (line != null) {
@@ -36,6 +32,15 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
             line.dash?.let { d -> out.append(" stroke-dasharray=\"").append(d.joinToString(" ") { n(it * line.width.coerceAtLeast(1f)) }).append('"') }
         }
         out.append("/>")
+    }
+
+    private fun path(route: Route) {
+        out.append("<path d=\"")
+        route.each { kind, p, at ->
+            out.append(kind)
+            for (i in 0 until when (kind) { 'C' -> 6; 'Z' -> 0; else -> 2 }) { if (i > 0) out.append(' '); out.append(n(p[at + i])) }
+        }
+        out.append('"')
     }
 
     private fun opacity(name: String, colour: Int) { if (colour ushr 24 != 255) out.append(' ').append(name).append("=\"").append(n((colour ushr 24) / 255f)).append('"') }
@@ -64,10 +69,10 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
         out.append('>').append(escape(text)).append("</text>")
     }
 
-    override fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): Boolean {
+    override fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float, alpha: Float): Boolean {
         val fit = ready(bytes, right - left, bottom - top) ?: return false
         val type = type(fit) ?: return false
-        out.append("<image x=\"${n(left)}\" y=\"${n(top)}\" width=\"${n(right - left)}\" height=\"${n(bottom - top)}\" preserveAspectRatio=\"none\" href=\"data:$type;base64,").append(Base64.getEncoder().encodeToString(fit)).append("\"/>")
+        out.append("<image x=\"${n(left)}\" y=\"${n(top)}\" width=\"${n(right - left)}\" height=\"${n(bottom - top)}\" preserveAspectRatio=\"none\" opacity=\"${n(alpha)}\" href=\"data:$type;base64,").append(Base64.getEncoder().encodeToString(fit)).append("\"/>")
         return true
     }
 
@@ -83,6 +88,15 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
     override fun within(left: Float, top: Float, right: Float, bottom: Float, what: () -> Unit) {
         val id = "$prefix${ids++}"
         out.append("<clipPath id=\"$id\"><rect x=\"${n(left)}\" y=\"${n(top)}\" width=\"${n((right - left).coerceAtLeast(0f))}\" height=\"${n((bottom - top).coerceAtLeast(0f))}\"/></clipPath><g clip-path=\"url(#$id)\">")
+        what()
+        out.append("</g>")
+    }
+
+    override fun through(route: Route, what: () -> Unit) {
+        val id = "$prefix${ids++}"
+        out.append("<clipPath id=\"$id\">")
+        path(route)
+        out.append("/></clipPath><g clip-path=\"url(#$id)\">")
         what()
         out.append("</g>")
     }

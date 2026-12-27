@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.table
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
+import java.lang.ref.SoftReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -60,7 +61,12 @@ internal class ZipParts(private val file: File) {
     }
 
     /** Of a picture, whenever it is looked at. */
-    fun bytes(path: String): ByteArray? = try {
+    fun bytes(path: String): ByteArray? = synchronized(held) { held[path]?.get() } ?: read(path)?.also { synchronized(held) { held[path] = SoftReference(it) } }
+
+    /** The same picture is often on many pages. */
+    private val held = HashMap<String, SoftReference<ByteArray>>()
+
+    private fun read(path: String): ByteArray? = try {
         ZipFile(file).use { zip ->
             val entry = entry(zip, path)
             if (entry == null || entry.size > MOST_PICTURE) null else zip.getInputStream(entry).use { it.upTo(MOST_PICTURE) }

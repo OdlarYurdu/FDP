@@ -9,6 +9,7 @@ import az.odlaryurdu.fdp.engine.OutlineNode
 import az.odlaryurdu.fdp.engine.Picture
 import az.odlaryurdu.fdp.engine.addContents
 import az.odlaryurdu.fdp.reader.Engine
+import az.odlaryurdu.fdp.table.Pen
 import az.odlaryurdu.fdp.ui.CanvasPen
 import az.odlaryurdu.fdp.ui.GridFonts
 import com.artifex.mupdf.fitz.Buffer
@@ -36,8 +37,12 @@ internal object OfficePdf {
     /** Android keeps the pictures of all pages until they are written, so many pages with pictures are written in parts. */
     private const val MOST_WEIGHT = 48_000_000L
 
-    /** Returns false when the document has something in it that only the page for editing can lay out. */
-    suspend fun word(context: Context, source: File, target: File): Boolean = withContext(Dispatchers.Default) {
+    /** Like [slides], returns false when the document has something in it that only the page for editing can lay out. */
+    suspend fun word(context: Context, source: File, target: File) = made(context, target) { pen, goOn -> WordLayout(source, pen, goOn).leaves }
+
+    suspend fun slides(context: Context, source: File, target: File) = made(context, target) { pen, goOn -> SlidesLayout(source, pen, goOn).leaves }
+
+    private suspend fun made(context: Context, target: File, lay: (Pen, goOn: () -> Unit) -> List<Leaf>): Boolean = withContext(Dispatchers.Default) {
         val began = SystemClock.elapsedRealtime()
         val goOn = {
             ensureActive()
@@ -45,7 +50,7 @@ internal object OfficePdf {
         }
         val fonts = GridFonts(context)
         try {
-            write(WordLayout(source, CanvasPen(Canvas(), fonts, DETAIL, plain = true), goOn).leaves, fonts, target, goOn)
+            write(lay(CanvasPen(Canvas(), fonts, DETAIL, plain = true), goOn), fonts, target, goOn)
             true
         } catch (e: CancellationException) {
             throw e

@@ -45,7 +45,10 @@ class Drawing(val anchor: Anchor, val parts: List<Part>, val name: String = "") 
     sealed interface Content
 
     /** Something that others know how to draw. */
-    class Inlay(val draw: (Pen, w: Float, h: Float) -> Unit) : Content
+    open class Inlay(val draw: (Pen, w: Float, h: Float) -> Unit) : Content
+
+    /** Things that are turned together. */
+    class Group(val parts: List<Part>) : Content
 
     val chart: Chart? get() = parts.singleOrNull()?.content as? Chart
     /** Whether there is more to see when it is looked at alone. */
@@ -55,8 +58,10 @@ class Drawing(val anchor: Anchor, val parts: List<Part>, val name: String = "") 
 /**
  * A picture whose bytes are only fetched when it is looked at.
  * @property cut what is not shown at the left, top, right and bottom, in parts of the whole
+ * @property frame the shape that it fills, with the line around it
+ * @property alpha 1 when nothing shines through it
  */
-class Picture(val type: String, val cut: FloatArray? = null, val line: Stroke? = null, private val load: () -> ByteArray?) : Drawing.Content {
+class Picture(val type: String, val cut: FloatArray? = null, val frame: Figure? = null, val alpha: Float = 1f, private val load: () -> ByteArray?) : Drawing.Content {
     /** Blocking. */
     fun bytes(): ByteArray? = load()
 }
@@ -104,8 +109,14 @@ class Lines(val lines: List<Line>) {
     }
 }
 
-/** A box, an arrow or a line, with or without words. */
-class Figure(val shape: String, val fill: Ground?, val line: Stroke?, val words: Lines? = null, val level: Level = Level.TOP, val pads: FloatArray = floatArrayOf(9.6f, 4.8f, 9.6f, 4.8f), val outline: List<Outline> = emptyList(), val adjust: Map<String, Float> = emptyMap(), val wrap: Boolean = true) : Drawing.Content {
+/** What something throws on the ground behind it, that far to the right and down, and [blur] pixels wide at its edge. */
+class Shadow(val colour: Int, val x: Float, val y: Float, val blur: Float)
+
+/**
+ * A box, an arrow or a line, with or without words.
+ * @property shape its name in DrawingML, unless it has a [form] or an [outline] of its own
+ */
+class Figure internal constructor(val shape: String, val fill: Ground?, val line: Stroke?, val words: Lines? = null, val level: Level = Level.TOP, val pads: FloatArray = floatArrayOf(9.6f, 4.8f, 9.6f, 4.8f), val outline: List<Outline> = emptyList(), val adjust: Map<String, Float> = emptyMap(), val wrap: Boolean = true, internal val form: Geometry? = null, val shadow: Shadow? = null) : Drawing.Content {
     companion object {
         /** A box to tick or, if it is [round], a button to choose with, before its words. */
         fun choice(round: Boolean, checked: Boolean, words: Lines?): Figure {

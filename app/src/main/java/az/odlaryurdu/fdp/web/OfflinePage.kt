@@ -30,7 +30,7 @@ import java.io.InputStream
 abstract class OfflinePage(
     context: Context,
     /** Called on the main thread. */
-    internal var on: (event: String, value: Any?) -> Unit,
+    private val on: (event: String, value: Any?) -> Unit,
 ) : WebView(context) {
 
     private val main = Handler(Looper.getMainLooper())
@@ -65,13 +65,6 @@ abstract class OfflinePage(
 
     /** The script of the page is ready to be called. */
     protected abstract fun start()
-
-    /** Whether the page has something to show. One that is made ahead gets that later and says so with [begin]. */
-    protected open val hasWork get() = true
-
-    protected fun begin() {
-        if (loaded) start()
-    }
 
     /** The page shows whole sheets of paper, which the phone makes as small as it must. */
     protected fun showSheets() {
@@ -128,7 +121,7 @@ abstract class OfflinePage(
                 if (closed) return@post
                 if (event == "loaded") {
                     loaded = true
-                    if (hasWork) start()
+                    start()
                 } else on.invoke(event, v)
             }
         }

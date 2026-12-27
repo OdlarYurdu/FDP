@@ -15,12 +15,15 @@ interface Pen {
     /** Writes from [x] on the line [y], turned around that place to the left. */
     fun write(text: String, x: Float, y: Float, letters: Letters, turn: Float = 0f)
     fun width(text: String, letters: Letters): Float
-    /** A picture as a file, as wide and high as the place. Returns whether it could be read. */
-    fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): Boolean
+    /** A picture as a file, as wide and high as the place. Returns whether it could be read.
+     *  @param alpha 1 when nothing shines through it */
+    fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float, alpha: Float = 1f): Boolean
 
     /** Draws [what] with its corner at [x] and [y], turned to the right around the middle of [w] × [h]. */
     fun at(x: Float, y: Float, w: Float, h: Float, turn: Float = 0f, flipX: Boolean = false, flipY: Boolean = false, what: () -> Unit)
     fun within(left: Float, top: Float, right: Float, bottom: Float, what: () -> Unit)
+    /** Draws [what] only inside of [route]. */
+    fun through(route: Route, what: () -> Unit)
 
     /** How high letters rise above their line, and how deep they go. */
     fun rise(l: Letters) = l.size * PX * 0.92f

@@ -72,7 +72,7 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
         private val noteMark: String = "",
     ) {
         private val drawings by lazy {
-            DrawingReader(theme, { id -> links[id]?.takeIf { !it.outside }?.path }, { p -> files.open(zip, p)?.use { ChartReader(theme) { null }.read(it.tree()) } }, files::bytes, { written(it) })
+            DrawingReader(Inks(theme), { id -> links[id]?.takeIf { !it.outside }?.path }, { p -> files.open(zip, p)?.use { ChartReader(theme) { null }.read(it.tree()) } }, files::bytes, { n, _, _, _ -> written(n) })
         }
         private var papers: Paper? = null
         private val heads = HashMap<String, List<Block>>()

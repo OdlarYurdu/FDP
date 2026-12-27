@@ -14,6 +14,7 @@ import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.engine.word.old.OldSlides
+import az.odlaryurdu.fdp.office.OfficePdf
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.word.WordToPdf
 import kotlinx.coroutines.runBlocking
@@ -50,7 +51,8 @@ class SlidesTest {
     private fun showsAll(slides: File) {
         val pdf = File(context.cacheDir, "teqdimat.pdf")
         val start = System.currentTimeMillis()
-        runBlocking { WordToPdf.convertSlides(context, slides, pdf) }
+        // Without the page for editing, which takes a phone seconds to begin with.
+        assertTrue(runBlocking { OfficePdf.slides(context, slides, pdf) })
         println("slides: ${System.currentTimeMillis() - start} ms, ${pdf.length()} bytes")
         runBlocking {
             withContext(Engine.dispatcher) {

@@ -67,7 +67,6 @@ import az.odlaryurdu.fdp.ui.forgetPictures
 import az.odlaryurdu.fdp.ui.forgetThumbnails
 import az.odlaryurdu.fdp.word.OpenEditor
 import az.odlaryurdu.fdp.word.OLD_SLIDES
-import az.odlaryurdu.fdp.word.PageAhead
 import az.odlaryurdu.fdp.word.Preview
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.SlidesModel
@@ -223,8 +222,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var made: Uri? = null
             try {
-                // Meanwhile the file is copied.
-                launch { withContext(Dispatchers.IO) { runCatching { officeKind(source, hint) }.getOrNull() }?.takeIf { it }?.let { PageAhead.prepare(getApplication(), it) } }
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
                 if (opened.isNew || isStray(opened.uri)) made = opened.uri
                 val work = opened.workFile
@@ -334,7 +331,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 preview?.close()
                 preview = null
                 opening = false
-                if (!PageAhead.isWorth(getApplication())) PageAhead.forget()
                 next?.let { next = null; if (it != source) open(it) }
             }
         }
@@ -343,24 +339,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var opener: Job? = null
-
-    /** Whether [source] seems to be a presentation, or a Word document, whose pages have yet to be made. Null for all else. Blocking. */
-    private fun officeKind(source: Uri, hint: String?): Boolean? {
-        if (files.hasLaidOut(source)) return null
-        return isSlides(hint ?: library[source.toString()]?.title ?: files.displayName(source))
-    }
-
-    private fun isSlides(name: String): Boolean? = when (Names.extension(name)) {
-        in SLIDES_TYPES, in OLD_SLIDES -> true
-        "docx", "docm", "dotx", "dotm", "doc" -> false
-        else -> null
-    }
-
-    /** Who reads Word documents or presentations opens the next one sooner. Called when the list of documents has nothing else to do. */
-    fun prepareAhead() {
-        if (opening || !PageAhead.isWorth(getApplication())) return
-        library.entries.maxByOrNull { it.openedAt }?.let { isSlides(it.title) }?.takeIf { it }?.let { PageAhead.prepare(getApplication(), it) }
-    }
 
     /** The document of Word or the presentation of PowerPoint 97 to 2003 in [work] as a DOCX or PPTX, which takes its place. */
     private suspend fun fromOld(work: File, isSlides: Boolean): File {
@@ -950,25 +928,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Android needs memory. What FDP can make again goes, so that the app itself need not be ended. */
     fun spareMemory() {
-        PageAhead.forget()
         readers.forEach { it.renderer.spare() }
         forgetThumbnails()
         forgetPictures()
         scope.launch(Engine.dispatcher) { PdfSession.spareMemory() }
     }
 
-    private var away: Job? = null
-
-    fun onForeground() {
-        away?.cancel()
-        away = null
-    }
-
     /** Called when the app leaves the screen; from then on the system may end it at any time. */
     fun onBackground() {
-        // Choosing a document in another app takes a moment, too.
-        away?.cancel()
-        away = scope.launch { delay(60_000); PageAhead.forget() }
         scope.launch(NonCancellable) { storeUnsaved() }
     }
 

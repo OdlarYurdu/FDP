@@ -263,7 +263,7 @@ internal class XmlScanner(input: InputStream, private val knows: (String) -> Boo
     }
 
     /** A tag with all that is in it. */
-    class Node(val name: String, private val keys: Array<String>, private val values: Array<String>, val children: List<Node>, val text: String) {
+    class Node(val name: String, val keys: Array<String>, val values: Array<String>, val children: List<Node>, val text: String) {
         operator fun get(key: String): String? = keys.indexOf(key).let { if (it < 0) null else values[it] }
         fun int(key: String) = get(key)?.toIntOrNull()
         fun float(key: String) = get(key)?.realFloat()

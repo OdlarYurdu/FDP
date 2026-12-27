@@ -5,10 +5,20 @@ import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/** Colours, fills, lines and letters as DrawingML describes them. */
-internal class Inks(private val theme: List<Int>) {
+/**
+ * Colours, fills, lines and letters as DrawingML describes them.
+ * @param names what else a slide calls a colour of the theme, as slides can be dark or light with the same one
+ * @param own the colour that stands in the place of "phClr" in the styles of a theme
+ */
+internal class Inks(private val theme: List<Int>, private val names: Map<String, String> = emptyMap(), private val own: Int? = null) {
+    fun with(own: Int?) = Inks(theme, names, own)
+
     /** A colour of the theme by its name, or null. */
-    fun named(name: String?): Int? = NAMES[name]?.let(theme::getOrNull)
+    fun named(name: String?): Int? = if (name == "phClr") own else NAMES[names[name] ?: name]?.let(theme::getOrNull)
+
+    /** The colours of the theme for those who know nothing of other [names]. */
+    val plain get() = if (names.isEmpty()) theme else listOf("tx1", "bg1", "tx2", "bg2").mapIndexed { i, n -> named(n) ?: theme[i] } + theme.drop(4)
+
 
     /** The colour that is said by the first tag in [of]. */
     fun colour(of: Node?): Int? {
@@ -27,9 +37,9 @@ internal class Inks(private val theme: List<Int>) {
 
     private fun share(v: String?): Float = v?.let { if (it.endsWith("%")) it.dropLast(1).realFloat()?.div(100) else it.realFloat()?.div(100_000) }?.takeIf { it.isFinite() } ?: 0f
 
-    /** The fill in [of], [usual] when it says nothing, and null when there shall be none. */
+    /** The fill in [of], or that it is itself, [usual] when it says nothing, and null when there shall be none. */
     fun fill(of: Node?, usual: Ground? = null): Ground? {
-        for (f in of?.children.orEmpty()) when (f.name) {
+        for (f in if (of?.name?.endsWith("Fill") == true) listOf(of) else of?.children.orEmpty()) when (f.name) {
             "noFill" -> return null
             "solidFill" -> return colour(f)?.let(::Ground) ?: usual
             "gradFill" -> {

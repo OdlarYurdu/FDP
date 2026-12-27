@@ -144,13 +144,13 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
     private fun drawings(zip: ZipFile, path: String, compute: Compute, sheets: (String?) -> Sheet?, controls: Map<Int, String> = emptyMap()): Pair<List<Drawing>, Int> {
         val others = links(zip, path)
         val references = References(names, compute, sheets)
-        val reader = DrawingReader(theme, { id -> others[id]?.takeIf { !it.outside }?.path }, { p -> chartAt(zip, p, references) }, files::bytes) { n -> controls[n]?.let { open(zip, it) }?.use { it.tree() } }
+        val reader = DrawingReader(Inks(theme), { id -> others[id]?.takeIf { !it.outside }?.path }, { p -> chartAt(zip, p, references) }, files::bytes, control = { n -> controls[n]?.let { open(zip, it) }?.use { it.tree() } })
         val all = open(zip, path)?.use { reader.read(it.tree()) }.orEmpty()
         return all to reader.lost
     }
 
     private fun chartAt(zip: ZipFile, path: String, references: References): Chart? = try {
-        open(zip, path)?.use { ChartReader(theme, references::values).read(it.tree()) }
+        open(zip, path)?.use { ChartReader(theme, refer = references::values).read(it.tree()) }
     } catch (_: RuntimeException) {
         // One that is damaged leaves its place empty, and all the rest is there.
         null

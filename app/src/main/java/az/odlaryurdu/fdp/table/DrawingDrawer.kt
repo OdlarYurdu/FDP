@@ -15,6 +15,7 @@ fun List<Drawing.Part>.draw(pen: Pen, w: Float, h: Float, formats: NumberFormats
                 is Figure -> FigureDrawer(pen, c, pw, ph, tones).draw(p.flipX, p.flipY)
                 is Picture -> c.draw(pen, pw, ph, tones)
                 is Drawing.Inlay -> c.draw(pen, pw, ph)
+                is Drawing.Group -> c.parts.draw(pen, pw, ph, formats, tones)
             }
         }
     }
@@ -28,15 +29,22 @@ private fun Picture.draw(pen: Pen, w: Float, h: Float, tones: Tones) {
     val high = h / (1 - (cut?.let { it[1] + it[3] } ?: 0f)).coerceAtLeast(0.01f)
     val x = -(cut?.get(0) ?: 0f) * wide
     val y = -(cut?.get(1) ?: 0f) * high
-    pen.within(0f, 0f, w, h) {
+    val around = frame?.let { FigureDrawer(pen, it, w, h, tones) }
+    if (bytes != null && isSolid(bytes)) around?.shadow(false, false, true)
+    around?.fill(false, false)
+    val what = {
         if (meta != null) {
             // Such a picture is made for white paper.
             if (tones.isDark) pen.draw(Route().rect(0f, 0f, w, h), Ground(Styles.WHITE), null)
             pen.at(x, y, wide, high) { meta.draw(pen, wide, high) }
-        } else if (bytes == null || !pen.picture(bytes, x, y, x + wide, y + high)) {
+        } else if (bytes == null || !pen.picture(bytes, x, y, x + wide, y + high, alpha)) {
             val line = Stroke(Inks.GREY)
             pen.draw(Route().rect(0.5f, 0.5f, w - 0.5f, h - 0.5f).move(0f, 0f).line(w, h).move(w, 0f).line(0f, h), null, line)
         }
     }
-    line?.let { pen.draw(Route().rect(0f, 0f, w, h), null, Stroke(tones.ink(it.colour, tones.ground(Styles.WHITE)), it.width, it.dash)) }
+    if (around == null) pen.within(0f, 0f, w, h, what) else around.inside(false, false, what)
+    around?.lines(false, false)
 }
+
+/** Whether the picture has no places that one can look through: a photo, or a PNG that has only colours. */
+private fun isSolid(b: ByteArray) = b.size > 26 && (b[0] == 0xFF.toByte() || b[0] == 0x89.toByte() && b[25].toInt() and 4 == 0 && b[25].toInt() != 3)

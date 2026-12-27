@@ -4,6 +4,7 @@ import android.content.Context
 import android.print.PdfPrint
 import android.os.SystemClock
 import android.print.PrintAttributes
+import android.view.View
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.office.OfficePdf
 import az.odlaryurdu.fdp.reader.Engine
@@ -35,15 +36,14 @@ object WordToPdf {
     /** @param preview shows the document as soon as something of it is there; whoever gave it closes it, too */
     suspend fun convert(context: Context, source: File, target: File, password: String? = null, preview: Preview? = null) {
         if (password == null && OfficePdf.word(context, source, target)) return
-        convert(context, target, preview) { on -> PageAhead.word(context, on).apply { give(source, password) } }
+        convert(context, target, preview) { on -> WordPage(context, source, printing = true, author = "", password = password, on = on) }
     }
 
     /** Returns false when a slide could not be drawn and its page is empty. */
     suspend fun convertSlides(context: Context, source: File, target: File, preview: Preview? = null): Boolean {
+        if (OfficePdf.slides(context, source, target)) return true
         var whole = true
-        convert(context, target, preview) { on ->
-            PageAhead.slides(context) { event, value -> if (event == "blank") whole = false else on(event, value) }.apply { give(source) }
-        }
+        convert(context, target, preview) { on -> SlidesPage(context, source) { event, value -> if (event == "blank") whole = false else on(event, value) } }
         return whole
     }
 
@@ -74,6 +74,9 @@ object WordToPdf {
         }
         shown = page
         try {
+            // It may never be shown, but without a size it would lay nothing out.
+            page.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
+            page.layout(0, 0, 1200, 1600)
             // A long document takes longer, but every page and slide of it is told.
             fun goesOn() = SystemClock.elapsedRealtime().let { it - heard < TIMEOUT && it - began < LONGEST }
             while (!sizes.isCompleted && goesOn()) withTimeoutOrNull(STEP) { sizes.join() }

@@ -19,6 +19,7 @@ import az.odlaryurdu.fdp.table.Stroke
 import az.odlaryurdu.fdp.table.Styles
 import az.odlaryurdu.fdp.table.SvgPen
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Draws on the screen.
@@ -37,14 +38,7 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
 
     override fun draw(route: Route, fill: Ground?, line: Stroke?, box: FloatArray?) {
         if (route.size == 0) return
-        path.rewind()
-        path.fillType = if (route.holes) Path.FillType.EVEN_ODD else Path.FillType.WINDING
-        route.each { k, p, i -> when (k) {
-            'M' -> path.moveTo(p[i], p[i + 1])
-            'L' -> path.lineTo(p[i], p[i + 1])
-            'C' -> path.cubicTo(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5])
-            else -> path.close()
-        } }
+        val path = path(route)
         if (fill != null) {
             this.fill.shader = if (fill.isPlain) null else shader(fill, box ?: route.bounds())
             this.fill.color = if (fill.isPlain) fill.stops[0].second else Styles.BLACK
@@ -56,6 +50,18 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
             this.line.pathEffect = line.dash?.let { d -> DashPathEffect(FloatArray(d.size) { d[it] * max(line.width, 1f) }, 0f) }
             canvas.drawPath(path, this.line)
         }
+    }
+
+    private fun path(route: Route): Path {
+        path.rewind()
+        path.fillType = if (route.holes) Path.FillType.EVEN_ODD else Path.FillType.WINDING
+        route.each { k, p, i -> when (k) {
+            'M' -> path.moveTo(p[i], p[i + 1])
+            'L' -> path.lineTo(p[i], p[i + 1])
+            'C' -> path.cubicTo(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5])
+            else -> path.close()
+        } }
+        return path
     }
 
     private fun shader(g: Ground, b: FloatArray): Shader {
@@ -87,10 +93,10 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
         canvas.restore()
     }
 
-    override fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): Boolean {
+    override fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float, alpha: Float): Boolean {
         val bitmap = pictures(bytes, ((right - left) * detail).toInt(), ((bottom - top) * detail).toInt()) ?: return false
         weight += bitmap.allocationByteCount
-        canvas.drawBitmap(bitmap, null, RectF(left, top, right, bottom), SMOOTH)
+        canvas.drawBitmap(bitmap, null, RectF(left, top, right, bottom), if (alpha == 1f) SMOOTH else Paint(SMOOTH).apply { this.alpha = (alpha * 255).roundToInt().coerceIn(0, 255) })
         return true
     }
 
@@ -106,6 +112,13 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
     override fun within(left: Float, top: Float, right: Float, bottom: Float, what: () -> Unit) {
         canvas.save()
         canvas.clipRect(left, top, right, bottom)
+        what()
+        canvas.restore()
+    }
+
+    override fun through(route: Route, what: () -> Unit) {
+        canvas.save()
+        canvas.clipPath(path(route))
         what()
         canvas.restore()
     }
