@@ -486,6 +486,13 @@ private class PageGestures(
         val dStart = down.position.distanceTo(startAt + Offset(-knob * 0.7f, knob))
         val dEnd = down.position.distanceTo(endAt + Offset(knob * 0.7f, knob))
         if (minOf(dStart, dEnd) > HANDLE_REACH.toPx()) return false
+        // Beside the handle the next word may be meant: that one is selected when the finger stays, and the handle moves with the finger.
+        if (minOf(dStart, dEnd) > knob * 1.6f) when (touch(down)) {
+            Touch.LIFTED -> return true.also { tapped(down) }
+            Touch.GONE -> return true
+            Touch.HELD -> if (longPress(down)) return true
+            Touch.MOVED -> Unit
+        }
         val movesEnd = dEnd <= dStart
         // What is moved is the middle of the letter above the handle, as far from the finger as it was.
         val letter = if (movesEnd) s.quads.last().let { vp.toScreen(box, middle(it.ur, it.lr)) } else s.quads.first().let { vp.toScreen(box, middle(it.ul, it.ll)) }
@@ -495,6 +502,27 @@ private class PageGestures(
         }
         zoom()
         return true
+    }
+
+    private enum class Touch { LIFTED, MOVED, HELD, GONE }
+
+    /** Waits until it is known what the finger that came [down] does. */
+    private suspend fun AwaitPointerEventScope.touch(down: PointerInputChange): Touch {
+        val deadline = currentTime() + viewConfiguration.longPressTimeoutMillis + BUSY
+        while (true) {
+            val e = try {
+                withTimeout((deadline - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
+            } catch (_: PointerEventTimeoutCancellationException) {
+                return Touch.HELD
+            }
+            if (e.changes.count { it.pressed } > 1) return Touch.MOVED
+            val c = e.changes.firstOrNull { it.id == down.id }
+            when {
+                c == null || c.isTakenAway -> return Touch.GONE
+                !c.pressed -> return Touch.LIFTED
+                (c.position - down.position).getDistance() > viewConfiguration.touchSlop -> return Touch.MOVED
+            }
+        }
     }
 
     // Moves or resizes the selected annotation. It can be carried to any page: at the edges of the screen the pages move on.
@@ -684,6 +712,7 @@ private class PageGestures(
     }
 
     private suspend fun AwaitPointerEventScope.panOrTap(down: PointerInputChange, wasMoving: Boolean, speed: Float) {
+        vp.pageAt(down.position.x, down.position.y)?.let { (box, _) -> model.touched(box.page) }
         val slop = viewConfiguration.touchSlop
         val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         var moved = Offset.Zero
@@ -703,9 +732,10 @@ private class PageGestures(
                     waited = true
                     deadline = currentTime() + BUSY
                 } else {
-                    if (longPress(down, down.position + moved)) return
+                    if (longPress(down)) return
                     // With nothing to select there, the finger can still move the page.
                     held = true
+                    vp.pageAt(down.position.x, down.position.y)?.let { (box, _) -> model.tellOfPicture(box.page) }
                 }
                 continue
             }
@@ -723,15 +753,30 @@ private class PageGestures(
             }
             if (moved.getDistance() > room) break
         }
-        move(down, tracker, moved, speed, room)
+        move(down, tracker, moved, speed, room, maySelect = moved.getDistance() <= SLIP.toPx())
     }
 
-    /** Follows a finger that has begun to move the page. */
-    private suspend fun AwaitPointerEventScope.move(down: PointerInputChange, tracker: VelocityTracker, moved: Offset, speed: Float, room: Float = viewConfiguration.touchSlop) {
+    /**
+     * Follows a finger that has begun to move the page.
+     * @param maySelect whether it may only have slipped when it came down: if it rests then, it is on a word all the same
+     */
+    private suspend fun AwaitPointerEventScope.move(
+        down: PointerInputChange, tracker: VelocityTracker, moved: Offset, speed: Float, room: Float = viewConfiguration.touchSlop, maySelect: Boolean = false,
+    ) {
         // The way the finger went unnoticed is left out, or the page would start with a jump.
         pan(moved * (1 - room / moved.getDistance()), down.position.y)
+        var rest = down.position + moved
+        var since = currentTime()
+        var slips = maySelect
         while (true) {
-            val e = awaitPointerEvent()
+            val e = if (!slips) awaitPointerEvent() else try {
+                withTimeout((since + viewConfiguration.longPressTimeoutMillis + BUSY - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
+            } catch (_: PointerEventTimeoutCancellationException) {
+                slips = false
+                vp.swipe = 0f
+                if (longPress(down, rest)) return
+                continue
+            }
             if (e.changes.count { it.pressed } > 1) {
                 vp.swipe = 0f
                 return transform(e)
@@ -743,6 +788,11 @@ private class PageGestures(
             }
             tracker.addPointerInputChange(c)
             if (!c.pressed) break
+            if ((c.position - down.position).getDistance() > SLIP.toPx()) slips = false
+            if ((c.position - rest).getDistance() > viewConfiguration.touchSlop / 2) {
+                rest = c.position
+                since = currentTime()
+            }
             pan(c.positionChange(), c.position.y)
             c.consume()
         }
@@ -790,12 +840,13 @@ private class PageGestures(
         }
     }
 
-    /** Returns false when there is nothing to select; the touch then goes on. The finger is at [now], not far from where it came [down]. */
-    private suspend fun AwaitPointerEventScope.longPress(down: PointerInputChange, now: Offset): Boolean {
-        val (box, at) = vp.pageAt(down.position.x, down.position.y) ?: return false
+    /** Selects the word at [on]. Returns false when there is nothing to select; the touch then goes on. */
+    private suspend fun AwaitPointerEventScope.longPress(down: PointerInputChange, on: Offset = down.position): Boolean {
+        val (box, at) = vp.pageAt(on.x, on.y) ?: return false
         if (!model.canCopy && !model.canAnnotate) return false
         val px = vp.scale * box.factor
-        model.selectWord(box.page, at, WORD_REACH.toPx() / px, onLongPress)
+        if (!model.selectWord(box.page, at, HOLD_REACH.toPx() / px, onLongPress)) return false
+        val now = currentEvent.changes.firstOrNull { it.id == down.id }?.position ?: on
         // Moving on without lifting extends the selection.
         var extends = false
         drag(down) { c ->
@@ -847,16 +898,23 @@ private class PageGestures(
         }
         val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown(requireUnconsumed = false) }
         if (second != null && second.position.distanceTo(down.position) < 48.dp.toPx()) {
-            waitForUp()
+            // Whoever tries again at once and holds the finger wants the word, not another zoom.
+            when (touch(second)) {
+                Touch.LIFTED -> Unit
+                Touch.GONE -> return
+                Touch.HELD -> if (longPress(second)) return else waitForUp()
+                Touch.MOVED -> waitForUp()
+            }
             motion.toggleZoom(down.position.x, down.position.y)
             return
         }
-        if (hit == null) {
-            if (model.selection != null) model.clearSelection() else onTapEmpty()
-            return
+        when {
+            hit != null -> hit.let { (box, at) -> model.tap(box.page, at, TAP_REACH.toPx() / (vp.scale * box.factor), onLink, onTapEmpty) }
+            model.selection != null -> model.clearSelection()
+            else -> onTapEmpty()
         }
-        val (box, at) = hit
-        model.tap(box.page, at, TAP_REACH.toPx() / (vp.scale * box.factor), onLink, onTapEmpty)
+        // Another finger that came soon after, but elsewhere, begins something of its own.
+        if (second != null) panOrTap(second, wasMoving = false, speed = 0f)
     }
 
     private fun clip(p: PPoint, r: PRect) = PPoint(p.x.coerceIn(r.x0, r.x1), p.y.coerceIn(r.y0, r.y1))
@@ -869,6 +927,8 @@ private class PageGestures(
         val HANDLE_REACH = 26.dp
         /** How far from a finger a word may be that it means. */
         val WORD_REACH = 20.dp
+        /** The same for one that is held down, where nothing else can be meant. */
+        val HOLD_REACH = 32.dp
         /** How far beside text a finger may begin to black it out. */
         val BESIDE = 12.dp
         /** How far a finger may leave its line of text without selecting others. */
@@ -877,6 +937,8 @@ private class PageGestures(
         val EXACT = 28.dp
         /** After this time without moving a finger is taken for one that rests (ms). */
         const val RESTS = 150L
+        /** So far a finger may slip and still select the word it comes to rest on. */
+        val SLIP = 24.dp
         val TAP_REACH = 10.dp
         val ERASER_RADIUS = 10.dp
         /** Per second. */

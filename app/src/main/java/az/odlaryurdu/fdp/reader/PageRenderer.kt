@@ -86,6 +86,10 @@ class PageRenderer(
     /** Called for visible pages after they are drawn, for links, form fields and the like. */
     var afterVisible: suspend (page: Int) -> Unit = {}
 
+    /** Whether the letters of a page still have to be read, and what reads them. Fingers want them at once. */
+    var lacksText: (page: Int) -> Boolean = { false }
+    var readText: suspend (page: Int) -> Unit = {}
+
     init {
         scope.launch {
             for (x in signal) try {
@@ -145,6 +149,9 @@ class PageRenderer(
         signal.trySend(Unit)
     }
 
+    /** Something else is needed now. What is being drawn is given up and begun again after it. */
+    fun makeWay() = abort()
+
     private fun abort() {
         running?.aborted = true
         cookie?.abort()
@@ -202,6 +209,11 @@ class PageRenderer(
         p.visible.map { it.page }.filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
         p.previews.take(if (p.settled) 2 else FAR).filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
         p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
+        // Sharp parts and pages further on can take seconds, and a finger may already rest on a word.
+        if (p.settled) p.visible.take(TEXTS).firstOrNull { lacksText(it.page) }?.let {
+            readText(it.page)
+            return true
+        }
         if (p.settled) p.visible.firstNotNullOfOrNull(::detailJob)?.let { return render(it) }
         // Links and fields of a new page can wait until the page stands still; changes on a page cannot.
         p.visible.firstOrNull { infoRevision[it.page] != revision(it.page) && (p.settled || it.page in infoRevision) }?.let {
@@ -316,6 +328,8 @@ class PageRenderer(
         private const val FAR = 10
         private const val SOON = 4
         private const val AT_ONCE = 3
+        /** So many pages on the screen have their letters read ahead. */
+        private const val TEXTS = 3
         private const val MAX_PREVIEW_PIXELS = 1_000_000f
 
         /** Draws [area] of a page on white paper, or on black for [oled]. Call on the engine thread. */

@@ -75,6 +75,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
@@ -86,6 +87,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -805,6 +807,84 @@ class UiTest {
         }
         onMain { model.choose(Tool.VIEW) }
         shot("16-unsteady")
+    }
+
+    /** Drawing a page full of pictures takes seconds, and all that time no word could be selected. */
+    @Test fun selectsWhileTheEngineIsBusy() {
+        open(demoFile())
+        goTo(1)
+        // Far enough down for the buttons to float above it.
+        val word = at("etmir. Təyyarənin qanadı", 1)
+        val x = word.x.toFloat()
+        val y = word.y.toFloat()
+        until("its letters are known") { !model.lacksText(1) }
+        val release = CountDownLatch(1)
+        val busy = thread { runBlocking(Engine.dispatcher) { release.await(60, TimeUnit.SECONDS) } }
+        try {
+            touch(Triple(0, x, y), Triple(1_200, x, y))
+            until("selected at once", 3_000) { model.selection?.text == "Təyyarənin" }
+            assertTrue(busy.isAlive)
+        } finally {
+            release.countDown()
+            busy.join()
+        }
+
+        // Beside the handle at the end: held there, the finger means the word below it. It was taken for the handle, and nothing happened.
+        val dp = target.resources.displayMetrics.density
+        val (at, meant) = onMain {
+            val vp = model.viewport
+            val box = vp.visibleBoxes().first { it.page == 1 }
+            val end = vp.toScreen(box, model.selection!!.quads.last().lr)
+            Offset(end.x + 25 * dp, end.y + 9 * dp).let { it to vp.toPage(box, it.x, it.y) }
+        }
+        val reach = onMain { 32 * dp / model.viewport.let { vp -> vp.scale * vp.visibleBoxes().first { it.page == 1 }.factor } }
+        val expected = runBlocking(Engine.dispatcher) { PdfSession.open(demoFile(), fonts = BundledFonts(target)).use { it.pageText(1).run { copy(wordAt(meant, reach)!!) } } }
+        assertNotEquals("Təyyarənin", expected)
+        touch(Triple(0, at.x, at.y), Triple(1_200, at.x, at.y))
+        until("$expected beside the handle") { model.selection?.text == expected }
+        shot("16-beside-the-handle")
+        // Moved at once, it still pulls the end of the selection.
+        val (from, length) = onMain {
+            val vp = model.viewport
+            val end = vp.toScreen(vp.visibleBoxes().first { it.page == 1 }, model.selection!!.quads.last().lr)
+            Offset(end.x + 6 * dp, end.y + 9 * dp) to model.selection!!.text.length
+        }
+        touch(Triple(0, from.x, from.y), Triple(300, from.x - 12 * dp, from.y + 40 * dp), Triple(500, from.x - 12 * dp, from.y + 40 * dp))
+        until("a longer selection") { model.selection!!.text.length > length }
+    }
+
+    /** What impatient fingers do. Each of these did nothing, or zoomed. */
+    @Test fun selectsForHastyFingers() {
+        open(demoFile())
+        goTo(1)
+        val dp = target.resources.displayMetrics.density
+        val word = at("etmir. Təyyarənin qanadı", 1)
+        val x = word.x.toFloat()
+        val y = word.y.toFloat()
+        val scale = onMain { model.viewport.scale }
+        fun selected(what: String) {
+            until(what) { model.selection?.text == "Təyyarənin" }
+            onMain { model.clearSelection() }
+            assertEquals(what, scale, onMain { model.viewport.scale }, 0.001f)
+        }
+        // A tap, and the same place again at once, this time held.
+        touch(Triple(0, x, y), Triple(40, x, y))
+        touch(Triple(0, x, y), Triple(1_200, x, y))
+        selected("the second touch")
+        // A tap elsewhere, and then the word.
+        touch(Triple(0, x, y + 150 * dp), Triple(40, x, y + 150 * dp))
+        touch(Triple(0, x, y), Triple(1_200, x, y))
+        selected("a touch soon after one elsewhere")
+        // It slips when it comes down, which moves the page a little, and then rests.
+        touch(Triple(0, x, y - 14 * dp), Triple(100, x, y), Triple(1_400, x, y))
+        until("after slipping") { model.selection != null }
+        shot("16-hasty")
+        onMain { model.clearSelection() }
+        // Two quick taps still zoom.
+        touch(Triple(0, x, y), Triple(40, x, y))
+        touch(Triple(0, x, y), Triple(40, x, y))
+        until("zoomed") { model.viewport.scale > scale * 1.2f }
+        assertNull(onMain { model.selection })
     }
 
     /** The voice of the emulator may be missing, so what it would say is told here. */

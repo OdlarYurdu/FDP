@@ -315,6 +315,8 @@ class ReaderModel(
             pending = pending.filter { it.page != page || it.revision > revision(page) }
             if (carried?.let { it.page == page && it.revision <= revision(page) } == true) carried = null
         }
+        renderer.lacksText = ::lacksText
+        renderer.readText = { textOf(it) }
     }
 
     // ---- Opening and closing ------------------------------------------------------------------
@@ -479,6 +481,7 @@ class ReaderModel(
         finishText()
         choose(Tool.VIEW)
         endSearch()
+        texts.clear()
         renderer.rest()
     }
 
@@ -779,7 +782,7 @@ class ReaderModel(
         val with = tool
         clearSelection()
         scope.launch {
-            val quads = engine { pageText(page).run { touch.find(this)?.let(::areas) } }.orEmpty()
+            val quads = textOf(page)?.run { touch.find(this)?.let(::areas) }.orEmpty()
             when {
                 quads.isNotEmpty() -> markText(page, quads, with)
                 with == Tool.REDACT -> redactArea(page, PRect.of(touch.from, touch.to))
@@ -791,7 +794,7 @@ class ReaderModel(
     fun markWord(page: Int, at: PPoint, reach: Float) {
         val with = tool
         scope.launch {
-            val quads = engine { pageText(page).run { wordAt(at, reach)?.let(::areas) } }.orEmpty()
+            val quads = textOf(page)?.run { wordAt(at, reach)?.let(::areas) }.orEmpty()
             if (quads.isEmpty()) say(R.string.msg_no_text_here) else markText(page, quads, with)
         }
     }
@@ -1027,6 +1030,33 @@ class ReaderModel(
 
     // ---- Text selection -----------------------------------------------------------------------
 
+    /**
+     * The letters of the last pages, each with the revision it was read at, or null where that failed. The engine does one
+     * thing at a time, and drawing a page full of pictures takes seconds: a finger that rests on a word must not wait for that.
+     */
+    private val texts = LinkedHashMap<Int, Pair<Int, PageText?>>()
+
+    fun lacksText(page: Int) = texts[page]?.first != revision(page)
+
+    private suspend fun textOf(page: Int): PageText? {
+        if (lacksText(page)) {
+            val now = revision(page)
+            val text = engine { runCatching { pageText(page) }.getOrNull() }
+            texts.remove(page)
+            texts[page] = now to text
+            while (texts.size > TEXTS) texts.remove(texts.keys.first())
+            return text
+        }
+        return texts[page]?.second
+    }
+
+    /** A finger has come down on the page and may stay to select something. */
+    fun touched(page: Int) {
+        if (!lacksText(page)) return
+        renderer.makeWay()
+        scope.launch { textOf(page) }
+    }
+
     private var selecting: Job? = null
     /** The word that a finger is held on, from which it can go on selecting. */
     private var heldWord: IntRange? = null
@@ -1034,20 +1064,32 @@ class ReaderModel(
     private fun select(page: Int, find: PageText.() -> IntRange?, then: (Selection) -> Unit = {}) {
         selecting?.cancel()
         selecting = scope.launch {
-            val found = engine { pageText(page).run { find()?.let { Selection(page, it, placesOf(it), areas(it), copy(it)) } } }?.takeIf { it.quads.isNotEmpty() } ?: return@launch
+            val text = textOf(page) ?: return@launch
+            // A page can have so many letters that the screen would falter.
+            val found = withContext(Dispatchers.Default) { text.find()?.let { Selection(page, it, text.placesOf(it), text.areas(it), text.copy(it)) } }?.takeIf { it.quads.isNotEmpty() } ?: return@launch
             selection = found
             then(found)
         }
     }
 
-    /** Selects the word nearest to a finger, if one is within [reach], and then calls [onFound]. */
-    fun selectWord(page: Int, at: PPoint, reach: Float, onFound: () -> Unit) {
+    /**
+     * Selects the word nearest to a finger, if one is within [reach], and then calls [onFound]. Returns false when it is known
+     * that there is none.
+     */
+    fun selectWord(page: Int, at: PPoint, reach: Float, onFound: () -> Unit): Boolean {
+        if (!lacksText(page) && texts[page]?.second?.wordAt(at, reach) == null) return false
         selectedAnnot = null
         heldWord = null
         select(page, { wordAt(at, reach) }) {
             heldWord = it.range
             onFound()
         }
+        return true
+    }
+
+    /** Says why no word can be selected on a page that is only a picture. */
+    fun tellOfPicture(page: Int) {
+        if (canEdit && !lacksText(page) && texts[page]?.second?.size == 0) say(R.string.msg_scan_needs_ocr)
     }
 
     /** Goes on selecting from the word that [selectWord] has found. */
@@ -1885,6 +1927,8 @@ class ReaderModel(
         const val THUMB_WIDTH = 360
         /** Pixels. */
         const val MAX_PICTURE = 3_000_000f
+        /** So many pages keep their letters ready. */
+        const val TEXTS = 6
         /** So many pages before and after the first one shown are looked at before it appears. */
         const val NEAR = 6
         /** One letter stands in a thick book hundreds of thousands of times. */
