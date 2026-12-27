@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SaveAs
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Slideshow
@@ -149,6 +150,7 @@ import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.web.FormulaDraft
+import az.odlaryurdu.fdp.table.XlsxBook
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.OLD_SLIDES
@@ -183,9 +185,10 @@ fun ReaderScreen(app: AppModel, model: ReaderModel) {
             Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
             Button(app::closeReader) { Text(stringResource(R.string.back)) }
         }
+        ReaderModel.Phase.Table -> MaterialTheme(readingScheme(model.settings)) { TableScreen(app, model) }
         ReaderModel.Phase.Ready -> MaterialTheme(readingScheme(model.settings)) { OpenDocument(app, model) }
     }
-    if (phase(model) != ReaderModel.Phase.Ready) BackHandler { app.closeReader() }
+    if (phase(model).let { it != ReaderModel.Phase.Ready && it != ReaderModel.Phase.Table }) BackHandler { app.closeReader() }
 }
 
 private fun phase(model: ReaderModel) = model.phase
@@ -206,6 +209,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     var searches by rememberSaveable { mutableIntStateOf(0) }
     var annotating by rememberSaveable { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    /** To the table that these are the pages of. */
+    var returning by remember { mutableStateOf(false) }
     val marker = remember { MarkerPlace() }
     var settleFirst by remember { mutableStateOf(false) }
     var openLink by remember { mutableStateOf<String?>(null) }
@@ -264,6 +269,10 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         if (model.isDirty) leaving = true else app.close(model)
     }
 
+    fun back() {
+        if (!model.isTable) leave() else if (model.isDirty) returning = true else model.showTable()
+    }
+
     fun endModes() {
         annotating = false
         model.choose(Tool.VIEW)
@@ -284,7 +293,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             searching -> { searching = false; model.endSearch() }
             annotating || model.tool != Tool.VIEW -> endModes()
             model.canGoBack -> model.goBack()
-            else -> leave()
+            else -> back()
         }
     }
 
@@ -339,7 +348,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                             if (search) key(searches) {
                                 SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
                             } else TopBar(
-                            model, onBack = ::leave, onOpen = { opening = true }.takeUnless { several }, onSearch = { startSearch() }, onSave = { save() },
+                            model, onBack = ::back, onOpen = { opening = true }.takeUnless { several }, onSearch = { startSearch() }, onSave = { save() },
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
@@ -506,6 +515,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     }
     if (settleFirst) UnsavedDialog({ settleFirst = false }, onDiscard = { editOffice { then -> model.discardChanges(); then() } }) { editOffice(::save) }
     if (leaving) UnsavedDialog({ leaving = false }, onDiscard = { app.close(model) }) { save { app.close(model) } }
+    if (returning) UnsavedDialog({ returning = false }, onDiscard = model::showTable) { save() }
     if (opening) OpenSheet(app, { opening = false }, pickFile)
 }
 
@@ -564,7 +574,7 @@ private fun Drawer(open: Boolean, onClose: () -> Unit, content: @Composable () -
 
 /** One bar takes the place of another. */
 @Composable
-private fun <T> Swap(state: T, content: @Composable (T) -> Unit) = AnimatedContent(
+internal fun <T> Swap(state: T, content: @Composable (T) -> Unit) = AnimatedContent(
     state, transitionSpec = { fadeIn(tween(180, 40)) + scaleIn(tween(180, 40), 0.96f) togetherWith fadeOut(tween(90)) }, label = "bar",
 ) { content(it) }
 
@@ -590,6 +600,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
             if (model.canRedo || LocalConfiguration.current.screenWidthDp >= 480) IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)
         }
         if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
+        if (model.isTable) IconAction(Icons.Rounded.TableChart, R.string.table_view, onClick = onBack)
         IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
         // With changes there are more buttons, and a small phone has no room for all of them.
         val inMenu = onOpen != null && (model.isDirty || model.canUndo || model.canRedo) && LocalConfiguration.current.screenWidthDp < 380
@@ -691,7 +702,7 @@ private fun BoxScope.PageMarker(model: ReaderModel, visible: Boolean, place: Mar
 // ---- System -----------------------------------------------------------------------------------
 
 @Composable
-private fun KeepScreenOn(on: Boolean) {
+internal fun KeepScreenOn(on: Boolean) {
     val view = LocalView.current
     DisposableEffect(on) {
         view.keepScreenOn = on
@@ -735,7 +746,7 @@ fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "docx" -> DOCX_TYPE
     "doc" -> OLD_WORD_TYPE
     in OLD_SLIDES -> OLD_SLIDES_TYPE
-    else -> name.substringAfterLast('.').lowercase().let { SLIDES_TYPES[it] ?: TextPages.TYPES[it] } ?: "*/*"
+    else -> name.substringAfterLast('.').lowercase().let { SLIDES_TYPES[it] ?: TextPages.TYPES[it] ?: XlsxBook.TYPES[it] } ?: "*/*"
 }
 
 /** Links to other places, such as files or commands of other apps, are not followed: a document may come from anyone. */

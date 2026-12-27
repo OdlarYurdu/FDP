@@ -3,7 +3,7 @@
     <string name="app_name" translatable="false">FDP</string>
     <string name="about">About</string>
     <string name="about_app">About FDP</string>
-    <string name="about_text">A free and open reader and editor for PDF, Word and PowerPoint. It scans paper and turns pictures into PDF too. Everything happens on your device: no account, no ads, no tracking.</string>
+    <string name="about_text">A free and open reader and editor for PDF, Word and PowerPoint. It shows Excel tables, scans paper and turns pictures into PDF, too. Everything happens on your device: no account, no ads, no tracking.</string>
     <string name="add_pages">Add pages</string>
     <string name="add_pages_at">New pages will start at number %1$d.</string>
     <string name="add_pictures">Add pictures</string>
@@ -267,7 +267,7 @@
     <string name="next">Next</string>
     <string name="ocr_pages">Pages</string>
     <string name="ocr_text">Makes scanned pages searchable. The pages look the same; an invisible text layer is added. Works offline.</string>
-    <string name="office_old">this is an old Office format. Save it as .docx or .pptx first.</string>
+    <string name="office_old">this is an old Office format. Save it as .docx, .pptx or .xlsx first.</string>
     <string name="old_word_locked">this document is protected with a password. Remove the password in Word first.</string>
     <string name="ok">OK</string>
     <string name="opacity">Opacity</string>
@@ -528,4 +528,35 @@
     <string name="word_resumed">The editor was restarted. Please check your last changes.</string>
     <string name="word_style">Style</string>
     <string name="word_table">Table</string>
+    <string name="busy_pages">Making pages…</string>
+    <string name="cell_below">Cell below</string>
+    <string name="cell_above">Cell above</string>
+    <string name="cell_right">Cell to the right</string>
+    <string name="cell_left">Cell to the left</string>
+    <string name="table_pages">Show as pages</string>
+    <string name="table_view">Show as a table</string>
+    <string name="table_sum">Sum</string>
+    <string name="table_average">Average</string>
+    <string name="table_count">Filled</string>
+    <string name="table_least">Smallest</string>
+    <string name="table_most">Largest</string>
+    <string name="table_go">Go to a cell</string>
+    <string name="table_go_hint">Such as B12 or A1:D20</string>
+    <string name="table_go_wrong">There is no such cell here</string>
+    <string name="table_fit">Fit the width</string>
+    <string name="table_fit_screen">Fit to the screen</string>
+    <string name="table_empty">This sheet is empty</string>
+    <string name="table_cell_empty">Empty</string>
+    <string name="table_too_much">That is too much to copy at once</string>
+    <string name="table_cut_here">This sheet is very long. Its last rows are not shown.</string>
+    <string name="table_drawings">The charts and pictures of this sheet are not shown.</string>
+    <string name="table_protected">this workbook is protected with a password. Remove the password in Excel first.</string>
+    <plurals name="table_rows">
+        <item quantity="one">%d row</item>
+        <item quantity="other">%d rows</item>
+    </plurals>
+    <plurals name="table_columns">
+        <item quantity="one">%d column</item>
+        <item quantity="other">%d columns</item>
+    </plurals>
 </resources>

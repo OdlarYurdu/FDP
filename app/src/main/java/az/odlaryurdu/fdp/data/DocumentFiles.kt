@@ -19,6 +19,7 @@ import az.odlaryurdu.fdp.reader.PickedPicture
 import az.odlaryurdu.fdp.engine.word.old.OldSlides
 import az.odlaryurdu.fdp.engine.word.old.OldWord
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.table.XlsxBook
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.word.OLD_SLIDES_TYPE
 import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
@@ -85,6 +86,7 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         file.inputStream().use { it.head(1024) }.toString(Charsets.ISO_8859_1).contains("%PDF-") -> "pdf"
         WordFile.isWord(file) -> "docx"
         WordFile.isSlides(file) -> "pptx"
+        XlsxBook.isBook(file) -> "xlsx"
         OldWord.isOldWord(file) -> "doc"
         OldSlides.isOldSlides(file) -> "ppt"
         else -> null
@@ -103,6 +105,7 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         "text/x-markdown" -> "md"
         "text/comma-separated-values" -> "csv"
         else -> SLIDES_TYPES.entries.firstOrNull { it.value.equals(type, ignoreCase = true) }?.key
+            ?: XlsxBook.TYPES.entries.firstOrNull { it.value.equals(type, ignoreCase = true) }?.key
             ?: TextPages.TYPES.entries.firstOrNull { it.value == type }?.key
             ?: "txt".takeIf { type?.startsWith("text/") == true }
     }

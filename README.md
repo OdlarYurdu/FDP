@@ -1,6 +1,6 @@
 # FDP
 
-**Android üçün sadə, pulsuz və açıq mənbəli PDF, Word və PowerPoint oxuyucusu və redaktoru.** Quruluşu [Okular](https://okular.kde.org/)-dan, görünüşü Material 3-dən gəlir. Android 12 və yuxarı.
+**Android üçün sadə, pulsuz və açıq mənbəli PDF, Word və PowerPoint oxuyucusu və redaktoru, Excel cədvəllərinin oxuyucusu.** Quruluşu [Okular](https://okular.kde.org/)-dan, görünüşü Material 3-dən gəlir. Android 12 və yuxarı.
 
 Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet yalnız GitHub-da yeni versiya olub-olmadığını yoxlamaq və onu yükləmək üçün istifadə olunur. Avtomatik yoxlama parametrlərdən söndürülür, onda yalnız “Yeni versiyanı indi yoxla” basılanda yoxlanılır. Tətbiq GitHub-dan başqa heç bir ünvana etibar etmir (`res/xml/network.xml`), Word redaktorunun isə şəbəkəyə çıxışı ümumiyyətlə yoxdur.
 
@@ -16,6 +16,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 | **Word** (DOCX, DOC) | bəli | Word kimi, tam | DOCX, PDF |
 | **PowerPoint** (PPTX, PPSX) | bəli | slaydların mətni | PPTX, Word, PDF |
 | **Köhnə PowerPoint** (PPT, PPS) | bəli | slaydların mətni, yeni PPTX-də | PPTX, Word, PDF |
+| **Excel** (XLSX, XLSM) və **CSV, TSV** | bəli | səhifələrində qeydlər | PDF, Word |
 
 **Oxumaq**
 - Fasiləsiz sürüşdürmə və ya kitab kimi vərəqləmə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
@@ -26,7 +27,13 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - 4 rəng rejimi: adi, mavi işığı kəsən göz qoruma, OLED (tam qara kağız, ağ hərflər, şəkillər öz rəngində) və kontrast; tətbiqin özü üçün açıq, tünd və OLED mövzu; kənarların kəsilməsi
 - Səsli oxu (oxunan cümlə və söz səhifədə işarələnir), təqdimat rejimi (ekranda çəkməklə), çap
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
-- Mətn (TXT), Markdown, veb səhifə (HTML) və cədvəl (CSV, TSV) səhifə-səhifə oxunur: axtarış, səsli oxu, qeydlər, birləşdirmə, Word-ə çevirmə işləyir. Faylın özü dəyişmir, qeydlər və redaktə PDF kimi saxlanılır
+- Mətn (TXT), Markdown və veb səhifə (HTML) səhifə-səhifə oxunur: axtarış, səsli oxu, qeydlər, birləşdirmə, Word-ə çevirmə işləyir. Faylın özü dəyişmir, qeydlər və redaktə PDF kimi saxlanılır
+
+**Cədvəllər (XLSX, CSV, TSV)**
+- Səhifə yox, əsl cədvəl kimi açılır: yerində qalan başlıqlar, iki barmaqla böyütmə, vərəqlər aşağıda, birləşmiş xanalar, sərhədlər, rənglər, şərti rənglər və zolaqlar, rəqəm və tarixlər Excel-dəki kimi
+- Xanaya toxunanda tam qiyməti, düsturu, qeydi və keçidi görünür; basılı tutub çəkəndə bir neçə xana seçilir və cəmi, ortası, ən kiçiyi, ən böyüyü deyilir; seçilən yer Excel-ə yapışdırmaq üçün kopyalanır
+- Bütün vərəqlərdə axtarış, xanaya keçmək, sütunun enini dəyişmək; tünd mövzuda cədvəl də tünd olur
+- Bir toxunuşla səhifələrə çevrilir: qeydlər, çap, PDF və Word kimi saxlamaq, başqa sənədlərlə birləşdirmək
 
 **Word (DOCX, DOC)**
 - DOCX fayllar PDF kimi, səhifə-səhifə oxunur
@@ -70,7 +77,8 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 
 - PDF → Word mətnin rahat redaktəsi üçündür: sətir və səhifə sonları bir qədər sürüşə, mürəkkəb səhifə quruluşu sadələşə bilər. Diaqram və düsturlar şəkil kimi keçir. Skan olunmuş sənəddə əvvəlcə mətn tanınmalıdır.
 - Təqdimat oxunanda animasiya, keçid və video oynadılmır (videonun ilk şəkli görünür), amma faylda qalır. Redaktədə yalnız mətn dəyişir: yeni slayd və şəkil əlavə olunmur, diaqram və SmartArt-ın yazısı dəyişmir; telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .ppt-də animasiya qalmır, diaqram şəkil kimi görünür. Word və PowerPoint 97-dən əvvəlki, həmçinin parollu .doc və .ppt açılmır.
-- Veb səhifə internetsiz və skriptsiz açılır: yalnız faylın öz içindəki şəkillər görünür. CSV-də 20 000-dən artıq sətir, 256-dan artıq sütun göstərilmir; 8 MB-dan böyük mətn faylı açılmır.
+- Veb səhifə internetsiz və skriptsiz açılır: yalnız faylın öz içindəki şəkillər görünür. 8 MB-dan böyük mətn faylı açılmır.
+- Cədvəllər yalnız oxunur: xanalar dəyişdirilmir. Diaqram və şəkillər göstərilmir (bu barədə yazılır), düsturların nəticəsi faylda saxlanılandır, telefonda yenidən hesablanmır. Milyondan artıq dolu xananın qalanı göstərilmir; səhifəyə çevirəndə bir vərəqdən ən çoxu 20 000 sətir və 256 sütun düşür. Köhnə .xls və parollu fayllar açılmır.
 - Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; tanınan mətn onları axtarılan edir. Əlyazma, ərəb və kiril yazısı tanınmır.
@@ -150,13 +158,14 @@ MuPDF sənədi eyni anda bir axından istifadə oluna bilər, ona görə bütün
 
 ## English
 
-FDP ("PDF" backwards) is a free reader and editor of PDF, Word and PowerPoint documents for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani.
+FDP ("PDF" backwards) is a free reader and editor of PDF, Word and PowerPoint documents, and a reader of Excel tables, for Android 12+, laid out like KDE's Okular with a Material 3 look, in English and Azerbaijani.
 
 - **PDF**: edits printed text live on the page and moves what stands below out of the way; find and replace; annotations with a list of all highlights and notes that can be saved as Word or text; formulas (integrals, sums, matrices and the other elements of LibreOffice Math); pages, forms, drawn signatures, real redaction; merging, splitting and shrinking. What is blacked out leaves the file, with its hidden copies.
 - **Several documents at once**: up to five, each with its own page and unsaved changes.
 - **Word (DOCX, and DOC of Word 97 to 2003)**: opens like a PDF and is edited like in Word. An old DOC is never written over: editing makes a new DOCX. A PDF can be turned into a Word document with real paragraphs, lists and tables.
 - **PowerPoint (PPTX)**: read like a PDF, one slide per page. The text of slides can be changed and saved as PowerPoint, with pictures, design and animations untouched, and a presentation can become a Word document. Presentations of PowerPoint 97 to 2003 (.ppt) are read, too; changing their text makes a new PPTX.
-- **Text, Markdown, web pages and tables (CSV, TSV)**: laid out on pages and read like a PDF. A web page gets neither scripts nor the network. The file itself is never changed.
+- **Excel (XLSX) and tables as text (CSV, TSV)**: a real table, not pages: headings that stay in place, pinch to zoom, joined cells, conditional colours, numbers and dates as Excel shows them. Touch a cell for its value and formula, hold and draw for sums and averages, search all sheets. One tap turns it into pages for notes, printing and PDF. Tables are only read: cells cannot be changed, and charts and pictures are not shown.
+- **Text, Markdown and web pages**: laid out on pages and read like a PDF. A web page gets neither scripts nor the network. The file itself is never changed.
 - **Scanner**: its own camera with live edges, photos taken by themselves, bent pages made flat, black letters on white paper, hints when a photo is bad, and offline text recognition in languages with Latin letters. Hundreds of pictures become one PDF.
 - **Reading at night**: black paper with pictures in their own colours.
 

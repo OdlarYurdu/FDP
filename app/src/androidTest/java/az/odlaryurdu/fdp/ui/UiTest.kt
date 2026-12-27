@@ -102,6 +102,10 @@ import android.content.pm.PackageManager
 import az.odlaryurdu.fdp.engine.PictureLayout
 import az.odlaryurdu.fdp.engine.PicturePdf
 import az.odlaryurdu.fdp.scan.Filter
+import az.odlaryurdu.fdp.table.Choice
+import az.odlaryurdu.fdp.table.SheetView
+import az.odlaryurdu.fdp.table.XlsxBook
+import az.odlaryurdu.fdp.table.Names as CellNames
 
 /**
  * Walks through the app like a user and keeps a picture of every step.
@@ -1744,11 +1748,123 @@ class UiTest {
 
     @Test fun readsTablesOfText() {
         val rows = (1..90).joinToString("\n") { "Nərə $it;Acipenser gueldenstaedtii;\"Kür; Mingəçevir\";${it * 3},5;Qeyd nömrə $it" }
-        open(written("cedvel.csv", "Növ;Latınca;Bölgə;Çəki;Qeyd\n$rows\n"), "Cədvəl.csv", "text/csv")
+        openTable(written("cedvel.csv", "Növ;Latınca;Bölgə;Çəki;Qeyd\n$rows\n"), "Cədvəl.csv", "text/csv")
+        assertTrue(onMain { grid.sheet.run { rowCount == 91 && columnCount == 5 && frozenRows == 1 } })
+        shot("51-csv")
+        showPages()
         shot("51-table")
         assertTrue(onMain { model.pageCount in 2..6 })
         val last = runBlocking { model.plainText(model.pageCount - 1) }
         assertTrue(last, "Latınca" in last && "Kür; Mingəçevir" in last && "270,5" in last && "Qeyd nömrə 90" in last)
+    }
+
+    private val grid: SheetView get() = model.table!!.view!!
+
+    private fun openTable(file: File, title: String, type: String) {
+        val uri = store(file, title, type)
+        start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        until("table", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Table && it.table?.view?.isReady == true } == true }
+    }
+
+    private fun showPages() {
+        press(R.string.table_pages)
+        until("pages", SLOW) { model.phase == ReaderModel.Phase.Ready && model.viewport.isReady && model.busy == null }
+        find(By.text(s(R.string.bar_tools)))
+    }
+
+    /** The middle of a cell on the screen. */
+    private fun cell(name: String): Point {
+        val (row, column) = CellNames.parse(name)!!
+        val corner = find(By.res("table")).visibleBounds
+        return onMain { grid.run { Point(corner.left + (screenX(column) + columns.size(column) * scale / 2).toInt(), corner.top + (screenY(row) + rows.size(row) * scale / 2).toInt()) } }
+    }
+
+    private fun tapCell(name: String) = cell(name).let { device.click(it.x, it.y) }
+
+    @Test fun readsWorkbooks() {
+        val file = demoFile("cedvel.xlsx")
+        openTable(file, "Balıqlar.xlsx", XlsxBook.TYPES["xlsx"]!!)
+        assertTrue(onMain { model.isTable && !model.isDirty && grid.frozenRows == 1 && grid.frozenColumns == 2 })
+        assertEquals(3, device.findObjects(By.res("sheet-tab")).size)
+        shot("52-xlsx")
+
+        // One cell, with how it is computed, and its note.
+        tapCell("B3")
+        until("a cell") { grid.area?.toString() == "B3" }
+        find(By.text("B3"))
+        shot("52-cell")
+        // Several, by a finger that rests and then goes on.
+        val from = cell("C5")
+        val to = cell("E12")
+        assertTrue(device.swipe(arrayOf(from, from, from, to), 60))
+        until("several cells") { grid.area?.run { top == 4 && left == 2 && bottom >= 10 && right >= 3 } == true }
+        find(By.text(s(R.string.table_sum)))
+        shot("52-range")
+        // A whole column by its letter.
+        val head = cell("E2").let { Point(it.x, find(By.res("table")).visibleBounds.top + onMain { grid.headHeight / 2 }.toInt()) }
+        device.click(head.x, head.y)
+        until("a column") { grid.choice?.kind == Choice.Kind.COLUMNS && grid.area?.left == 4 }
+        find(By.text(s(R.string.table_average)))
+        shot("52-column")
+        val width = onMain { grid.columns.size(4) }
+        press(R.string.table_fit)
+        until("another width") { grid.columns.size(4) != width }
+
+        // Moving and growing.
+        val middle = find(By.res("table")).visibleBounds
+        device.swipe(middle.centerX(), middle.bottom - 100, middle.centerX(), middle.top + 200, 12)
+        until("further down") { grid.y > 100 }
+        find(By.res("table")).pinchOpen(0.6f)
+        until("larger") { grid.zoom > 1.1f }
+        shot("52-larger")
+        device.pressBack()
+        assertEquals(null, onMain { grid.choice })
+
+        press(R.string.search)
+        find(By.res("search-text")).text = "nərə"
+        until("found") { model.table!!.run { !state.running && count > 3 && hit != null } }
+        shot("52-search")
+        device.pressBack()
+        until("the end of the search") { model.table!!.count == 0 }
+        if (device.hasObject(By.res("search-text"))) device.pressBack()
+
+        // Another sheet, with joined cells and lines.
+        click(By.res("sheet-tab").hasDescendant(By.text("Hesabat")))
+        until("the report") { model.table!!.tab == 1 && model.table!!.view != null }
+        shot("52-report")
+        device.setOrientationLeft()
+        try {
+            until("across") { grid.isReady && model.table!!.tab == 1 }
+            shot("52-wide")
+        } finally {
+            device.setOrientationNatural()
+        }
+        until("upright again") { app.reader?.table?.view?.isReady == true }
+        onMain { app.settings.theme = ThemeMode.OLED }
+        click(By.res("sheet-tab").hasDescendant(By.text("Nümunələr")))
+        until("the first sheet") { model.table!!.tab == 0 }
+        shot("52-dark")
+        onMain { app.settings.theme = ThemeMode.SYSTEM }
+
+        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        assertTrue(shared.name.endsWith(".xlsx") && shared.readBytes().contentEquals(file.readBytes()))
+
+        // As pages it can do all that a PDF can.
+        showPages()
+        shot("52-pages")
+        assertTrue(onMain { model.pageCount > 10 && model.isText && model.canAnnotate })
+        val text = runBlocking { model.plainText(0) }
+        assertTrue(text, "Kütüm" in text && "Acipenser" in text)
+        press(R.string.table_view)
+        until("the table") { model.phase == ReaderModel.Phase.Table }
+        showPages()
+        note("Yoxla")
+        press(R.string.table_view)
+        // What was written on the pages is asked about first.
+        tap(R.string.discard)
+        until("the table again") { model.phase == ReaderModel.Phase.Table && !model.isDirty }
+        // The list has a picture of it.
+        assertTrue(app.files.thumbnail(model.uri.toString()).exists())
     }
 
     /** A page from anywhere can neither run anything, nor call home, nor go elsewhere, nor see files. */

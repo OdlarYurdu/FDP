@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -83,7 +84,7 @@ private fun DocumentTab(doc: ReaderModel, isShown: Boolean, onClose: () -> Unit,
             .selectable(isShown, role = Role.Tab, onClick = onChoose).testTag("document-tab").padding(start = 12.dp, end = if (isShown) 0.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val icon = if (doc.word == null) Icons.Rounded.PictureAsPdf else if (doc.isSlides) Icons.Rounded.Slideshow else Icons.Rounded.Description
+        val icon = if (doc.word == null) Icons.Rounded.PictureAsPdf else if (doc.isSlides) Icons.Rounded.Slideshow else if (doc.isTable) Icons.Rounded.TableChart else Icons.Rounded.Description
         Icon(icon, null, Modifier.size(18.dp), on)
         Text((if (doc.isDirty) "• " else "") + doc.title, Modifier.padding(start = 6.dp).widthIn(max = 150.dp), on, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
         if (isShown) {

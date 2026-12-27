@@ -38,6 +38,10 @@ object TextToPdf {
                 throw IOException(context.getString(R.string.too_heavy), e)
             }
         }
+        print(context, sheet, target)
+    }
+
+    suspend fun print(context: Context, sheet: TextPages.Sheet, target: File) {
         withContext(Dispatchers.Main) {
             val ready = CompletableDeferred<Unit>()
             val page = page(context, sheet.html.toByteArray(), ready)

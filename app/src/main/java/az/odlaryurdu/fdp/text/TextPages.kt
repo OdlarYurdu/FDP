@@ -160,12 +160,15 @@ object TextPages {
             append("</tbody></table>")
             if (shown.size < rows.size || columns < all) append("<p>").append(escape(more(rows.size - shown.size, all - columns))).append("</p>")
         }
-        val (width, height) = when {
-            needs <= A4_WIDTH -> A4_WIDTH to A4_HEIGHT
-            needs <= A4_HEIGHT -> A4_HEIGHT to A4_WIDTH
-            else -> min(needs, WIDEST_PAPER).let { it to it * A4_WIDTH / A4_HEIGHT }
-        }
+        val (width, height) = paper(needs)
         return Sheet(page(html, TABLE), width, height, NARROW_MARGIN)
+    }
+
+    /** Width and height of paper for something this wide: upright, across, or larger than any printer has. */
+    fun paper(needs: Int): Pair<Int, Int> = when {
+        needs <= A4_WIDTH -> A4_WIDTH to A4_HEIGHT
+        needs <= A4_HEIGHT -> A4_HEIGHT to A4_WIDTH
+        else -> min(needs, WIDEST_PAPER).let { it to it * A4_WIDTH / A4_HEIGHT }
     }
 
     /** Letters in a cell until the line breaks. */

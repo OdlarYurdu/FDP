@@ -1,10 +1,12 @@
-A free reader and editor of PDF, Word and PowerPoint documents for Android 12 and newer. No account, no ads, no tracking: documents stay on the phone.
+A free reader and editor of PDF, Word and PowerPoint documents, and a reader of Excel tables, for Android 12 and newer. No account, no ads, no tracking: documents stay on the phone.
 
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-- Text (.txt), Markdown (.md), web pages (.html) and tables (.csv, .tsv) open on pages like a PDF. You can search them, have them read aloud, mark and note things, merge them, and turn them into PDF or Word. The file itself stays as it is.
-- Tables get paper as wide as they need, and their head is repeated on every page.
+- Excel workbooks (.xlsx) and tables as text (.csv, .tsv) open as real tables: headings stay in place, two fingers make them larger, and all sheets are one tap away. Numbers, dates, colours, borders and joined cells look as they do in Excel.
+- Touch a cell to see its whole value, its formula and its note. Hold and draw to choose several and see their sum, average, smallest and largest, or to copy them. Search goes through all sheets.
+- One tap turns a table into pages, to write notes on, print, merge, or save as PDF or Word. Tables are only read for now: cells cannot be changed, and charts and pictures are not shown.
+- Text (.txt), Markdown (.md) and web pages (.html) open on pages like a PDF. You can search them, have them read aloud, mark and note things, merge them, and turn them into PDF or Word. The file itself stays as it is.
 - Web pages open without scripts and without the network, so they cannot tell anybody that you read them.
 - Some shapes in old presentations that LibreOffice had saved were missing. Now a plain shape stands in their place.
 

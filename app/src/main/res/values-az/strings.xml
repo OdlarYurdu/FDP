@@ -2,7 +2,7 @@
 <resources>
     <string name="about">Haqqında</string>
     <string name="about_app">FDP haqqında</string>
-    <string name="about_text">PDF, Word və PowerPoint üçün pulsuz və açıq mənbəli oxuyucu və redaktor. Kağızı skan edir, şəkillərdən PDF düzəldir. Hər şey cihazınızda baş verir: hesab, reklam və izləmə yoxdur.</string>
+    <string name="about_text">PDF, Word və PowerPoint üçün pulsuz və açıq mənbəli oxuyucu və redaktor. Excel cədvəllərini göstərir, kağızı skan edir, şəkillərdən PDF düzəldir. Hər şey cihazınızda baş verir: hesab, reklam və izləmə yoxdur.</string>
     <string name="add_pages">Səhifə əlavə et</string>
     <string name="add_pages_at">Yeni səhifələr %1$d nömrəsindən başlayacaq.</string>
     <string name="add_pictures">Şəkil əlavə et</string>
@@ -266,7 +266,7 @@
     <string name="next">Növbəti</string>
     <string name="ocr_pages">Səhifələr</string>
     <string name="ocr_text">Skan olunmuş səhifələrdə axtarış etməyə imkan verir. Səhifənin görünüşü dəyişmir, görünməz mətn qatı əlavə olunur. İnternetsiz işləyir.</string>
-    <string name="office_old">bu, köhnə Office formatıdır. Əvvəlcə .docx və ya .pptx kimi saxlayın.</string>
+    <string name="office_old">bu, köhnə Office formatıdır. Əvvəlcə .docx, .pptx və ya .xlsx kimi saxlayın.</string>
     <string name="old_word_locked">bu sənəd parolla qorunur. Əvvəlcə Word-də parolu götürün.</string>
     <string name="ok">OK</string>
     <string name="opacity">Qeyri-şəffaflıq</string>
@@ -527,4 +527,35 @@
     <string name="word_resumed">Redaktor yenidən başladı. Son dəyişikliklərinizi yoxlayın.</string>
     <string name="word_style">Stil</string>
     <string name="word_table">Cədvəl</string>
+    <string name="busy_pages">Səhifələr hazırlanır…</string>
+    <string name="cell_below">Aşağıdakı xana</string>
+    <string name="cell_above">Yuxarıdakı xana</string>
+    <string name="cell_right">Sağdakı xana</string>
+    <string name="cell_left">Soldakı xana</string>
+    <string name="table_pages">Səhifə kimi göstər</string>
+    <string name="table_view">Cədvəl kimi göstər</string>
+    <string name="table_sum">Cəm</string>
+    <string name="table_average">Orta</string>
+    <string name="table_count">Dolu</string>
+    <string name="table_least">Ən kiçik</string>
+    <string name="table_most">Ən böyük</string>
+    <string name="table_go">Xanaya keç</string>
+    <string name="table_go_hint">Məsələn, B12 və ya A1:D20</string>
+    <string name="table_go_wrong">Burada belə xana yoxdur</string>
+    <string name="table_fit">Enini uyğunlaşdır</string>
+    <string name="table_fit_screen">Ekrana sığdır</string>
+    <string name="table_empty">Bu vərəq boşdur</string>
+    <string name="table_cell_empty">Boş</string>
+    <string name="table_too_much">Bir dəfəyə kopyalamaq üçün çoxdur</string>
+    <string name="table_cut_here">Bu vərəq çox uzundur. Son sətirləri göstərilmir.</string>
+    <string name="table_drawings">Bu vərəqin diaqram və şəkilləri göstərilmir.</string>
+    <string name="table_protected">bu cədvəl parolla qorunur. Əvvəlcə Excel-də parolu götürün.</string>
+    <plurals name="table_rows">
+        <item quantity="one">%d sətir</item>
+        <item quantity="other">%d sətir</item>
+    </plurals>
+    <plurals name="table_columns">
+        <item quantity="one">%d sütun</item>
+        <item quantity="other">%d sütun</item>
+    </plurals>
 </resources>

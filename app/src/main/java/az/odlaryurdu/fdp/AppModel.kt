@@ -29,7 +29,12 @@ import az.odlaryurdu.fdp.engine.PageEditor
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.word.WordPasswordException
+import az.odlaryurdu.fdp.table.Book
+import az.odlaryurdu.fdp.table.TextBook
+import az.odlaryurdu.fdp.table.XlsxBook
 import az.odlaryurdu.fdp.text.TextPages
+import az.odlaryurdu.fdp.ui.GridFonts
+import az.odlaryurdu.fdp.web.BookToPdf
 import az.odlaryurdu.fdp.web.TextToPdf
 import kotlinx.coroutines.CancellationException
 import az.odlaryurdu.fdp.engine.PdfSession
@@ -104,6 +109,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val ocr = Ocr(app)
     val speech = Speech(app, scope)
     private val fonts = BundledFonts(app)
+    private val gridFonts = GridFonts(app)
 
     var screen by mutableStateOf(Screen.HOME)
     /** All open documents, in the order of their names above the page. */
@@ -229,9 +235,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val isOldSlides = !isWord && withContext(Dispatchers.IO) { OldSlides.isOldSlides(work) }
                 val isSlides = isOldSlides || !isWord && withContext(Dispatchers.IO) { WordFile.isSlides(work) }
                 val isOldWord = !isWord && !isSlides && withContext(Dispatchers.IO) { OldWord.isOldWord(work) }
-                val text = if (isWord || isSlides || isOldWord) null else withContext(Dispatchers.IO) { TextPages.kindOf(work, opened.title) }
+                val isOffice = isWord || isSlides || isOldWord
+                val book = if (isOffice) null else withContext(Dispatchers.IO) { bookOf(work, opened.title) }
+                val text = if (isOffice || book != null) null else withContext(Dispatchers.IO) { TextPages.kindOf(work, opened.title) }
                 when {
-                    isWord || isSlides || isOldWord -> {
+                    isOffice -> {
                         val pdf = files.newWorkFile("x.pdf")
                         val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
                         val office = if (isOldWord || isOldSlides) fromOld(work, isOldSlides) else work
@@ -248,6 +256,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             throw e
                         }
                         if (later()) { office.delete(); pdf.delete() } else show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
+                    }
+                    book != null -> if (!later()) {
+                        val source = ReaderModel.TableSource(book, gridFonts, getApplication<Application>().resources.displayMetrics.density) { pdf -> printBook(book, opened.uri, work, pdf) }
+                        show(opened.uri, opened.title, files.newWorkFile("x.pdf"), unsaved = false, word = work, table = source)
                     }
                     text != null -> {
                         val pdf = files.newWorkFile("x.pdf")
@@ -271,8 +283,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         editWord(opened.uri, opened.title, work, unsaved = false, protected = true)
                     }
                     withContext(Dispatchers.IO) { WordFile.isCompound(work) } -> {
-                        val slides = opened.title.substringAfterLast('.').lowercase() in SLIDES_TYPES
-                        throw IOException(getApplication<Application>().getString(if (slides) R.string.slides_protected else R.string.office_old))
+                        val kind = opened.title.substringAfterLast('.').lowercase()
+                        throw IOException(getApplication<Application>().getString(if (kind in SLIDES_TYPES) R.string.slides_protected else if (kind in XlsxBook.TYPES) R.string.table_protected else R.string.office_old))
                     }
                     else -> if (!later()) show(opened.uri, opened.title, work, unsaved = false)
                 }
@@ -317,6 +329,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return new
     }
 
+    /** The document as a table, or null when it is none. Blocking. */
+    private fun bookOf(work: File, title: String): Book? {
+        if (XlsxBook.isBook(work)) return XlsxBook(work)
+        val kind = TextPages.kindOf(work, title)
+        return if (kind == "csv" || kind == "tsv") TextBook(work, Names.withoutExtension(title), kind == "tsv") else null
+    }
+
+    /** Makes the pages that show [book], or takes those of the last time. */
+    private suspend fun printBook(book: Book, uri: Uri, work: File, pdf: File) {
+        val known = withContext(Dispatchers.IO) { files.laidOut(uri, work) }
+        if (withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) return
+        try {
+            if (book is TextBook) TextToPdf.convert(getApplication(), work, if (book.isTabbed) "tsv" else "csv", pdf) else BookToPdf.convert(getApplication(), book, fonts, pdf)
+        } catch (e: OutOfMemoryError) {
+            throw IOException(getApplication<Application>().getString(R.string.too_heavy), e)
+        }
+        withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+    }
+
     /**
      * WhatsApp hides what the sender called a document and gives it a number. Its own title is a better name for the copy
      * in the app then; without one the number stays.
@@ -357,7 +388,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Shows one more document. If it is open already, this takes the place of what was read before. */
-    private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false, bookmarks: List<Bookmark>? = null) {
+    private fun show(uri: Uri, title: String, work: File, unsaved: Boolean, word: File? = null, isSlides: Boolean = false, bookmarks: List<Bookmark>? = null, table: ReaderModel.TableSource? = null) {
         val old = readerOf(uri)
         val at = if (old != null) readers.indexOf(old).also { end(old, replaced = true) } else {
             while (readers.size >= MOST_OPEN) {
@@ -368,11 +399,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             readers.size
         }
         val place = Place(recovery.place(places.values.map { it.slot }))
-        val new = ReaderModel(uri, title, work, word, isSlides, unsaved, bookmarks, scope, settings, library, files, fonts, messages) { place.slot.forget(); overwritten(place) }
+        val new = ReaderModel(uri, title, work, word, isSlides, unsaved, bookmarks, scope, settings, library, files, fonts, messages, table) { place.slot.forget(); overwritten(place) }
         readers.add(at, new)
         places[new] = place
         bringUp(new)
-        new.open(null)
+        new.begin()
         scope.launch {
             while (true) {
                 delay(5000)
@@ -701,6 +732,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { files.copy(entry.uri.toUri(), file) }
         val isOldSlides = withContext(Dispatchers.IO) { OldSlides.isOldSlides(file) }
         if (isOldSlides || withContext(Dispatchers.IO) { OldWord.isOldWord(file) }) file = fromOld(file, isOldSlides).also(used::add)
+        withContext(Dispatchers.IO) { if (XlsxBook.isBook(file)) XlsxBook(file) else null }?.let { book ->
+            return files.newWorkFile("x.pdf").also(used::add).also { BookToPdf.convert(getApplication(), book, fonts, it) }
+        }
         withContext(Dispatchers.IO) { TextPages.kindOf(file, entry.title) }?.let { kind ->
             return files.newWorkFile("x.pdf").also(used::add).also { TextToPdf.convert(getApplication(), file, kind, it) }
         }

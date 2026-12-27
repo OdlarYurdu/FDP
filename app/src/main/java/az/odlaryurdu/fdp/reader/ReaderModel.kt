@@ -58,7 +58,10 @@ import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.web.FormulaDraft
+import az.odlaryurdu.fdp.table.Book
+import az.odlaryurdu.fdp.table.TableModel
 import az.odlaryurdu.fdp.text.TextPages
+import az.odlaryurdu.fdp.ui.GridFonts
 import az.odlaryurdu.fdp.word.OLD_SLIDES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -178,10 +181,16 @@ class ReaderModel(
     val files: DocumentFiles,
     private val fonts: BundledFonts,
     private val messages: Channel<Message>,
+    source: TableSource? = null,
     private val onSaved: () -> Unit,
 ) {
+    /** @property makePages writes the PDF that shows [book] */
+    class TableSource(val book: Book, val fonts: GridFonts, val density: Float, val makePages: suspend (File) -> Unit)
+
     sealed interface Phase {
         data object Loading : Phase
+        /** It is looked at as a table, and not as pages. */
+        data object Table : Phase
         data class Password(val wrong: Boolean) : Phase
         data class Failed(val reason: String) : Phase
         data object Ready : Phase
@@ -201,8 +210,12 @@ class ReaderModel(
         private set
     /** Presentations are for reading: there is no editor for them, only for the PDF that shows them. */
     val isSlides get() = fromSlides && word != null
+    val table = source?.let { TableModel(it.book, scope, it.fonts, it.density) }
+    private val makePages = source?.makePages
+    /** Until its pages are saved as a PDF, which is then the document. */
+    val isTable get() = table != null && word != null
     /** Text, Markdown, a table or a web page: read as the PDF that shows it, and edited as that. */
-    val isText get() = word != null && Names.extension(title) in TextPages.TYPES
+    val isText get() = isTable || word != null && Names.extension(title) in TextPages.TYPES
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
 
@@ -327,6 +340,61 @@ class ReaderModel(
     /** Runs [block] on the engine thread. Returns null when the document is gone. */
     private suspend fun <T> engine(block: PdfSession.() -> T): T? = withContext(Engine.dispatcher) { session?.block() }
 
+    /** Shows the document for the first time. */
+    fun begin() {
+        if (table == null) return open(null)
+        phase = Phase.Table
+        library.update(uri.toString(), title) { it.copy(openedAt = System.currentTimeMillis()) }
+        scope.launch {
+            val view = table.first() ?: return@launch
+            withContext(Dispatchers.IO) { runCatching { files.saveThumbnail(uri.toString(), table.picture(view, THUMB_WIDTH)) } }
+        }
+    }
+
+    /** Shows a table as pages, where one can make notes, print and all the rest. */
+    fun showPages(then: () -> Unit = {}) {
+        if (phase != Phase.Table) return
+        table?.endSearch()
+        if (pageCount > 0) {
+            phase = Phase.Ready
+            return then()
+        }
+        longTask(R.string.busy_pages, cancellable = true, measured = false) {
+            if (!workFile.exists()) try {
+                makePages!!(workFile)
+            } catch (e: Throwable) {
+                workFile.delete()
+                throw e
+            }
+            withContext(Engine.dispatcher) {
+                session?.close()
+                session = null
+                session = PdfSession.open(workFile, null, fonts)
+            }
+            loaded(library[uri.toString()]?.let { ReadingPosition(it.page, it.fraction, it.zoom) } ?: ReadingPosition(0))
+            phase = Phase.Ready
+            remember()
+            // The task ends first, or the next one could not begin.
+            scope.launch { then() }
+        }
+    }
+
+    /** From the pages back to the table. What was changed on them goes. */
+    fun showTable() {
+        if (!isTable || phase != Phase.Ready) return
+        val changed = isDirty
+        rest()
+        if (changed) {
+            bringBookmarksBack()
+            unsavedBase = false
+            isDirty = false
+            onSaved()
+            // They are read anew the next time.
+            pageSizes = emptyList()
+        }
+        phase = Phase.Table
+    }
+
     fun open(withPassword: String?) {
         phase = Phase.Loading
         scope.launch {
@@ -450,6 +518,7 @@ class ReaderModel(
     }
 
     private fun storeThumbnail() = scope.launch {
+        if (isTable) return@launch
         if (isEncrypted) {
             // The list of recent files must not show what the password hides.
             withContext(Dispatchers.IO) { files.thumbnail(uri.toString()).delete() }
@@ -498,7 +567,7 @@ class ReaderModel(
         renderer.clear()
         val s = scope
         // The document may be closed before there was time for its picture in the list.
-        val picture = phase == Phase.Ready && !isDirty && !isEncrypted
+        val picture = phase == Phase.Ready && !isDirty && !isEncrypted && !isTable
         val address = uri.toString()
         s.launch(NonCancellable) {
             withContext(Engine.dispatcher) {
@@ -1582,7 +1651,8 @@ class ReaderModel(
 
     // ---- Long tasks ---------------------------------------------------------------------------
 
-    private fun longTask(@StringRes label: Int, cancellable: Boolean = false, block: suspend () -> Unit) {
+    /** @param measured whether it is known how much of it is done */
+    private fun longTask(@StringRes label: Int, cancellable: Boolean = false, measured: Boolean = cancellable, block: suspend () -> Unit) {
         if (busy != null) return
         busy = Busy(label, null, null)
         val job = scope.launch {
@@ -1592,7 +1662,7 @@ class ReaderModel(
                 busy = null
             }
         }
-        if (cancellable) busy = Busy(label, 0f, job::cancel)
+        if (cancellable && job.isActive) busy = Busy(label, if (measured) 0f else null, job::cancel)
     }
 
     /** Makes a Word document out of this one and hands it to [then], which owns it from there on. */
