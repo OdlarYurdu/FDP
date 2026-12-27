@@ -3,12 +3,13 @@ A free reader and editor of PDF, Word and PowerPoint documents, and a reader of 
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-Excel sheets now look the way Excel shows them.
-- **Charts** of nearly every kind stand in the sheet: columns, lines, areas, pies, scatter, radar, stock, waterfall, histogram, treemap and more. Touch one and it fills the screen; slide a finger over it to read its values.
-- **Pictures and shapes** are shown too. A picture opens larger, and two fingers zoom in.
-- **Old Excel files** (.xls, from Excel 5 to 2003) open directly, with their charts and pictures. So do the web pages and texts that some banks call .xls.
-- Cells look right: words in several colours and sizes within one cell, turned and slanted text, icon sets, data bars, sparklines, double and diagonal borders.
-- All of this is also on the pages, for printing, notes and PDF.
+FDP is faster, most of all with Word and PowerPoint.
+- **Word documents and presentations** no longer wait for the large editor to load. FDP now lays them out itself, with their tables, lists, charts, pictures, shapes and notes, and shows them much sooner.
+- Documents with something unusual in them, such as equations, tracked changes or bent words, still take the longer way, so that nothing is shown wrongly. Their first page is there while the rest is being made, and Back stops it.
+- All 187 shapes of Office are drawn by their exact outlines, in Excel and Word too.
+- Links, headings and photos in their full quality stay in the pages.
+
+New in 2.6.0: Excel sheets show their charts, pictures and shapes, and old .xls files open directly.
 
 New in 2.5.1: all screens were looked at again, also on small phones, held sideways, with very large letters and on tablets.
 

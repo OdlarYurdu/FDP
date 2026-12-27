@@ -82,7 +82,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Təqdimat oxunanda animasiya, keçid və video oynadılmır (videonun ilk şəkli görünür), amma faylda qalır. Redaktədə yalnız mətn dəyişir: yeni slayd və şəkil əlavə olunmur, diaqram və SmartArt-ın yazısı dəyişmir; telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .ppt-də animasiya qalmır, diaqram şəkil kimi görünür. Word və PowerPoint 97-dən əvvəlki, həmçinin parollu .doc və .ppt açılmır.
 - Veb səhifə internetsiz və skriptsiz açılır: yalnız faylın öz içindəki şəkillər görünür. 8 MB-dan böyük mətn faylı açılmır.
 - Cədvəllər yalnız oxunur: xanalar dəyişdirilmir. Düsturların nəticəsi faylda saxlanılandır. Xəritə diaqramı sütunlarla göstərilir; göstərilə bilməyən rəsm varsa, bu barədə yazılır. Milyondan artıq dolu xananın qalanı göstərilmir; səhifəyə çevirəndə bir vərəqdən ən çoxu 20 000 sətir və 256 sütun düşür. Parollu fayllar və Excel 5-dən əvvəlki .xls açılmır.
-- Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
+- Word və slayd redaktorları, eləcə də içində düstur, dəyişiklik izi və ya əyri yazı kimi qeyri-adi şeylər olan sənədlər Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; tanınan mətn onları axtarılan edir. Əlyazma, ərəb və kiril yazısı tanınmır.
 - Sağdan sola yazılan (ərəb, ibrani) çap mətninin redaktəsi dəstəklənmir.
@@ -140,6 +140,7 @@ Testlər:
 |---|---|
 | `engine` | MuPDF üzərində PDF işi: mətn redaktəsi, qeydlər, formalar, səhifələr, saxlama. Android ekranından asılı deyil |
 | `engine/word` | PDF səhifəsindən Word sənədi: abzas, cədvəl və sütunların tapılması, DOCX yazılması. Saf Kotlin |
+| `office` | DOCX və PPTX-in redaktorsuz, birbaşa səhifələrə düzülməsi və PDF kimi yazılması |
 | `word` | Word və slayd redaktorlarının ekrana, Word sənədinin və təqdimatın PDF-ə bağlanması |
 | `web` | Şəbəkədən ayrılmış veb səhifə (Word və düstur redaktoru bunun üzərindədir) |
 | `reader` | Açıq sənədin vəziyyəti, səhifə düzülüşü, çəkim, səsli oxu, skan olunan səhifələr |
