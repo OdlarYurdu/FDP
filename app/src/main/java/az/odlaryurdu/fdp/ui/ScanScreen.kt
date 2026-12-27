@@ -330,7 +330,7 @@ private fun Look(icon: ImageVector, label: Int, on: Boolean, modifier: Modifier,
         Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, Modifier.size(22.dp), front)
-        Text(stringResource(label), color = front, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Label(label, front, MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -345,7 +345,7 @@ private fun Change(icon: ImageVector, label: Int, modifier: Modifier, on: Boolea
         ).padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
     ) {
         Box(Modifier.clip(CircleShape).background(if (on == true) scheme.primary.copy(alpha = 0.16f) else Color.Transparent).padding(14.dp, 3.dp)) { Icon(icon, null, Modifier.size(22.dp), front) }
-        Text(stringResource(label), color = front, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Label(label, front, MaterialTheme.typography.labelSmall, maxLines = 2)
     }
 }
 

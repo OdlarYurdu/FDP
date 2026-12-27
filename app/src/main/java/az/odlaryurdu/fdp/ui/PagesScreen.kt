@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -96,8 +97,11 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
                         Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = if (selected.isEmpty()) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                     )
-                    IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.canUndo, onClick = model::undo)
-                    IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)
+                    if (model.canUndo || model.canRedo) {
+                        IconAction(Icons.AutoMirrored.Rounded.Undo, R.string.undo, model.canUndo, onClick = model::undo)
+                        // Beside all of them a phone has no room for the name.
+                        if (model.canRedo || LocalConfiguration.current.screenWidthDp >= 480) IconAction(Icons.AutoMirrored.Rounded.Redo, R.string.redo, model.canRedo, onClick = model::redo)
+                    }
                     IconAction(Icons.Rounded.SelectAll, R.string.select_all) {
                         selected = if (selected.size == model.pageCount) emptySet() else (0 until model.pageCount).toSet()
                     }

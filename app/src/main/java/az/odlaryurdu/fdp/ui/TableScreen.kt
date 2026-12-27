@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -84,6 +86,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -111,6 +114,7 @@ import kotlinx.coroutines.withContext
 import az.odlaryurdu.fdp.table.Names as CellNames
 
 /** A workbook as a table: what is on it stays where it is, and nothing floats over it. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TableScreen(app: AppModel, model: ReaderModel) {
     val table = model.table ?: return
@@ -156,6 +160,8 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
     BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surfaceContainerLow)) {
         // Across, a phone has hardly any height to give away.
         val low = maxHeight < 480.dp
+        // Beside the keyboard the table itself needs what a small phone has left.
+        val typing = searching && WindowInsets.isImeVisible && maxHeight / LocalDensity.current.fontScale.coerceAtLeast(1f) < 700.dp
         Column(Modifier.fillMaxSize().windowInsetsPadding(sides)) {
             Column(Modifier.fillMaxWidth().statusBarsPadding()) {
                 Swap(searching) { search ->
@@ -186,11 +192,11 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
             }
             HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
             Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().animateContentSize()) {
-                view?.area?.let { area ->
+                view?.area?.takeUnless { typing }?.let { area ->
                     if (area.isOne || view.sheet.mergedAt(area.top, area.left) == area) CellCard(view, area, low, { going = true }, { openLink = it }) { copy(view, Area(area.top, area.left, area.top, area.left)) }
                     else RangeCard(view, area, { going = true }, ::copy, { table.painter.run { for (c in area.left..area.right.coerceAtMost(area.left + 100)) if (!view.columns.isHidden(c)) view.widen(c, widthFor(view, c)) } }) { copy(view, area) }
                 }
-                if (table.book.tabs.size > 1) SheetTabs(table, low)
+                if (table.book.tabs.size > 1 && !typing) SheetTabs(table, low)
             }
         }
     }

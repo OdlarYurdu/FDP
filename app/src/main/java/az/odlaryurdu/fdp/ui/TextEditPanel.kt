@@ -6,9 +6,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -58,7 +61,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -96,6 +101,7 @@ fun Modifier.covering(vp: Viewport): Modifier {
 }
 
 /** Where printed text is written anew while the page above shows how it will look. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
     var open by rememberSaveable { mutableStateOf<Drawer?>(null) }
@@ -106,6 +112,12 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
     val resources = LocalResources.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(edit) { focus.requestFocus() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // On a phone held sideways the keyboard leaves room for one row: the text, or what is opened above it.
+    val height = LocalWindowInfo.current.containerDpSize.height
+    val isLow = height < 480.dp
+    val typing = WindowInsets.isImeVisible
+    LaunchedEffect(typing) { if (typing && isLow) open = null }
     Column(Modifier.fillMaxWidth().covering(model.viewport).padding(8.dp), Arrangement.spacedBy(4.dp)) {
         if (open != null) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { when (open) {
             Drawer.LOOK -> Look(edit)
@@ -132,21 +144,34 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
                 scheme.error, style = MaterialTheme.typography.bodySmall,
             )
         }
-        // On a phone held sideways the keyboard leaves room for little more than a line.
-        val isLow = LocalWindowInfo.current.containerDpSize.height < 480.dp
-        OutlinedTextField(
-            edit.text, edit::write, Modifier.fillMaxWidth().focusRequester(focus).testTag("text-edit"),
+        // Some of the page has to stay in sight, on small phones and with large letters too.
+        val room = height / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val lines = when {
+            isLow -> if (typing) 1 else 3
+            open == Drawer.SIGNS -> if (room < 700.dp) 1 else 2
+            room < 700.dp -> if (room < 480.dp || open != null) 2 else 3
+            else -> 5
+        }
+
+        @Composable
+        fun field(modifier: Modifier) = OutlinedTextField(
+            edit.text, edit::write, modifier.focusRequester(focus).testTag("text-edit"),
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = if (style.bold ?: now.bold) FontWeight.Bold else FontWeight.Normal,
                 fontStyle = if (style.italic ?: now.italic) FontStyle.Italic else FontStyle.Normal,
                 fontFamily = fontOf(style.family ?: now.family),
             ),
             visualTransformation = remember(formulas, scheme.primary) { FormulaSigns(formulas.toMap(), scheme.primary) },
-            isError = edit.problem != null, maxLines = if (isLow || open == Drawer.SIGNS) 2 else 5, shape = RoundedCornerShape(16.dp),
+            isError = edit.problem != null, maxLines = lines, shape = RoundedCornerShape(16.dp),
         )
+        if (!isLow) field(Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            fun toggle(d: Drawer) { open = d.takeIf { it != open } }
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            fun toggle(d: Drawer) {
+                open = d.takeIf { it != open }
+                if (isLow && open != null) keyboard?.hide()
+            }
+            if (isLow) field(Modifier.weight(1f))
+            Row(if (isLow) Modifier else Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 Opener(Icons.Rounded.TextFormat, R.string.edit_look, open == Drawer.LOOK) { toggle(Drawer.LOOK) }
                 val color = stringResource(R.string.edit_color)
                 IconToggleButton(open == Drawer.COLOR, { toggle(Drawer.COLOR) }, Modifier.size(44.dp).semantics { contentDescription = color }) {

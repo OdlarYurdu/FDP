@@ -185,10 +185,13 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
   const mid = (e) => ({ x: (e.touches[0].clientX + e.touches[1].clientX) / 2, y: (e.touches[0].clientY + e.touches[1].clientY) / 2 });
   const gap = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
 
+  /** Where the pages begin. On a wide screen they stand in the middle. */
+  const start = () => (document.querySelector('.presentation-editor__viewport')?.getBoundingClientRect().left ?? 0) + window.scrollX;
+
   function startPinch(e) {
     touch = null;
     const m = mid(e);
-    pinch = { gap: gap(e), zoom: doc().getZoom(), factor: 1, x: m.x, y: m.y, now: m, page: { x: m.x + window.scrollX, y: m.y + window.scrollY } };
+    pinch = { gap: gap(e), zoom: doc().getZoom(), factor: 1, x: m.x, y: m.y, now: m, start: start(), page: { x: m.x + window.scrollX, y: m.y + window.scrollY } };
     root.style.transformOrigin = `${pinch.page.x}px ${pinch.page.y}px`;
     hide();
     frame.style.display = 'none';
@@ -211,7 +214,7 @@ export function installTouch({ doc, post, onFormula, finishWord, equations }) {
     zoomed = true;
     doc().setZoom(next);
     const k = next / p.zoom;
-    const place = () => window.scrollTo(p.page.x * k - p.now.x, p.page.y * k - p.now.y);
+    const place = () => window.scrollTo(start() + (p.page.x - p.start) * k - p.now.x, p.page.y * k - p.now.y);
     place();
     requestAnimationFrame(() => { place(); requestAnimationFrame(() => { place(); update(); }); });
   }

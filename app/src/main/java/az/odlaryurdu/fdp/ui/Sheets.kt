@@ -172,9 +172,9 @@ private fun ModeCard(mode: ColorMode, comfort: Float, sample: ImageBitmap?, on: 
                 Icon(Icons.Rounded.Check, null, Modifier.size(14.dp), scheme.onPrimary)
             }
         }
-        Text(
-            stringResource(mode.label()), Modifier.padding(top = 6.dp), if (on) scheme.primary else scheme.onSurface, style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Label(
+            mode.label(), if (on) scheme.primary else scheme.onSurface, MaterialTheme.typography.labelMedium.copy(fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
+            Modifier.padding(top = 6.dp), maxLines = 2,
         )
     }
 }
@@ -195,10 +195,7 @@ fun ToolsSheet(model: ReaderModel, onDismiss: () -> Unit, onAction: (ToolAction)
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(back.copy(alpha = alpha)), Alignment.Center) { Icon(icon, null, tint = front.copy(alpha = alpha)) }
-            Text(
-                stringResource(label), Modifier.padding(top = 6.dp), scheme.onSurface.copy(alpha = alpha), style = MaterialTheme.typography.labelMedium,
-                textAlign = TextAlign.Center, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
+            Label(label, scheme.onSurface.copy(alpha = alpha), MaterialTheme.typography.labelMedium, Modifier.padding(top = 6.dp), maxLines = 2, minLines = 2)
         }
     }
 

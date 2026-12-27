@@ -347,6 +347,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                     if (seen) model.showHit(model.search.current)
                 }
                 DisposableEffect(model) { onDispose { model.viewport.coverTopBy(0f) } }
+                // On a phone held sideways there was no room for it beside the keyboard.
+                val isLow = LocalConfiguration.current.screenHeightDp < 480
+                LaunchedEffect(typing) { if (searching && !typing && isLow) model.showHit(model.search.current) }
                 androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically(BAR_MOVE) { -it } + fadeIn(), slideOutVertically(BAR_MOVE) { -it } + fadeOut()) {
                     Panel(Modifier.onSizeChanged { above = it.height }.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 720.dp)) {
                         Column {
@@ -379,7 +382,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 androidx.compose.animation.AnimatedVisibility(showChrome && !typing, Modifier.align(Alignment.BottomCenter), slideInVertically(BAR_MOVE) { it } + fadeIn(), slideOutVertically(BAR_MOVE) { it } + fadeOut()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SpeechBar(app.speech, model)
-                        Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = 560.dp)) {
+                        Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = if (model.textEdit != null && LocalConfiguration.current.screenHeightDp < 480) 800.dp else 560.dp)) {
                             val edit = model.textEdit
                             if (edit != null) TextEditPanel(model, edit) else Swap(if (annotating) null else model.tool) { tool -> when (tool) {
                                 null -> AnnotationBar(model, onStamps = { overlay = Overlay.STAMPS }, onClose = ::endModes)
@@ -608,9 +611,12 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
         }
         if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
         if (model.isTable) IconAction(Icons.Rounded.TableChart, R.string.table_view, onClick = onBack)
-        IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
         // With changes there are more buttons, and beside all of them a phone has no room for the name.
-        val inMenu = onOpen != null && (model.isDirty || model.canUndo || model.canRedo) && LocalConfiguration.current.screenWidthDp < 480
+        val changed = model.isDirty || model.canUndo || model.canRedo
+        val width = LocalConfiguration.current.screenWidthDp
+        val inMenu = onOpen != null && changed && width < 480
+        val searchInMenu = changed && width < 360
+        if (!searchInMenu) IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
         if (onOpen != null && !inMenu) IconAction(Icons.Rounded.Add, R.string.open_another, onClick = onOpen)
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
@@ -619,6 +625,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
                 @Composable
                 fun item(label: Int, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
                     DropdownMenuItem({ Text(stringResource(label)) }, { menu = false; onClick() }, leadingIcon = { Icon(icon, null) }, enabled = enabled)
+                if (searchInMenu) item(R.string.search, Icons.Rounded.Search) { onSearch() }
                 if (inMenu) item(R.string.open_another, Icons.Rounded.Add) { onOpen() }
                 item(if (marked) R.string.bookmark_remove else R.string.bookmark_add, if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder) { model.toggleBookmark(model.currentPage) }
                 HorizontalDivider()
@@ -656,7 +663,7 @@ private fun RowScope.BarButton(icon: ImageVector, label: Int, enabled: Boolean =
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, Modifier.size(22.dp), tint)
-        Text(stringResource(label), Modifier.padding(top = 2.dp), tint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Label(label, tint, MaterialTheme.typography.labelSmall, Modifier.padding(top = 2.dp))
     }
 }
 

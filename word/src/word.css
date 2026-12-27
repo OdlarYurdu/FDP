@@ -30,3 +30,9 @@ html, body { margin: 0; background: transparent; -webkit-tap-highlight-color: tr
 
 /* The handles of a picture stand elsewhere when the page is not at its full size, and do nothing there. */
 .sd-editor-resize-container { display: none !important; }
+
+/* On a tablet the page stands in the middle. */
+@media screen and (min-width: 817px) {
+  .superdoc__layers, .superdoc__document, .superdoc__sub-document, .super-editor-container, .super-editor, .editor-element { width: 100% !important; }
+  .presentation-editor__viewport { margin-inline: auto; }
+}

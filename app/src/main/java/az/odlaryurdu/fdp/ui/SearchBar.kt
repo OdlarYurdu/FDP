@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -44,6 +45,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -101,6 +103,30 @@ fun SearchBar(search: Searching, onClose: () -> Unit, modifier: Modifier = Modif
         focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent,
         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
     )
+
+    @Composable
+    fun kinds(modifier: Modifier) = Segments(listOf(false to R.string.search_everywhere, true to R.string.search_word), options.wholeWord, modifier) { options = options.copy(wholeWord = it) }
+
+    @Composable
+    fun steps() {
+        Box(Modifier.widthIn(min = 56.dp).padding(start = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, Alignment.Center) {
+            when {
+                s.query.isBlank() -> Unit
+                s.running && search.count == 0 -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                search.count == 0 -> Text(stringResource(R.string.search_none), color = scheme.error, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                else -> Text(
+                    "${s.current + 1}/${search.count}" + if (s.more) "+" else "",
+                    Modifier.clip(RoundedCornerShape(10.dp)).then(if (onList == null) Modifier else Modifier.clickable(onClickLabel = stringResource(R.string.search_list), role = Role.Button, onClick = onList)).padding(8.dp, 12.dp).testTag("search-count"),
+                    if (onList == null) scheme.onSurfaceVariant else scheme.primary, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                )
+            }
+        }
+        IconAction(Icons.Rounded.KeyboardArrowUp, R.string.previous, search.count > 0) { search.go(-1) }
+        IconAction(Icons.Rounded.KeyboardArrowDown, R.string.next, search.count > 0) { search.go(1) }
+    }
+    // On a phone held sideways a second row would be behind the keyboard.
+    val window = LocalWindowInfo.current.containerDpSize
+    val oneRow = window.height < 480.dp && window.width >= 600.dp
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.close, onClick = onClose)
@@ -117,6 +143,10 @@ fun SearchBar(search: Searching, onClose: () -> Unit, modifier: Modifier = Modif
                 }),
                 colors = plain,
             )
+            if (oneRow) {
+                kinds(Modifier.width(184.dp))
+                steps()
+            }
             Box {
                 IconAction(Icons.Rounded.MoreVert, R.string.search_options) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
@@ -129,22 +159,9 @@ fun SearchBar(search: Searching, onClose: () -> Unit, modifier: Modifier = Modif
                 }
             }
         }
-        Row(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Segments(listOf(false to R.string.search_everywhere, true to R.string.search_word), options.wholeWord, Modifier.weight(1f)) { options = options.copy(wholeWord = it) }
-            Box(Modifier.widthIn(min = 56.dp).padding(start = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, Alignment.Center) {
-                when {
-                    s.query.isBlank() -> Unit
-                    s.running && search.count == 0 -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    search.count == 0 -> Text(stringResource(R.string.search_none), color = scheme.error, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
-                    else -> Text(
-                        "${s.current + 1}/${search.count}" + if (s.more) "+" else "",
-                        Modifier.clip(RoundedCornerShape(10.dp)).then(if (onList == null) Modifier else Modifier.clickable(onClickLabel = stringResource(R.string.search_list), role = Role.Button, onClick = onList)).padding(8.dp, 12.dp).testTag("search-count"),
-                        if (onList == null) scheme.onSurfaceVariant else scheme.primary, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                    )
-                }
-            }
-            IconAction(Icons.Rounded.KeyboardArrowUp, R.string.previous, search.count > 0) { search.go(-1) }
-            IconAction(Icons.Rounded.KeyboardArrowDown, R.string.next, search.count > 0) { search.go(1) }
+        if (!oneRow) Row(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            kinds(Modifier.weight(1f))
+            steps()
         }
         if (replacing && search.canReplace) {
             HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = scheme.outlineVariant.copy(alpha = 0.6f))

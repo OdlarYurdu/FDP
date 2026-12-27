@@ -172,19 +172,24 @@ private fun Slides(model: SlidesModel) = Row(Modifier.fillMaxWidth().heightIn(mi
     IconAction(Icons.AutoMirrored.Rounded.KeyboardArrowRight, R.string.next, ready && model.slide < model.count - 1) { model.show(model.slide + 1) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WritePanel(model: SlidesModel, chosen: SlidesModel.Chosen) = Column(Modifier.fillMaxWidth().padding(8.dp), Arrangement.spacedBy(4.dp)) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(chosen) { focus.requestFocus() }
     val isLow = LocalConfiguration.current.screenHeightDp < 480
-    OutlinedTextField(
-        chosen.value, model::write, Modifier.fillMaxWidth().focusRequester(focus).testTag("slide-text"),
-        textStyle = MaterialTheme.typography.bodyLarge, maxLines = if (isLow) 2 else 5, shape = RoundedCornerShape(16.dp),
+
+    @Composable
+    fun field(modifier: Modifier, lines: Int) = OutlinedTextField(
+        chosen.value, model::write, modifier.focusRequester(focus).testTag("slide-text"), textStyle = MaterialTheme.typography.bodyLarge, maxLines = lines, shape = RoundedCornerShape(16.dp),
     )
+    if (!isLow) field(Modifier.fillMaxWidth(), 5)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // On a phone held sideways the keyboard leaves room for one row.
+        if (isLow) field(Modifier.weight(1f), if (WindowInsets.isImeVisible) 1 else 3)
         IconAction(Icons.Rounded.KeyboardArrowUp, R.string.slides_text_before, model.texts > 1) { model.next(-1) }
         IconAction(Icons.Rounded.KeyboardArrowDown, R.string.slides_text_after, model.texts > 1) { model.next(1) }
-        Spacer(Modifier.weight(1f))
+        if (!isLow) Spacer(Modifier.weight(1f))
         FilledIconButton(model::leave, Modifier.size(48.dp)) { Icon(Icons.Rounded.Check, stringResource(R.string.done)) }
     }
 }

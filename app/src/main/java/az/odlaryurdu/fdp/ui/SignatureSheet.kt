@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -142,13 +143,13 @@ fun SignatureSheet(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) = Sheet(o
         INKS.forEachIndexed { i, (c, name) -> Dot(c, stringResource(name), i == chosen) { chosen = i } }
         Box(Modifier.weight(1f))
         TextButton({ strokes.clear() }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.clear)) }
-        Button({
-            val png = toPng(strokes, ink.toArgb())
-            // Without room for it the signature is only not there the next time.
-            runCatching { store.writeBytes(png) }.onFailure { store.delete() }
-            onDone(png)
-        }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.place)) }
     }
+    Button({
+        val png = toPng(strokes, ink.toArgb())
+        // Without room for it the signature is only not there the next time.
+        runCatching { store.writeBytes(png) }.onFailure { store.delete() }
+        onDone(png)
+    }, Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 12.dp).heightIn(min = 48.dp), enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.place)) }
 }
 
 /** The strokes on a transparent background, cropped, at three times the screen size for printing. */

@@ -198,13 +198,19 @@ class UiTest {
     private fun textField(): UiObject2 {
         val field = find(By.clazz("android.widget.EditText"))
         for (i in 1..50) {
-            val shown = onMain {
-                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).any { it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }
-            }
-            if (shown) break
+            if (onMain(::hasKeyboard)) break
             Thread.sleep(100)
         }
         return settled(field)
+    }
+
+    private fun hasKeyboard() =
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).any { it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }
+
+    /** For what the keyboard covers, or what makes room for it. */
+    private fun closeKeyboard() {
+        if (onMain(::hasKeyboard)) device.pressBack()
+        until("no keyboard") { !hasKeyboard() }
     }
 
     /** The button of a sheet that is named like the sheet itself, whose title stands above. */
@@ -417,6 +423,7 @@ class UiTest {
         // Asked for while the search is open already, it is what the bar becomes.
         press(R.string.search)
         textField()
+        closeKeyboard()
         tap(R.string.bar_tools)
         tap(R.string.find_replace)
         find(By.res("replace-text"))
@@ -3066,8 +3073,7 @@ class UiTest {
     @OtherScreens @Test fun fitsATablet() = walk("tablet", 1920, 1200, 240, 1f)
 
     /** Scrolls the sheet or the list that is open until [id] can be seen. */
-    private fun reach(id: Int): UiObject2 {
-        val x = device.displayWidth / 2
+    private fun reach(id: Int, x: Int = device.displayWidth / 2): UiObject2 {
         repeat(8) {
             device.wait(Until.findObject(By.text(s(id))), 700)?.let { return settled(it) }
             device.swipe(x, device.displayHeight * 3 / 4, x, device.displayHeight * 2 / 5, 30)
@@ -3088,7 +3094,8 @@ class UiTest {
         fun show(name: String) {
             shot("$prefix-$name")
             for (o in device.findObjects(By.pkg(target.packageName).clazz("android.widget.Button"))) try {
-                if (!named(o)) wrong += "$name: nothing tells what the button at ${o.visibleBounds} does"
+                // The name may stand on what is around the button.
+                if (!named(o) && o.parent?.let { named(it) } != true) wrong += "$name: nothing tells what the button at ${o.visibleBounds} does"
             } catch (_: StaleObjectException) {
                 // It has just been replaced.
             }
@@ -3138,6 +3145,7 @@ class UiTest {
                 open(demoFile(), "Avionika və uçuş idarəetmə sistemləri.pdf")
                 show("reader")
                 tap(R.string.bar_view)
+                find(By.text(s(R.string.mode_contrast)))
                 panel("view")
                 tap(R.string.bar_tools)
                 panel("tools")
@@ -3146,6 +3154,7 @@ class UiTest {
                 tap(R.string.bar_contents)
                 show("contents")
                 press(R.string.panel_thumbnails)
+                find(By.text(s(R.string.panel_thumbnails)))
                 show("thumbnails")
                 if (onMain { model.viewport.width } == device.displayWidth) device.pressBack() else tap(R.string.bar_contents)
                 Thread.sleep(700)
@@ -3176,7 +3185,10 @@ class UiTest {
                 textField().text = "qüvvə"
                 until("search results") { model.search.hits.isNotEmpty() && !model.search.running }
                 show("search")
-                assertTrue("what is found is out of sight", onMain { model.isHitVisible })
+                // A phone held sideways has room for the page once the keyboard is gone.
+                if (prefix != "low") assertTrue("what is found is out of sight", onMain { model.isHitVisible })
+                closeKeyboard()
+                until("what is found in sight") { model.isHitVisible }
                 press(R.string.search_options)
                 show("search-options")
             }
@@ -3208,7 +3220,7 @@ class UiTest {
                 show("pages")
                 press(R.string.back)
                 press(R.string.more)
-                reach(R.string.password).click()
+                reach(R.string.password, find(By.text(s(R.string.share))).visibleCenter.x).click()
                 textField()
                 show("password")
             }

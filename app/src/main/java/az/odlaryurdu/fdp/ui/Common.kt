@@ -39,6 +39,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
@@ -86,13 +88,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -101,8 +106,11 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.times
 import az.odlaryurdu.fdp.R
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -205,6 +213,24 @@ fun Waiting() {
     if (late) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
 }
 
+/** The name of a button that has little room. Before a word is cut or broken in two, the letters get smaller. */
+@Composable
+fun Label(text: Int, color: Color, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = 1, minLines: Int = 1) = Text(
+    stringResource(text), modifier, color, autoSize = remember(style.fontSize) { WholeWords(style.fontSize) }, style = style, textAlign = TextAlign.Center,
+    overflow = TextOverflow.Ellipsis, maxLines = maxLines, minLines = minLines,
+)
+
+private data class WholeWords(private val largest: TextUnit) : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        fun fits(size: TextUnit): Boolean {
+            val r = performLayout(constraints, text, size)
+            if (r.hasVisualOverflow || r.isLineEllipsized(r.lineCount - 1)) return false
+            return (0 until r.lineCount - 1).all { val end = r.getLineEnd(it); end !in 1 until text.length || !text[end - 1].isLetter() || !text[end].isLetter() }
+        }
+        return (20 downTo 13).map { largest * (it / 20f) }.firstOrNull(::fits) ?: largest * 0.6f
+    }
+}
+
 /** One of a few, side by side. The mark slides to what is chosen. */
 @Composable
 fun <T> Segments(options: List<Pair<T, Int>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
@@ -226,7 +252,7 @@ fun <T> Segments(options: List<Pair<T, Int>>, selected: T, modifier: Modifier = 
             Box(
                 Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).selectable(on, role = Role.RadioButton) { onSelect(value) }.padding(horizontal = 4.dp),
                 Alignment.Center,
-            ) { Text(stringResource(label), color = color, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            ) { Label(label, color, MaterialTheme.typography.labelLarge, maxLines = 2) }
         }
     }
 }
@@ -333,11 +359,14 @@ fun PromptDialog(
     val focus = remember { FocusRequester() }
     val valid = allowEmpty || value.text.isNotBlank()
     LaunchedEffect(Unit) { focus.requestFocus() }
+    // The buttons must not be behind the keyboard. On a phone held sideways it leaves room for little more than the text.
+    val density = LocalDensity.current
+    val room = LocalWindowInfo.current.containerDpSize.height - with(density) { (WindowInsets.safeDrawing.getTop(this) + WindowInsets.safeDrawing.getBottom(this)).toDp() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        modifier = Modifier.heightIn(max = (room - 8.dp).coerceAtLeast(200.dp)),
+        title = if (room < 180.dp) null else ({ Text(title) }),
         text = {
-            // On a phone held sideways the keyboard leaves little room.
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value, { if (maxLength <= 0 || it.text.length <= maxLength) value = it },
