@@ -162,6 +162,8 @@ async function open(editing) {
       // Lets the page breathe, so that a long presentation does not count as hung.
       post('slide', i + 1);
       await new Promise((done) => setTimeout(done));
+      // While more slides are made, the first one would not get onto the screen.
+      if (i === 0) await Promise.race([isPainted, new Promise((done) => setTimeout(done, 1000))]);
     }
     await Promise.allSettled(waits);
     still(place);
@@ -183,8 +185,10 @@ async function open(editing) {
 const LIMITS = { ...RECOMMENDED_ZIP_LIMITS, maxEntries: 20000, maxEntryUncompressedBytes: 128 << 20, maxTotalUncompressedBytes: 400 << 20, maxMediaBytes: 400 << 20 };
 
 let edit = null;
+let painted;
+const isPainted = new Promise((done) => { painted = done; });
 window.fdp = {
-  open, darken, place: () => placeOf('.slide'), show: (index) => edit?.show(index), write: (id, text) => edit?.write(id, text), step: (by) => edit?.step(by), leave: () => edit?.choose(null),
+  open, darken, painted, place: () => placeOf('.slide'), show: (index) => edit?.show(index), write: (id, text) => edit?.write(id, text), step: (by) => edit?.step(by), leave: () => edit?.choose(null),
   undo: () => edit?.undo(), redo: () => edit?.redo(), parts: () => edit?.parts() ?? null,
 };
 post('loaded');

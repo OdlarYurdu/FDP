@@ -1754,6 +1754,15 @@ class UiTest {
         }
         for ((file, title, type) in listOf(Triple(slides(6), "Erkən.pptx", SLIDES_TYPES.getValue("pptx")), Triple(text, "Erkən.docx", DOCX_TYPE))) {
             val seen = begin(file, title, type)
+            // That the page is there does not mean yet that anything of it is seen.
+            if (title.endsWith(".pptx")) {
+                val from = SystemClock.uptimeMillis()
+                fun isWhite() = instrumentation.uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false).run { getPixel(width / 2, height * 16 / 100) } == Color.WHITE
+                var white = isWhite()
+                while (!white && onMain { app.preview != null }) white = isWhite()
+                speed("first slide on the screen: $seen ms and ${SystemClock.uptimeMillis() - from} ms")
+                assertTrue("Nothing is seen of the first slide", white && onMain { app.preview != null })
+            }
             shot("55-early-${title.substringAfter('.')}")
             until("document", SLOW) { app.preview == null && app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.title == title } == true }
             Log.i("FDP", "Seen early: $title $seen ms, ready before ${SystemClock.uptimeMillis()}")

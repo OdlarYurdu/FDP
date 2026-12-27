@@ -32,6 +32,7 @@ object WordToPdf {
     private const val STEP = 1000L
     private const val PX_PER_INCH = 96f
     private const val MAX_SIDE = 20_000
+    private const val PAINTING = 1000L
 
     /** @param preview shows the document as soon as something of it is there; whoever gave it closes it, too */
     suspend fun convert(context: Context, source: File, target: File, password: String? = null, preview: Preview? = null) {
@@ -52,12 +53,18 @@ object WordToPdf {
         val began = SystemClock.elapsedRealtime()
         var heard = began
         var shown: OfflinePage? = null
+        var isShown = false
+        val painted = CompletableDeferred<Unit>()
         val page = open { event, value ->
             // A document full of faults must not keep it waiting with them.
             if (event != "problem") heard = SystemClock.elapsedRealtime()
             when (event) {
                 // The first slide is drawn, or the text has its pages.
-                "slide", "pages" -> shown?.let { preview?.show(it) }
+                "slide", "pages" -> shown?.takeIf { !isShown }?.let { p ->
+                    isShown = true
+                    fun seen() { painted.complete(Unit); (p as? SlidesPage)?.call("painted") }
+                    preview?.show(p, ::seen) ?: seen()
+                }
                 "print" -> try {
                     val all = value as JSONArray
                     val list = List(all.length()) { all.getJSONArray(it).let { p -> p.getInt(0) to p.getInt(1) } }
@@ -83,6 +90,8 @@ object WordToPdf {
             if (!sizes.isCompleted) throw IOException(context.getString(R.string.too_heavy))
             val pages = sizes.await()
             if (pages.isEmpty()) throw IOException("No pages")
+            // Printing keeps the page busy, and nothing would be seen of it until the end.
+            if (isShown) withTimeoutOrNull(PAINTING) { painted.await() }
             print(page, pages, target)
         } catch (e: TimeoutCancellationException) {
             throw IOException(context.getString(R.string.too_heavy), e)

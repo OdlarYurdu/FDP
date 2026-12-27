@@ -1,9 +1,12 @@
 package az.odlaryurdu.fdp.word
 
+import android.webkit.WebView
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.doOnAttach
+import androidx.core.view.doOnNextLayout
 import az.odlaryurdu.fdp.web.OfflinePage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -19,8 +22,16 @@ class Preview(val title: String, private val isDark: Boolean, val cancel: () -> 
     var page by mutableStateOf<OfflinePage?>(null)
         private set
 
-    internal fun show(new: OfflinePage) {
+    /** @param painted called when [new] is really seen on the screen, which can be a while after it is there */
+    internal fun show(new: OfflinePage, painted: () -> Unit) {
         if (page === new) return
+        new.doOnAttach {
+            new.doOnNextLayout {
+                new.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                    override fun onComplete(id: Long) = painted()
+                })
+            }
+        }
         if (isDark) new.call("darken")
         new.beLookedAt()
         page = new
