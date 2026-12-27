@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -60,7 +62,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Notes
@@ -179,7 +183,7 @@ fun ReaderScreen(app: AppModel, model: ReaderModel) {
                 error = if (phase.wrong) stringResource(R.string.password_wrong) else null, allowEmpty = false, onConfirm = model::open,
             )
         }
-        is ReaderModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        is ReaderModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
             Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
@@ -298,6 +302,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     }
 
     KeepScreenOn(model.settings.keepScreenOn)
+    // While one types what to look for, the page needs the little space that the keyboard leaves.
+    val typing = searching && WindowInsets.isImeVisible
     val showChrome = chrome || annotating || model.tool != Tool.VIEW || searching
     SystemBars(showChrome || overlay != Overlay.NONE, MaterialTheme.colorScheme.isDark)
 
@@ -368,7 +374,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                         }
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.BottomCenter), slideInVertically(BAR_MOVE) { it } + fadeIn(), slideOutVertically(BAR_MOVE) { it } + fadeOut()) {
+                // What is found must not be behind the keyboard either.
+                if (searching) Spacer(Modifier.align(Alignment.BottomCenter).covering(model.viewport).imePadding().fillMaxWidth().height(1.dp))
+                androidx.compose.animation.AnimatedVisibility(showChrome && !typing, Modifier.align(Alignment.BottomCenter), slideInVertically(BAR_MOVE) { it } + fadeIn(), slideOutVertically(BAR_MOVE) { it } + fadeOut()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SpeechBar(app.speech, model)
                         Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = 560.dp)) {
@@ -535,11 +543,10 @@ fun UnsavedDialog(onDismiss: () -> Unit, onDiscard: () -> Unit, onCancel: () -> 
     title = { Text(stringResource(R.string.unsaved_title)) },
     text = { Text(stringResource(R.string.unsaved_text)) },
     confirmButton = { TextButton({ onDismiss(); onSave() }) { Text(stringResource(R.string.save)) } },
+    // Not in a row of their own: with large letters each may need a line for itself.
     dismissButton = {
-        Row {
-            TextButton({ onDismiss(); onDiscard() }) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) }
-            TextButton(onCancel) { Text(stringResource(R.string.cancel)) }
-        }
+        TextButton({ onDismiss(); onDiscard() }) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) }
+        TextButton(onCancel) { Text(stringResource(R.string.cancel)) }
     },
 )
 
@@ -602,8 +609,8 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
         if (model.isDirty) IconAction(Icons.Rounded.Save, R.string.save, tint = MaterialTheme.colorScheme.primary, onClick = onSave)
         if (model.isTable) IconAction(Icons.Rounded.TableChart, R.string.table_view, onClick = onBack)
         IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
-        // With changes there are more buttons, and a small phone has no room for all of them.
-        val inMenu = onOpen != null && (model.isDirty || model.canUndo || model.canRedo) && LocalConfiguration.current.screenWidthDp < 380
+        // With changes there are more buttons, and beside all of them a phone has no room for the name.
+        val inMenu = onOpen != null && (model.isDirty || model.canUndo || model.canRedo) && LocalConfiguration.current.screenWidthDp < 480
         if (onOpen != null && !inMenu) IconAction(Icons.Rounded.Add, R.string.open_another, onClick = onOpen)
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }

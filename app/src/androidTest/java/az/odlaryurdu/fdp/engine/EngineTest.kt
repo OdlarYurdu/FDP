@@ -1801,6 +1801,21 @@ class EngineTest {
         assertEquals(0, out.forms.fields(0).size)
     }
 
+    /** What is chosen is found among the options also when the file calls it by another name. */
+    @Test fun knowsWhatIsChosenByItsOtherName() {
+        val s = session(formPdf())
+        s.edit("Options") { pdf ->
+            val field = s.pdfPage(0).widgets!![2].`object`
+            field.put("Opt", pdf.newArray().apply {
+                for ((code, name) in listOf("BA" to "Bakı", "GA" to "Gəncə")) append(pdf.newArray().apply { append(pdf.newString(code)); append(pdf.newString(name)) })
+            })
+            field.put("V", pdf.newString("GA"))
+        }
+        val city = s.forms.fields(0)[2]
+        assertEquals(listOf("Bakı", "Gəncə"), city.options)
+        assertEquals("Gəncə", city.value)
+    }
+
     /** A field that is on two pages shows the same on both, and those who draw the pages are told which. */
     @Test fun aFieldOnTwoPagesChangesOnBoth() {
         val s = session(Samples.sharedField(File(dir, "shared.pdf")))

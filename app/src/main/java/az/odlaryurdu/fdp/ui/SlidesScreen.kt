@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -23,7 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -96,7 +99,7 @@ fun SlidesScreen(app: AppModel, model: SlidesModel) {
     BackHandler(onBack = ::back)
     BackHandler(model.chosen != null) { model.leave() }
     val phase = model.phase
-    if (phase is SlidesModel.Phase.Failed) Column(Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    if (phase is SlidesModel.Phase.Failed) Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
         Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
         Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
@@ -154,7 +157,7 @@ private fun TopBar(model: SlidesModel, onBack: () -> Unit, onSave: () -> Unit, o
 
 /** From slide to slide, while no text is chosen. */
 @Composable
-private fun Slides(model: SlidesModel) = Row(Modifier.fillMaxWidth().height(BAR_HEIGHT).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Slides(model: SlidesModel) = Row(Modifier.fillMaxWidth().heightIn(min = BAR_HEIGHT).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     val ready = model.phase == SlidesModel.Phase.Ready
     IconAction(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, R.string.previous, ready && model.slide > 0) { model.show(model.slide - 1) }
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {

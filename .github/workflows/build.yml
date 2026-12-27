@@ -61,6 +61,8 @@ jobs:
           # graphics, in none of 4 with the newer ones. Those are too slow for the other tests, so that test runs apart.
           - { api: 35, locale: az, name: 35, gpu: swiftshader_indirect, only: notClass=az.odlaryurdu.fdp.ui.UiTest#turnsPagesLikeABook }
           - { api: 35, locale: az, name: 35-turning, gpu: swangle_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#turnsPagesLikeABook }
+          # The whole app on a small phone, one held sideways, one with very large letters and a tablet.
+          - { api: 35, locale: az, name: 35-sizes, gpu: swiftshader_indirect, sizes: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -108,7 +110,7 @@ jobs:
             nohup adb logcat '*:I' > app/build/outputs/logcat.txt 2>&1 &
             adb install keys/old.apk && adb install -r keys/new.apk && adb install -r keys/new.apk
             adb uninstall "$(sed -nE 's/^ *applicationId = "(.*)"/\1/p' app/build.gradle.kts)"
-            ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.locale=${{ matrix.locale }} ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.{0}', matrix.only) }}
+            ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.locale=${{ matrix.locale }} -Pandroid.testInstrumentationRunnerArguments.${{ matrix.sizes && 'annotation' || 'notAnnotation' }}=az.odlaryurdu.fdp.ui.OtherScreens ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.{0}', matrix.only) }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

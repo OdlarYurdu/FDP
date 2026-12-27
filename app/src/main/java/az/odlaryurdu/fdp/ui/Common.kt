@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -98,6 +99,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -163,7 +165,8 @@ fun ValueSlider(
     Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Slider(now, { now = it }, Modifier.weight(1f).semantics { contentDescription = name }, valueRange = range, onValueChangeFinished = { onChange(now) })
-        Text(text(now), style = MaterialTheme.typography.labelMedium)
+        // As wide for every number, or the slider would move under the finger.
+        Text(text(now), Modifier.widthIn(min = 38.dp), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End, maxLines = 1)
     }
 }
 
@@ -307,7 +310,7 @@ fun ConfirmDialog(title: String, text: String?, confirm: String, onDismiss: () -
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = text?.let { { Text(it) } },
+        text = text?.let { { Text(it, Modifier.verticalScroll(rememberScrollState())) } },
         confirmButton = {
             TextButton({ onDismiss(); onConfirm() }) { Text(confirm, color = if (dangerous) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
         },
@@ -334,7 +337,8 @@ fun PromptDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            // On a phone held sideways the keyboard leaves little room.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value, { if (maxLength <= 0 || it.text.length <= maxLength) value = it },
                     Modifier.fillMaxWidth().focusRequester(focus).heightIn(max = 280.dp),

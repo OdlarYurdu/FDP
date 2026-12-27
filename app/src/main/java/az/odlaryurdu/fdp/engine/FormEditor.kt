@@ -27,7 +27,7 @@ class FormEditor internal constructor(private val session: PdfSession) {
                 kind = kind,
                 rect = w.bounds.toPRect(),
                 label = w.label.orEmpty().ifBlank { w.name.orEmpty() },
-                value = w.value.orEmpty(),
+                value = if (kind == FieldKind.COMBO || kind == FieldKind.LIST) shownChoice(w) else w.value.orEmpty(),
                 options = if (kind == FieldKind.COMBO || kind == FieldKind.LIST) w.options.orEmpty().toList() else emptyList(),
                 multiline = isText && w.isMultiline,
                 password = isText && w.isPassword,
@@ -36,6 +36,14 @@ class FormEditor internal constructor(private val session: PdfSession) {
                 signed = kind == FieldKind.SIGNATURE && w.isSigned,
             )
         }
+    }
+
+    /** An option can have one name for the reader and another for the file, which keeps the latter as the value. */
+    private fun shownChoice(w: PDFWidget): String {
+        val value = w.value.orEmpty()
+        val options = w.`object`.get("Opt").let { if (it.isArray) it else w.`object`.get("Parent").get("Opt") }
+        if (!options.isArray) return value
+        return (0 until options.size()).map(options::get).firstOrNull { it.isArray && it.size() == 2 && it.get(0).asString() == value }?.get(1)?.asString() ?: value
     }
 
     fun setText(field: FormField, value: String) = change(field) { it.setTextValue(value) }

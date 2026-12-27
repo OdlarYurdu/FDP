@@ -421,6 +421,7 @@
     <string name="style_heading2">Heading 2</string>
     <string name="style_heading3">Heading 3</string>
     <string name="style_heading4">Heading 4</string>
+    <string name="style_list">List</string>
     <string name="style_normal">Normal</string>
     <string name="style_quote">Quote</string>
     <string name="style_subtitle">Subtitle</string>

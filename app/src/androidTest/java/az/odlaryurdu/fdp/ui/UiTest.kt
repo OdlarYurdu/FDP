@@ -107,6 +107,9 @@ import az.odlaryurdu.fdp.table.SheetView
 import az.odlaryurdu.fdp.table.XlsxBook
 import az.odlaryurdu.fdp.table.Names as CellNames
 
+/** Walks through all of the app once more on a screen of another size. That takes long, so such tests run on a device of their own. */
+annotation class OtherScreens
+
 /**
  * Walks through the app like a user and keeps a picture of every step.
  * Runner argument "locale" chooses the language of the app (Android 13+).
@@ -3050,6 +3053,234 @@ class UiTest {
         tap(R.string.recover)
         until("recovered") { app.reader?.phase == ReaderModel.Phase.Ready && model.isDirty }
         assertEquals(AnnotKind.UNDERLINE, annotations(1).single().kind)
+    }
+
+    // ---- Other screens --------------------------------------------------------------------------
+
+    @OtherScreens @Test fun fitsASmallPhone() = walk("small", 720, 1280, 360, 1.15f)
+
+    @OtherScreens @Test fun fitsAPhoneHeldSideways() = walk("low", 1480, 720, 320, 1f)
+
+    @OtherScreens @Test fun fitsVeryLargeLetters() = walk("letters", 1080, 2340, 420, 2f)
+
+    @OtherScreens @Test fun fitsATablet() = walk("tablet", 1920, 1200, 240, 1f)
+
+    /** Scrolls the sheet or the list that is open until [id] can be seen. */
+    private fun reach(id: Int): UiObject2 {
+        val x = device.displayWidth / 2
+        repeat(8) {
+            device.wait(Until.findObject(By.text(s(id))), 700)?.let { return settled(it) }
+            device.swipe(x, device.displayHeight * 3 / 4, x, device.displayHeight * 2 / 5, 30)
+        }
+        return find(By.text(s(id)))
+    }
+
+    /**
+     * All of the app on a screen of [width] × [height] with letters that are [letters] times as large. What goes wrong in one part
+     * does not hide what is to be seen of the others: all of it is told at the end.
+     */
+    private fun walk(prefix: String, width: Int, height: Int, density: Int, letters: Float) {
+        val wrong = ArrayList<String>()
+
+        fun named(o: UiObject2, depth: Int = 0): Boolean =
+            !o.contentDescription.isNullOrBlank() || !o.text.isNullOrBlank() || depth < 6 && o.children.any { named(it, depth + 1) }
+
+        fun show(name: String) {
+            shot("$prefix-$name")
+            for (o in device.findObjects(By.pkg(target.packageName).clazz("android.widget.Button"))) try {
+                if (!named(o)) wrong += "$name: nothing tells what the button at ${o.visibleBounds} does"
+            } catch (_: StaleObjectException) {
+                // It has just been replaced.
+            }
+        }
+
+        fun part(name: String, block: () -> Unit) {
+            runCatching(block).onFailure {
+                wrong += "$name: $it"
+                runCatching { shot("$prefix-$name-failed") }
+            }
+            onMain {
+                if (app.word != null || app.slides != null) app.closeEditor(reopen = false)
+                while (app.reader != null) app.closeReader()
+                app.endScan()
+                app.pictures.change(emptyList())
+            }
+            leave()
+        }
+
+        /** Its beginning and its end. */
+        fun panel(name: String, isLong: Boolean = true) {
+            show(name)
+            if (isLong) {
+                val x = device.displayWidth / 2
+                device.swipe(x, device.displayHeight * 4 / 5, x, device.displayHeight / 4, 12)
+                show("$name-end")
+            }
+            device.pressBack()
+            Thread.sleep(700)
+        }
+
+        fun tool(id: Int) {
+            tap(R.string.bar_tools)
+            reach(id).click()
+        }
+
+        try {
+            device.executeShellCommand("wm size ${width}x$height")
+            device.executeShellCommand("wm density $density")
+            device.executeShellCommand("settings put system font_scale $letters")
+            Thread.sleep(3000)
+            val place = runBlocking(Engine.dispatcher) {
+                PdfSession.open(demoFile(), fonts = BundledFonts(target)).run { search(1, "bir neçə müstəqil", SearchOptions()).first().quads.first().bounds.also { close() } }
+            }.let { PPoint(it.centerX, (it.y0 + it.y1) / 2) }
+
+            part("reader") {
+                open(demoFile(), "Avionika və uçuş idarəetmə sistemləri.pdf")
+                show("reader")
+                tap(R.string.bar_view)
+                panel("view")
+                tap(R.string.bar_tools)
+                panel("tools")
+                press(R.string.more)
+                panel("menu", isLong = false)
+                tap(R.string.bar_contents)
+                show("contents")
+                press(R.string.panel_thumbnails)
+                show("thumbnails")
+                if (onMain { model.viewport.width } == device.displayWidth) device.pressBack() else tap(R.string.bar_contents)
+                Thread.sleep(700)
+                goTo(1)
+                onMain { model.selectWord(1, place, 20f) {} }
+                until("a word") { model.selection != null }
+                show("selection")
+                onMain { model.clearSelection() }
+                note("Yadda saxla")
+                show("changed")
+                tap(R.string.bar_annotate)
+                show("annotate")
+                press(R.string.tool_ink)
+                show("annotate-ink")
+                onMain { model.choose(Tool.VIEW) }
+                press(R.string.back)
+                find(By.text(s(R.string.discard)))
+                show("unsaved")
+                tap(R.string.discard)
+                until("home") { app.screen == Screen.HOME }
+                show("home")
+                press(R.string.settings)
+                panel("settings")
+            }
+            part("search") {
+                open(demoFile())
+                press(R.string.search)
+                textField().text = "qüvvə"
+                until("search results") { model.search.hits.isNotEmpty() && !model.search.running }
+                show("search")
+                assertTrue("what is found is out of sight", onMain { model.isHitVisible })
+                press(R.string.search_options)
+                show("search-options")
+            }
+            part("text") {
+                open(demoFile())
+                goTo(1)
+                tap(R.string.bar_edit_text)
+                show("edit-choice")
+                reach(R.string.edit_in_place).click()
+                Thread.sleep(700)
+                onMain { model.editTextAt(1, place) }
+                textField()
+                show("edit")
+                press(R.string.edit_look)
+                show("edit-look")
+                press(R.string.math_symbols)
+                show("edit-signs")
+                onMain { model.cancelText() }
+            }
+            part("sheets") {
+                open(demoFile())
+                for ((name, id) in listOf("split" to R.string.split, "shrink" to R.string.shrink, "signature" to R.string.signature, "ocr" to R.string.tool_ocr)) {
+                    tool(id)
+                    Thread.sleep(700)
+                    panel(name, isLong = false)
+                }
+                tool(R.string.tool_pages)
+                find(By.desc(s(R.string.page_n, 1)))
+                show("pages")
+                press(R.string.back)
+                press(R.string.more)
+                reach(R.string.password).click()
+                textField()
+                show("password")
+            }
+            part("word") {
+                open(demoFile("hesabat.docx"), "Hesabat.docx", DOCX_TYPE)
+                tap(R.string.bar_edit_text)
+                until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
+                until("pages", SLOW) { app.word!!.pages > 0 }
+                show("word")
+                val view = onMain { app.word!!.page.let { v -> IntArray(2).also(v::getLocationOnScreen) + v.width + v.height } }
+                device.click(view[0] + view[2] / 2, view[1] + view[3] / 3)
+                until("caret") { app.word!!.page.hasFocus() }
+                Thread.sleep(2000)
+                show("word-keyboard")
+            }
+            part("slides") {
+                open(demoFile("teqdimat.pptx"), "Slaydlar.pptx", SLIDES_TYPES.getValue("pptx"))
+                show("slides")
+                tap(R.string.bar_edit_text)
+                reach(R.string.edit_slides).click()
+                until("slides", SLOW) { app.slides?.phase == SlidesModel.Phase.Ready && app.slides!!.texts > 0 }
+                show("slides-edit")
+                onMain { app.slides!!.next(1) }
+                until("a text") { app.slides!!.chosen != null }
+                textField()
+                show("slides-writing")
+            }
+            part("table") {
+                openTable(demoFile("cedvel.xlsx"), "Balıqlar.xlsx", XlsxBook.TYPES["xlsx"]!!)
+                show("table")
+                onMain { grid.choose(2, 1) }
+                show("table-cell")
+                onMain { grid.choice = Choice(4, 0, 11, 2) }
+                find(By.text(s(R.string.table_sum)))
+                show("table-range")
+                press(R.string.search)
+                textField()
+                show("table-search")
+            }
+            part("scan") {
+                start(Intent(Intent.ACTION_MAIN))
+                onMain {
+                    app.endScan()
+                    app.screen = Screen.SCAN
+                    app.scan.bring(listOf("Birinci", "İkinci").map { t -> { to -> to.writeBytes(Images.encode(sheet(t))) } })
+                }
+                until("two pages", SLOW) { app.scan.pages.size == 2 && app.scan.pending == 0 }
+                until("ready pages", SLOW * 2) { app.scan.pages.all(app.scan::isReady) }
+                // Started without a page, the screen shows the camera, or asks for it.
+                if (device.hasObject(By.res("scan-camera"))) {
+                    show("camera")
+                    device.pressBack()
+                }
+                find(By.res("scan-pages"))
+                show("scan")
+            }
+            part("pictures") {
+                val folder = File(target.cacheDir, "share").apply { mkdirs() }
+                val pictures = (1..3).map { n -> File(folder, "Şəkil $n.jpg").apply { writeBytes(Images.encode(sheet("Şəkil $n"))) } }
+                start(Intent(Intent.ACTION_MAIN))
+                onMain { app.addPictures(pictures.map(app.files::shareUri)) }
+                until("pictures", SLOW) { app.pictures.items.size == 3 && app.pictures.items.all { it.size > 0 } }
+                show("pictures")
+                pictures.forEach { it.delete() }
+            }
+        } finally {
+            device.executeShellCommand("wm size reset")
+            device.executeShellCommand("wm density reset")
+            device.executeShellCommand("settings put system font_scale 1.0")
+            Thread.sleep(2000)
+        }
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
 
     private companion object {

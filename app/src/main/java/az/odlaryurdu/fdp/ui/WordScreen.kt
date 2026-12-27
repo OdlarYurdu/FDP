@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
@@ -108,7 +110,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun WordScreen(app: AppModel, model: WordModel) {
     when (val phase = model.phase) {
-        is WordModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        is WordModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             var leaving by rememberSaveable { mutableStateOf(false) }
             val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
                 if (to != null) model.save(to, model.afterSave)
@@ -244,7 +246,7 @@ fun NextDialog(app: AppModel, save: (then: () -> Unit) -> Unit) {
 private fun TopBar(model: WordModel, onBack: () -> Unit, onSave: () -> Unit, onSearch: () -> Unit, onSaveWord: () -> Unit, onSavePdf: () -> Unit, onShare: (Boolean) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val ready = model.phase == WordModel.Phase.Ready
-    Row(Modifier.statusBarsPadding().height(BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.statusBarsPadding().heightIn(min = BAR_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text((if (model.isDirty) "• " else "") + model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -288,6 +290,9 @@ private val STYLE_NAMES = mapOf(
     "Normal" to R.string.style_normal, "Title" to R.string.style_title, "Subtitle" to R.string.style_subtitle, "Heading1" to R.string.style_heading1,
     "Heading2" to R.string.style_heading2, "Heading3" to R.string.style_heading3, "Heading4" to R.string.style_heading4, "Quote" to R.string.style_quote,
 )
+
+/** Lists get these by themselves; they are not offered as styles. */
+private val LIST_STYLES = mapOf("ListBullet" to R.string.word_bullets, "ListNumber" to R.string.word_numbers, "ListParagraph" to R.string.style_list)
 private val SIZES = listOf(8f, 9f, 10f, 11f, 12f, 14f, 16f, 18f, 20f, 24f, 28f, 32f, 36f, 48f, 72f)
 
 @Composable
@@ -296,7 +301,7 @@ private fun Tools(model: WordModel, onImage: () -> Unit, onLink: () -> Unit, onF
     val ready = model.phase == WordModel.Phase.Ready
     Row(Modifier.navigationBarsPadding().height(BAR_HEIGHT).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
         // A style of the document itself has only a name like "ListParagraph".
-        val style = STYLE_NAMES[s.style ?: "Normal"]?.let { stringResource(it) } ?: s.style.orEmpty().replace(Regex("(?<=\\p{Ll})(?=[\\p{Lu}\\d])"), " ")
+        val style = (STYLE_NAMES[s.style ?: "Normal"] ?: LIST_STYLES[s.style?.trimEnd(Char::isDigit)])?.let { stringResource(it) } ?: s.style.orEmpty().replace(Regex("(?<=\\p{Ll})(?=[\\p{Lu}\\d])"), " ")
         Choose(style, R.string.word_style, ready && model.styles.isNotEmpty(), 116) { close ->
             model.styles.sortedBy { STYLE_NAMES.keys.indexOf(it) }.forEach { id -> DropdownMenuItem({ Text(stringResource(STYLE_NAMES.getValue(id))) }, { close(); model.setStyle(id) }) }
         }

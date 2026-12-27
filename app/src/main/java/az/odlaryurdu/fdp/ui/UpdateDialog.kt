@@ -39,11 +39,12 @@ fun UpdateDialog(updates: Updates) {
             icon = { Icon(Icons.Rounded.Update, null) },
             title = { Text(stringResource(R.string.update_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // All of it moves: held sideways there is no height for a part that moves by itself.
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
                     val size = Formatter.formatShortFileSize(LocalContext.current, s.release.size)
                     Text(stringResource(R.string.update_text, s.release.version, BuildConfig.VERSION_NAME, size))
                     if (s.release.notes.isNotEmpty()) {
-                        Text(s.release.notes, Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall)
+                        Text(s.release.notes, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
