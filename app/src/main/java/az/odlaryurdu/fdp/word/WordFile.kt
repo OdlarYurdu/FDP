@@ -14,6 +14,10 @@ const val DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocess
 /** What Word wrote before 2007 (.doc). FDP reads it and never writes it. */
 const val OLD_WORD_TYPE = "application/msword"
 
+/** What PowerPoint wrote before 2007, and its extensions: presentations, shows and templates. They are read and never written, too. */
+const val OLD_SLIDES_TYPE = "application/vnd.ms-powerpoint"
+val OLD_SLIDES = setOf("ppt", "pps", "pot")
+
 /** Presentations by their extensions. They differ only in what PowerPoint does first; macros never run here. Android writes all types in small letters. */
 val SLIDES_TYPES = mapOf(
     "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",

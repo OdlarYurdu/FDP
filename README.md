@@ -15,6 +15,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 | **PDF** | bəli | çap mətni, qeydlər, səhifələr, formalar, düsturlar | PDF, Word, mətn |
 | **Word** (DOCX, DOC) | bəli | Word kimi, tam | DOCX, PDF |
 | **PowerPoint** (PPTX, PPSX) | bəli | slaydların mətni | PPTX, Word, PDF |
+| **Köhnə PowerPoint** (PPT, PPS) | bəli | slaydların mətni, yeni PPTX-də | PPTX, Word, PDF |
 
 **Oxumaq**
 - Fasiləsiz sürüşdürmə və ya kitab kimi vərəqləmə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
@@ -36,6 +37,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 **PowerPoint (PPTX)**
 - PPTX və PPSX fayllar PDF kimi oxunur: hər slayd bir səhifə, öz şriftləri, mövzusu, cədvəlləri, diaqramları və SmartArt-ı ilə; mətn axtarılır, seçilir, səslə oxunur
 - Slaydların mətnini dəyişmək: mətnə toxunub yazırsınız, slayd dərhal yenilənir. Fayl PPTX kimi saxlanılır; yalnız dəyişən slaydların mətni təzədən yazılır, şəkil, dizayn və animasiyalar olduğu kimi qalır
+- PowerPoint 97–2003 faylları (.ppt, .pps) telefonda PPTX-ə çevrilir və eyni cür oxunur. Köhnə fayl dəyişmir: redaktə yeni PPTX yaradır
 - PPTX → Word: hər slayd bir səhifə olur, fonu arxada, mətni üstdə və redaktə edilən
 - Slaydlara qeyd və imza qoymaq, çap etmək, PDF kimi saxlamaq olur
 
@@ -66,7 +68,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 ## Məhdudiyyətlər
 
 - PDF → Word mətnin rahat redaktəsi üçündür: sətir və səhifə sonları bir qədər sürüşə, mürəkkəb səhifə quruluşu sadələşə bilər. Diaqram və düsturlar şəkil kimi keçir. Skan olunmuş sənəddə əvvəlcə mətn tanınmalıdır.
-- Təqdimat oxunanda animasiya, keçid və video oynadılmır (videonun ilk şəkli görünür), amma faylda qalır. Redaktədə yalnız mətn dəyişir: yeni slayd və şəkil əlavə olunmur, diaqram və SmartArt-ın yazısı dəyişmir; telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .ppt, Word 97-dən əvvəlki və parollu .doc açılmır.
+- Təqdimat oxunanda animasiya, keçid və video oynadılmır (videonun ilk şəkli görünür), amma faylda qalır. Redaktədə yalnız mətn dəyişir: yeni slayd və şəkil əlavə olunmur, diaqram və SmartArt-ın yazısı dəyişmir; telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .ppt-də animasiya qalmır, diaqram şəkil kimi görünür. Word və PowerPoint 97-dən əvvəlki, həmçinin parollu .doc və .ppt açılmır.
 - Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; tanınan mətn onları axtarılan edir. Əlyazma, ərəb və kiril yazısı tanınmır.
@@ -151,7 +153,7 @@ FDP ("PDF" backwards) is a free reader and editor of PDF, Word and PowerPoint do
 - **PDF**: edits printed text live on the page and moves what stands below out of the way; find and replace; annotations with a list of all highlights and notes that can be saved as Word or text; formulas (integrals, sums, matrices and the other elements of LibreOffice Math); pages, forms, drawn signatures, real redaction; merging, splitting and shrinking. What is blacked out leaves the file, with its hidden copies.
 - **Several documents at once**: up to five, each with its own page and unsaved changes.
 - **Word (DOCX, and DOC of Word 97 to 2003)**: opens like a PDF and is edited like in Word. An old DOC is never written over: editing makes a new DOCX. A PDF can be turned into a Word document with real paragraphs, lists and tables.
-- **PowerPoint (PPTX)**: read like a PDF, one slide per page. The text of slides can be changed and saved as PowerPoint, with pictures, design and animations untouched, and a presentation can become a Word document.
+- **PowerPoint (PPTX)**: read like a PDF, one slide per page. The text of slides can be changed and saved as PowerPoint, with pictures, design and animations untouched, and a presentation can become a Word document. Presentations of PowerPoint 97 to 2003 (.ppt) are read, too; changing their text makes a new PPTX.
 - **Scanner**: its own camera with live edges, photos taken by themselves, bent pages made flat, black letters on white paper, hints when a photo is bad, and offline text recognition in languages with Latin letters. Hundreds of pictures become one PDF.
 - **Reading at night**: black paper with pictures in their own colours.
 

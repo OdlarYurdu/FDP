@@ -3,10 +3,11 @@ A free reader and editor of PDF, Word and PowerPoint documents for Android 12 an
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-- Reading aloud shows on the page where it is: the sentence is marked, and in it the word that is said, if the voice of the phone tells which one it is. The page moves along, and it begins with what is on the screen.
-- It speaks more calmly: 1.0× is slower than before, and there is a short pause between sentences.
-- Selecting text with a finger works at the first attempt: it takes the nearest word, stays in its line, and does not mind a finger that is not quite still.
-- Highlighting, underlining and blacking out take whole words. On an enlarged page, or with a pen, they still take single letters.
+- Presentations of PowerPoint 97 to 2003 (.ppt, .pps) open like all others: with their design, pictures, tables and charts. You can search them, have them read aloud, turn them into Word or PDF, and merge them.
+- Their text can be changed as well. The old file stays as it is, and what you write goes to a new PPTX.
+- Old drawings (WMF and EMF) in presentations and Word documents no longer have black areas where they should be transparent.
+
+New in 2.3.3: reading aloud shows the sentence and the word on the page and speaks more calmly, and selecting text with a finger works at the first attempt.
 
 New in 2.3.2: safer with files made to do harm, stricter checks of updates, and copies of unsaved work that cannot get mixed up.
 

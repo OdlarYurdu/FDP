@@ -1,5 +1,9 @@
 package az.odlaryurdu.fdp
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import androidx.core.content.FileProvider
 import androidx.core.net.toFile
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -9,6 +13,7 @@ import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.WordExport
+import az.odlaryurdu.fdp.engine.word.old.OldSlides
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.word.WordToPdf
 import kotlinx.coroutines.runBlocking
@@ -22,6 +27,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -35,10 +42,15 @@ class SlidesTest {
         instrumentation.context.assets.open(name).use { i -> f.outputStream().use { i.copyTo(it) } }
     }
 
-    @Test fun showsEverySlideAsAPage() {
+    @Test fun showsEverySlideAsAPage() = showsAll(asset("teqdimat.pptx"))
+
+    @Test fun showsEverySlideOfAnOldPresentation() =
+        showsAll(File(context.cacheDir, "old.pptx").also { OldSlides.convert(asset("teqdimat.ppt"), it) })
+
+    private fun showsAll(slides: File) {
         val pdf = File(context.cacheDir, "teqdimat.pdf")
         val start = System.currentTimeMillis()
-        runBlocking { WordToPdf.convertSlides(context, asset("teqdimat.pptx"), pdf) }
+        runBlocking { WordToPdf.convertSlides(context, slides, pdf) }
         println("slides: ${System.currentTimeMillis() - start} ms, ${pdf.length()} bytes")
         runBlocking {
             withContext(Engine.dispatcher) {
@@ -79,6 +91,51 @@ class SlidesTest {
         val pages = on(back) { words() }
         assertEquals(slides.size, pages.size)
         for (word in WORDS) for ((slide, page) in slides zip pages) word.replace("ii", "i").let { assertEquals("$it\n$slide\n$page", slide.split(it).size, page.split(it).size) }
+    }
+
+    /** Old drawings paint a mask first and the picture on it then. What the mask leaves out must show the slide, and was black. */
+    @Test fun holesInOldDrawingsShowTheSlide() {
+        fun bytes(size: Int, write: ByteBuffer.() -> Unit) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply(write).array()
+        // 16 × 8 pixels, whose left half is the hole.
+        fun step(how: Int, hole: Int, rest: Int) = bytes(28 + 40 + 16 * 8 * 3) {
+            putInt(capacity() / 2).putShort(0x0F43).putInt(how).putShort(0)
+            for (n in listOf(8, 16, 0, 0, 80, 160, 0, 0)) putShort(n.toShort())
+            putInt(40).putInt(16).putInt(8).putShort(1).putShort(24).put(ByteArray(24))
+            repeat(8 * 16) { n -> val c = if (n % 16 < 8) hole else rest; put(Color.blue(c).toByte()).put(Color.green(c).toByte()).put(Color.red(c).toByte()) }
+        }
+        val records = bytes(20) { putInt(5).putShort(0x020B).putInt(0); putInt(5).putShort(0x020C).putShort(80).putShort(160) } +
+            step(0x00EE0086, Color.BLACK, Color.WHITE) + step(0x008800C6, Color.WHITE, Color.RED) + bytes(6) { putInt(3).putShort(0) }
+        val drawing = bytes(40) {
+            putInt(0x9AC6CDD7.toInt()).putShort(0)
+            for (n in listOf(0, 0, 160, 80, 96)) putShort(n.toShort())
+            putInt(0).putShort((0 until 10).fold(0) { sum, n -> sum xor getShort(2 * n).toInt() }.toShort())
+            putShort(1).putShort(9).putShort(0x300).putInt((18 + records.size) / 2).putShort(0).putInt(220).putShort(0)
+        } + records
+        val deck = File(context.cacheDir, "holes.pptx")
+        ZipFile(asset("teqdimat.pptx")).use { zip ->
+            ZipOutputStream(deck.outputStream()).use { out ->
+                for (entry in zip.entries()) {
+                    val text = { zip.getInputStream(entry).use { it.readBytes() }.decodeToString() }
+                    out.putNextEntry(ZipEntry(entry.name))
+                    when (entry.name) {
+                        "ppt/slides/_rels/slide6.xml.rels" -> out.write(text().replace("image1.png", "holes.wmf").also { assertTrue("holes.wmf" in it) }.encodeToByteArray())
+                        "[Content_Types].xml" -> out.write(text().replace("""<Default Extension="png"""", """<Default Extension="wmf" ContentType="image/x-wmf"/><Default Extension="png"""").encodeToByteArray())
+                        else -> zip.getInputStream(entry).use { it.copyTo(out) }
+                    }
+                }
+                out.putNextEntry(ZipEntry("ppt/media/holes.wmf"))
+                out.write(drawing)
+            }
+        }
+        val pdf = File(context.cacheDir, "holes.pdf")
+        runBlocking { WordToPdf.convertSlides(context, deck, pdf) }
+        val page = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { all -> all.openPage(PICTURES).use { it.render(page, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) } }
+        fun near(wanted: Int, x: Int) = page.getPixel(x, 120).let { c ->
+            assertTrue("%08X at $x".format(c), listOf(Color.red(c) - Color.red(wanted), Color.green(c) - Color.green(wanted), Color.blue(c) - Color.blue(wanted)).all { it in -12..12 })
+        }
+        near(Color.WHITE, 100)
+        near(Color.RED, 245)
     }
 
     @Test fun aDamagedPresentationIsRefusedSoon() {
@@ -134,6 +191,7 @@ class SlidesTest {
 
     private companion object {
         const val SLIDES = 6
+        const val PICTURES = 5
         val WORDS = listOf("Akvakultura və su bioresursları", "Əlavə qeydlər: ğ, ş, ı, ö, ü, ç, ə", "Fitoplankton və zooplankton", "Forma 6", "Acipenser gueldenstaedtii", "Mingəçevir", "Times New Roman, ortada")
     }
 }

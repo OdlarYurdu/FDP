@@ -1,5 +1,6 @@
 // Drawings of Windows (WMF and EMF), as presentations keep old equations and pictures of other programs. No page can show them.
 import { convertMetafileToSvg } from 'emf-converter';
+import { putMasked, takeMasked } from './masks.js';
 
 // What the letters of the old font "Symbol" mean, from the space on. The gap in the middle has no letters.
 const SYMBOL = [...(" !∀#∃%&∍()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼")];
@@ -22,10 +23,13 @@ const SERIF = /times|roman|serif|cambria|georgia|garamond|symbol|extra|math/i;
 
 /** The drawing as SVG, or null. */
 export async function redraw(bytes) {
-  const text = await convertMetafileToSvg(bytes.slice().buffer, { timeoutMs: 5000 });
+  const copy = bytes.slice();
+  const masked = takeMasked(copy);
+  const text = await convertMetafileToSvg(copy.buffer, { timeoutMs: 5000 });
   if (!text) return null;
   const page = new DOMParser().parseFromString(text, 'image/svg+xml');
   if (page.querySelector('parsererror')) return null;
+  await putMasked(page, masked);
   for (const part of page.querySelectorAll('[font-family]')) {
     const family = part.getAttribute('font-family').replace(/["']/g, '');
     const low = family.trim().toLowerCase();

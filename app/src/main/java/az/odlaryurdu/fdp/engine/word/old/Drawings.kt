@@ -7,11 +7,13 @@ import java.util.zip.Inflater
 internal class OldPicture(val bytes: ByteArray, val type: String)
 
 /** A shape of a drawing: a picture, a text box, or lines. */
-internal class Shape(val number: Int, val kind: Int, val flags: Int, private val values: Map<Int, Int>, private val texts: Map<Int, String>) {
+internal class Shape(val number: Int, val kind: Int, val flags: Int, private val values: Map<Int, Int>, private val texts: Map<Int, String>, private val lists: Map<Int, Bytes>) {
     /** The rectangle in the coordinates of the group it belongs to, if it does. */
     var area: IntArray? = null
     fun value(id: Int) = values[id]
     fun text(id: Int) = texts[id]
+    /** Numbers of a list, like the points of a line that was drawn by hand: how many there are, and the size of each before them. */
+    fun list(id: Int) = lists[id]
     /** One of up to sixteen yes and no in a value: the upper half says which of them count. */
     fun flag(id: Int, bit: Int): Boolean? = values[id]?.let { if (it shr (16 + bit) and 1 != 0) it shr bit and 1 != 0 else null }
     fun colour(id: Int): String? = values[id]?.takeIf { it ushr 24 == 0 }?.let { "%02X%02X%02X".format(it and 0xFF, it shr 8 and 0xFF, it shr 16 and 0xFF) }
@@ -31,7 +33,7 @@ internal object Drawings {
     private const val SHAPE = 0xF004
     private const val MOST = 100L * 1024 * 1024
 
-    private inline fun records(of: Bytes, each: (type: Int, instance: Int, body: Bytes) -> Unit) {
+    inline fun records(of: Bytes, each: (type: Int, instance: Int, body: Bytes) -> Unit) {
         var i = 0
         while (i + 8 <= of.size) {
             val size = of.i32(i + 4)
@@ -116,19 +118,20 @@ internal object Drawings {
         return (number ?: return null) to ShapeGroup(shapes, area).also { it.place = place }
     }
 
-    private fun shape(of: Bytes): Shape? {
+    fun shape(of: Bytes): Shape? {
         var number = 0
         var kind = 0
         var flags = 0
         var known = false
         val values = HashMap<Int, Int>()
         val texts = HashMap<Int, String>()
+        val lists = HashMap<Int, Bytes>()
         var area: IntArray? = null
         records(of) { type, instance, body ->
             when (type) {
                 0xF00A -> { number = body.i32(0); flags = body.i32(4); kind = instance; known = true }
                 0xF00F -> area = IntArray(4) { body.i32(4 * it) }
-                0xF00B, 0xF122 -> {
+                0xF00B, 0xF121, 0xF122 -> {
                     var behind = instance * 6
                     for (n in 0 until instance) {
                         val id = body.u16(6 * n)
@@ -136,14 +139,21 @@ internal object Drawings {
                         values[id and 0x3FFF] = value
                         if (id and 0x8000 != 0) {
                             if (value < 0 || behind + value > body.size) break
+                            var size = value
                             if (id and 0x3FFF == TEXT) texts[TEXT] = body.utf16(behind, value / 2).trimEnd('\u0000')
-                            behind += value
+                            else if (id and 0x3FFF in LISTS && value > 0) {
+                                // The head of six bytes is not always counted.
+                                val one = body.u16(behind + 4).let { if (it == 0xFFF0) 4 else it }
+                                if (body.u16(behind).toLong() * one == value.toLong()) size = minOf(value + 6, body.size - behind)
+                                lists[id and 0x3FFF] = body.part(behind, size)
+                            }
+                            behind += size
                         }
                     }
                 }
             }
         }
-        return if (known) Shape(number, kind, flags, values, texts).also { it.area = area } else null
+        return if (known) Shape(number, kind, flags, values, texts, lists).also { it.area = area } else null
     }
 
     private fun picture(type: Int, instance: Int, body: Bytes, stored: (Int) -> Bytes?): OldPicture? {
@@ -213,6 +223,9 @@ internal object Drawings {
         val start = byteArrayOf('B'.code.toByte(), 'M'.code.toByte(), size.toByte(), (size shr 8).toByte(), (size shr 16).toByte(), (size shr 24).toByte(), 0, 0, 0, 0, from.toByte(), (from shr 8).toByte(), (from shr 16).toByte(), (from shr 24).toByte())
         return start + body.copy()
     }
+
+    /** The points, the parts between them, the formulas for points, and the colours of a fill that goes from one to another. */
+    val LISTS = setOf(0x145, 0x146, 0x155, 0x156, 0x157, 0x197)
 
     /** The letters of a text that is drawn as a picture (WordArt). */
     const val TEXT = 0xC0

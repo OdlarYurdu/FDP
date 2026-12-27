@@ -58,6 +58,7 @@ import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
 import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.web.FormulaDraft
+import az.odlaryurdu.fdp.word.OLD_SLIDES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1721,7 +1722,7 @@ class ReaderModel(
         showWritten()
         val source = word
         if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) {
-            files.shareFile(title).also { if (Names.extension(title) == "doc") files.copy(uri, it) else source.copyTo(it) }
+            files.shareFile(title).also { if (Names.extension(title).let { e -> e == "doc" || e in OLD_SLIDES }) files.copy(uri, it) else source.copyTo(it) }
         }
         // What is printed goes to no other app, so a copy without its password is gone at the next start at the latest.
         if (withoutPassword) files.newWorkFile("x.pdf").also { if (isEncrypted) writeProtected(it, Encryption.Remove) else copyTo(it) }

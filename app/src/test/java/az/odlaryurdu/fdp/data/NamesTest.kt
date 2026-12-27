@@ -14,7 +14,7 @@ class NamesTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun aNameIsKeptAsItIs() {
-        for (name in listOf("Avionika mühazirə 3.docx", "Hesabat v2.1.pdf", "Mühazirə.PPTX", "şəkil (2).pdf", "2024.pdf", "a..b.pdf", "Blank.dotx", "Hesabat.docm", "Şablon.potm")) {
+        for (name in listOf("Avionika mühazirə 3.docx", "Hesabat v2.1.pdf", "Mühazirə.PPTX", "şəkil (2).pdf", "2024.pdf", "a..b.pdf", "Blank.dotx", "Hesabat.docm", "Şablon.potm", "Dərs.ppt", "Slaydlar.PPS")) {
             assertEquals(name, Names.tidy(name, Names.extension(name)))
             assertFalse(name, Names.saysNothing(name))
         }

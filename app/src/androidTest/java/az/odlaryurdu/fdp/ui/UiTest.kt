@@ -65,6 +65,7 @@ import az.odlaryurdu.fdp.reader.ReaderModel
 import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.OLD_SLIDES_TYPE
 import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.SlidesModel
@@ -1615,6 +1616,40 @@ class UiTest {
         val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
         assertEquals("Dərs 1 – Akvakultura.pptx", shared.name)
         assertTrue(shared.readBytes().contentEquals(demoFile("teqdimat.pptx").readBytes()))
+    }
+
+    /** What PowerPoint wrote before 2007 is read like any other presentation. Its text goes to a new file when it is changed. */
+    @Test fun readsOldPresentations() {
+        val old = demoFile("teqdimat.ppt")
+        open(old, "Köhnə.ppt", OLD_SLIDES_TYPE)
+        shot("46-old-slides")
+        assertTrue(onMain { model.title.startsWith("Köhnə") && model.title.endsWith(".ppt") && model.pageCount == 6 })
+        assertTrue("Akvakultura və su bioresursları" in runBlocking { model.plainText(0) })
+        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        assertTrue(shared.name.endsWith(".ppt") && shared.readBytes().contentEquals(old.readBytes()))
+        goTo(2)
+        shot("46-old-slides-forms")
+        goTo(0)
+        tap(R.string.bar_edit_text)
+        tap(R.string.edit_slides)
+        until("slides", SLOW) { app.slides?.phase == SlidesModel.Phase.Ready && app.slides!!.texts > 0 }
+        val slides = onMain { app.slides!! }
+        assertEquals(6, onMain { slides.count })
+        assertNull(onMain { slides.uri })
+        assertTrue(onMain { slides.title.endsWith(".pptx") })
+        onMain { slides.next(1) }
+        until("a text") { slides.chosen != null }
+        assertEquals("Akvakultura və su bioresursları", onMain { slides.chosen!!.value.text })
+        find(By.res("slide-text")).text = "Yeni başlıq"
+        until("written") { slides.canUndo && slides.isDirty }
+        shot("49-old-slides-edited")
+        val copy = File(target.cacheDir, "copy.pptx")
+        assertTrue(runBlocking(Dispatchers.Main) { slides.snapshot(copy) })
+        val parts = java.util.zip.ZipInputStream(copy.inputStream()).use { zip -> generateSequence { zip.nextEntry }.associate { it.name to zip.readBytes().decodeToString() } }
+        assertTrue("Yeni başlıq</a:t>" in parts.getValue("ppt/slides/slide1.xml"))
+        copy.delete()
+        onMain { app.closeEditor(reopen = false) }
+        until("reader") { app.screen == Screen.READER }
     }
 
     /** What lives in the app can get another name, and stays where it was read last. */

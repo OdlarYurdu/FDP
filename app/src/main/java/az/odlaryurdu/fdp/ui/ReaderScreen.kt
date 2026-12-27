@@ -150,6 +150,8 @@ import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.word.DOCX_TYPE
+import az.odlaryurdu.fdp.word.OLD_SLIDES
+import az.odlaryurdu.fdp.word.OLD_SLIDES_TYPE
 import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import kotlinx.coroutines.Dispatchers
@@ -731,6 +733,7 @@ fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "pdf" -> "application/pdf"
     "docx" -> DOCX_TYPE
     "doc" -> OLD_WORD_TYPE
+    in OLD_SLIDES -> OLD_SLIDES_TYPE
     else -> SLIDES_TYPES[name.substringAfterLast('.').lowercase()] ?: "*/*"
 }
 
