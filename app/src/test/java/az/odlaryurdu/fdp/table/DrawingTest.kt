@@ -20,6 +20,7 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.math.abs
 import kotlin.random.Random
 
 /** Charts, pictures and shapes over the cells, and the workbooks of the old Excel. */
@@ -95,6 +96,24 @@ class DrawingTest {
         // Whatever a file says cannot become a part of the page.
         val chart = Chart(emptyList(), title = Chart.Title(Lines.of("<script>\"&", Letters())))
         assertFalse("<script>" in svg { ChartDrawer(it, chart, 100f, 100f, formats).draw() })
+    }
+
+    @Test fun keepsWholeWhatStandsAtTheEdge() {
+        val look = Chart.Part(Ground(0xFF5B3FD6.toInt()), null)
+        fun drawn(c: Chart): Pair<ChartDrawer, String> { val out = StringBuilder(); return ChartDrawer(SvgPen(out, "a", HashSet(), { t, l -> t.length * l.size * 0.5f }), c, 400f, 300f, formats).also { it.draw() } to out.toString() }
+        // Months take their whole width at both ends, so no column is cut in two.
+        val months = List(12) { 42005.0 + it * 30.4 }
+        val sales = Chart.Series(0, "a", listOf(months), "mmm", List(12) { 5.0 }, "0", look)
+        val bars = drawn(Chart(listOf(Chart.Group(Chart.Kind.COLUMN, listOf(sales), x = 1, y = 2)), listOf(Chart.Ruler(1, Chart.Ruler.Kind.DATES, 'b', days = "months"), Chart.Ruler(2, Chart.Ruler.Kind.VALUES, 'l')))).first
+        val boxes = bars.marks.map { it.box!! }
+        assertEquals(12, boxes.size)
+        assertTrue(boxes.all { abs(it[2] - it[0] - (boxes[5][2] - boxes[5][0])) < 0.1f } && boxes[0][0] > 0 && boxes[11][2] < 400)
+        // Words of a slice stand where somebody has put them, white on what is dark, and are tied to it.
+        val tags = Chart.Tags(null, mapOf(0 to Chart.Tag(true, letters = Letters(10f), moved = floatArrayOf(0.7f, 0.1f), placed = true), 1 to Chart.Tag(true, where = "ctr", letters = Letters(10f))))
+        val pie = drawn(Chart(listOf(Chart.Group(Chart.Kind.PIE, listOf(Chart.Series(0, "a", listOf(listOf("x", "y")), "", listOf(31.0, 69.0), "0", look, tags = tags)))), ground = Ground(Styles.WHITE))).second
+        fun word(s: String) = Regex("<text x=\"([\\d.]+)\" y=\"([\\d.]+)\"[^>]*fill=\"([^\"]+)\"[^>]*>$s<").find(pie)!!.groupValues
+        assertTrue(pie, word("31").let { it[1].toFloat() in 279f..281f && it[2].toFloat() in 30f..46f })
+        assertTrue(pie, word("69")[3].lowercase() in setOf("#fff", "#ffffff", "white"))
     }
 
     @Test fun readsOldWorkbooks() {

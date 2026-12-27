@@ -80,6 +80,8 @@ class Chart(
         val turn: Int = 0,
         /** How far somebody has moved it, in parts of the whole. */
         val moved: FloatArray? = null,
+        /** [moved] is its left upper corner itself, and not how far it is from its usual place. */
+        val placed: Boolean = false,
     )
 
     class Trend(val kind: String, val order: Int, val period: Int, val forward: Double, val backward: Double, val start: Double?, val line: Stroke, val equation: Boolean, val fit: Boolean, val name: String?, val letters: Letters)

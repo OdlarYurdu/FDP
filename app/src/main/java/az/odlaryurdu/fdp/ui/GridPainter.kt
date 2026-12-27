@@ -83,8 +83,18 @@ class GridColours(
     /** For charts and figures. Their own colours stay, but white and grey ones become those of this paper. */
     val tones: Tones = object : Tones {
         override val isDark = this@GridColours.dark
-        override fun ground(c: Int) = if (c and 0xFFFFFF == 0xFFFFFF) c and (0xFF shl 24) or (paper and 0xFFFFFF) else if (isDark && isGrey(c) && light(c) > 200) turned(c) else c
-        override fun ink(c: Int, on: Int): Int = if (!isDark) c else if (isGrey(c) && light(on) < 60) turned(c) else ColorUtils.setAlphaComponent(ink(c, on or (0xFF shl 24)), c ushr 24)
+        /** Grounds that are other ones here than in the file. */
+        private val changed = ConcurrentHashMap.newKeySet<Int>().apply { add(paper and 0xFFFFFF) }
+        override fun ground(c: Int) = when {
+            c and 0xFFFFFF == 0xFFFFFF -> c and (0xFF shl 24) or (paper and 0xFFFFFF)
+            !isDark -> c
+            isGrey(c) && light(c) > 200 -> turned(c).also { changed += it and 0xFFFFFF }
+            // One that was as dark as this paper from the start is told apart from it by a shade that nobody sees.
+            c and 0xFFFFFF == paper and 0xFFFFFF -> c xor 0x010101
+            else -> c
+        }
+        /** What was made for a ground that is still the same stays, too. */
+        override fun ink(c: Int, on: Int): Int = if (!isDark || on and 0xFFFFFF !in changed) c else if (isGrey(c)) turned(c) else ColorUtils.setAlphaComponent(this@GridColours.ink(c, on or (0xFF shl 24)), c ushr 24)
         private fun light(c: Int) = (Color.red(c) + Color.green(c) + Color.blue(c)) / 3
         private fun isGrey(c: Int) = maxOf(Color.red(c), Color.green(c), Color.blue(c)) - minOf(Color.red(c), Color.green(c), Color.blue(c)) < 24
         /** As far from this paper as it was from a white one. */

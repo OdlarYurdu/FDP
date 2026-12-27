@@ -217,6 +217,7 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
                 n.child("numFmt")?.let { f -> f["formatCode"].takeIf { f.flag("sourceLinked") != true } } ?: usual?.format ?: format.takeIf { it != NumberFormats.GENERAL },
                 letters, inks.lines(n.at("tx", "rich"), letters, Side.CENTRE), inks.fill(n.child("spPr"), usual?.ground), inks.line(n.child("spPr"), usual?.edge), turn(n.child("txPr") ?: n.at("tx", "rich")) ?: usual?.turn ?: 0,
                 n.at("layout", "manualLayout")?.let { l -> floatArrayOf(l.value("x")?.realFloat() ?: 0f, l.value("y")?.realFloat() ?: 0f) }?.takeIf { m -> m.all { it.isFinite() } },
+                n.at("layout", "manualLayout")?.value("xMode") == "edge",
             )
             return tag.takeIf { it.value || it.place || it.series || it.percent || it.size || it.words?.isEmpty == false }
         }

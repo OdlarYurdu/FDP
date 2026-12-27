@@ -127,7 +127,9 @@ object TablePages {
                 for ((e, d) in listOf(look.falling to "M0 0L100 100", look.rising to "M0 100L100 0")) if (e != null) art.append("<path d=\"$d\" stroke=\"${rgb(e.colour ?: INK)}\" stroke-width=\"${e.width}\" vector-effect=\"non-scaling-stroke\"/>")
                 art.append("</svg>")
             }
-            body.append("<td class=\"").append(name).append(if (art.isEmpty() && (look.turn == 0 || abs(look.turn) == 90 || look.turn == Look.STACKED)) "" else " art").append('"')
+            body.append("<td class=\"").append(name).append(if (art.isEmpty() && (look.turn == 0 || abs(look.turn) == 90 || look.turn == Look.STACKED)) "" else " art")
+            val names = body.length
+            body.append('"')
             if (span != null) {
                 val across = columns.count { it in span.left..span.right }
                 val down = rows.count { it in span.top..span.bottom }
@@ -186,7 +188,7 @@ object TablePages {
                         // In the middle both sides have to be the same, or the words would move away from it.
                         val even = if (side == Side.CENTRE) minOf(before, after) else 0f
                         val (l, r) = if (side == Side.CENTRE) even to even else before to after
-                        body.append("<div style=\"position:relative;width:").append((room + l + r).roundToInt()).append("px;margin-left:").append(-l.roundToInt()).append("px\">")
+                        body.insert(names, " out").append("<div style=\"position:relative;width:").append((room + l + r).roundToInt()).append("px;margin-left:").append(-l.roundToInt()).append("px\">")
                         // The thin lines of the sheet do not go through them.
                         if (sheet.grid) {
                             val start = 3 - l + if (side == Side.LEFT) look.indent * 9 + pad else 0f
@@ -264,7 +266,7 @@ object TablePages {
             append("table{border-collapse:collapse;table-layout:fixed}tr,.one{break-inside:avoid}td{padding:0 3px;line-height:1.22;overflow:hidden;white-space:nowrap")
             if (sheet.grid) append(";border:1px solid #e1e1e8")
             append("}td>div{overflow:hidden;position:relative}")
-            append("td:has(>div),td.art{overflow:visible}td.art{position:relative}div>i{position:absolute;top:0;bottom:0;width:2px;background:#fff}div>b{position:relative;font-weight:inherit}")
+            append("td.out,td.art{overflow:visible}td.art{position:relative}div>i{position:absolute;top:0;bottom:0;width:2px;background:#fff}div>b{position:relative;font-weight:inherit}")
             for ((css, name) in classes) append("td.").append(name).append('{').append(css).append('}')
         }
         return TextPages.Sheet("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>$style</style></head><body>$body</body></html>", paper.first, paper.second, MARGIN)

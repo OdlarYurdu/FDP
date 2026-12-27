@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.ui
 
 import android.graphics.Picture
+import android.util.Log
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -115,7 +116,7 @@ internal fun ChartView(chart: Chart, formats: NumberFormats, fonts: GridFonts) {
                 made = withContext(Dispatchers.Default) {
                     val picture = Picture()
                     val drawer = ChartDrawer(CanvasPen(picture.beginRecording(ceil(w).toInt(), ceil(h).toInt()), fonts, 1f), chart, w, h, formats, colours.tones, now)
-                    try { drawer.draw() } finally { picture.endRecording() }
+                    try { drawer.draw() } catch (e: Exception) { Log.w("FDP", "Cannot draw a chart", e) } finally { picture.endRecording() }
                     Made(picture, drawer, w, h)
                 }
             }

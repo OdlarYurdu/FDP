@@ -146,6 +146,8 @@ class SheetViewTest {
         val stopped = html(Side.LEFT, long, 5.0)
         assertTrue(places(stopped) == 2 && "<i style" !in stopped)
         assertTrue("<i style" in alone)
+        // The browsers of older phones do not know ":has".
+        assertTrue(" out\"><div" in alone && ":has" !in alone)
         // However long they are, everything else can still be read.
         assertTrue(places(html(Side.LEFT, long.repeat(50))) < 20)
     }

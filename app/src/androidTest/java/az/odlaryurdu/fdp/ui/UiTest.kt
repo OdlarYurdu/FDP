@@ -29,6 +29,7 @@ import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.graphics.ColorUtils
 import androidx.core.net.toFile
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
@@ -1826,6 +1827,17 @@ class UiTest {
         until("something alone on the screen") { model.table!!.opened != null }
     }
 
+    @Test fun writesReadableLettersOnDarkCharts() {
+        val tones = GridColours(Color.BLACK, Color.WHITE, 0, 0, 0, 0, 0, 0, 0, 0, true).tones
+        val inks = listOf(Color.BLACK, Color.GRAY, Color.RED, 0xFF1F3864.toInt())
+        for (letters in inks) for (ground in listOf(Color.WHITE, 0xFFF2F2F2.toInt())) {
+            val on = tones.ground(ground)
+            assertTrue("$letters on $ground", ColorUtils.calculateContrast(tones.ink(letters, on), on) > 3)
+        }
+        // Whoever has chosen a dark ground has chosen the letters for it as well.
+        for (letters in inks + Color.WHITE) for (ground in listOf(Color.BLACK, 0xFF262626.toInt(), 0xFF5B3FD6.toInt())) assertEquals(letters, tones.ink(letters, tones.ground(ground)))
+    }
+
     /** Charts, pictures and shapes over the cells, which open when they are touched. */
     @Test fun showsChartsAndPictures() {
         val file = demoFile("diaqram.xlsx")
@@ -1835,6 +1847,11 @@ class UiTest {
         shot("53-sheet")
         onMain { app.settings.theme = ThemeMode.OLED }
         shot("53-sheet-dark")
+        open { it.chart?.label == "May ayında pay" }
+        find(By.text(s(R.string.chart_hint)))
+        shot("53-pie-dark")
+        device.pressBack()
+        until("the dark sheet") { model.table!!.opened == null }
         open { it.chart?.label == "Satış, kq" }
         find(By.text(s(R.string.chart_hint)))
         shot("53-chart-dark")
@@ -1885,7 +1902,9 @@ class UiTest {
         assertTrue(text, "Satış, kq" in text && "Hovuzlar" in text)
         goTo(2)
         shot("53-pages-looks")
-        goTo(3)
+        // The last page is lower than the screen, so the one before it still takes up most of it.
+        onMain { model.goTo(3) }
+        until("the last page") { model.scrollRequest == null && model.viewport.visibleBoxes().any { it.page == 3 } }
         shot("53-pages-chart")
     }
 

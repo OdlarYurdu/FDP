@@ -78,7 +78,7 @@ internal class DrawingPainter(private val fonts: GridFonts, private val scope: C
             pen = CanvasPen(canvas, fonts, detail)
             d.draw(pen, w, h, formats, c.tones)
         } catch (e: Throwable) {
-            if (e !is Exception && e !is OutOfMemoryError) throw e
+            if (e !is Exception && e !is OutOfMemoryError && e !is StackOverflowError) throw e
             // One that is damaged or too large must not take the sheet with it.
             Log.w("FDP", "Cannot draw a drawing", e)
         } finally {
