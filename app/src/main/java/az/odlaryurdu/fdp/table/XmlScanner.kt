@@ -239,6 +239,9 @@ internal class XmlScanner(input: InputStream, private val knows: (String) -> Boo
         return here()
     }
 
+    /** Refuses what ended before all its tags were closed. A half may be all that is left, but it must not pass for the whole. */
+    fun finish() { if (depth > 0) throw IOException("The document is cut off") }
+
     /** The tag that has just been opened with everything in it. */
     fun here(): Node {
         var left = MOST_NODES

@@ -134,6 +134,17 @@ class WordLayoutTest {
         )) assertThrows(NotSimpleException::class.java) { WordLayout(docx(body + paper()), pen()) }
     }
 
+    /** Half a document looks like a whole one, and what is missing would be missed too late. */
+    @Test fun refusesWhatIsCutOff() {
+        val file = folder.newFile()
+        ZipFile("src/androidTest/assets/hesabat.docx").use { zip ->
+            ZipOutputStream(file.outputStream()).use { out ->
+                for (e in zip.entries()) zip.getInputStream(e).readBytes().let { b -> out.putNextEntry(ZipEntry(e.name)); out.write(if (e.name == "word/document.xml") b.copyOf(b.size / 2) else b) }
+            }
+        }
+        assertThrows(IOException::class.java) { WordLayout(file, pen()) }
+    }
+
     @Test(timeout = 120_000) fun damagedDocumentsAreHarmless() {
         val random = Random(7)
         val whole = File("src/androidTest/assets/hesabat.docx")

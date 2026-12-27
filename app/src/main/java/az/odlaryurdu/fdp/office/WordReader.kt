@@ -94,6 +94,7 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
                         }
                     }
                 }
+                xml.finish()
             }
             if (now.isNotEmpty() || parts.isEmpty()) section(Node("sectPr", emptyArray(), emptyArray(), emptyList(), ""))
         }

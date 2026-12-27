@@ -137,6 +137,17 @@ class SlidesLayoutTest {
         )) assertThrows(NotSimpleException::class.java) { SlidesLayout(file, pen()).leaves }
     }
 
+    /** Half a slide looks like a whole one, and what is missing would be missed too late. */
+    @Test fun refusesWhatIsCutOff() {
+        val file = folder.newFile()
+        ZipFile("src/androidTest/assets/teqdimat.pptx").use { zip ->
+            ZipOutputStream(file.outputStream()).use { out ->
+                for (e in zip.entries()) zip.getInputStream(e).readBytes().let { b -> out.putNextEntry(ZipEntry(e.name)); out.write(if (e.name == "ppt/slides/slide4.xml") b.copyOf(b.size / 2) else b) }
+            }
+        }
+        assertThrows(IOException::class.java) { SlidesLayout(file, pen()) }
+    }
+
     @Test(timeout = 120_000) fun damagedPresentationsAreHarmless() {
         val random = Random(7)
         val parts = ZipFile(File("src/androidTest/assets/teqdimat.pptx")).use { zip -> zip.entries().asSequence().map { it.name to zip.getInputStream(it).readBytes() }.toList() }

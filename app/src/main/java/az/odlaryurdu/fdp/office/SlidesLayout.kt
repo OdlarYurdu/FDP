@@ -50,7 +50,7 @@ internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: 
     private inner class Deck(private val zip: ZipFile) {
         private val main = files.links(zip, "").values.firstOrNull { it.type.endsWith("/officeDocument") }?.path ?: "ppt/presentation.xml"
         private val links = files.links(zip, main)
-        private val tree = files.open(zip, main, ::knows)?.use { it.tree() } ?: throw IOException("No presentation")
+        private val tree = whole(main) ?: throw IOException("No presentation")
         private val wide = tree.child("sldSz")?.float("cx")?.toDouble() ?: 9_144_000.0
         private val high = tree.child("sldSz")?.float("cy")?.toDouble() ?: 6_858_000.0
         private val width = (wide / Inks.EMU).toFloat()
@@ -75,7 +75,9 @@ internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: 
             }
         }
 
-        private fun sheet(path: String?): Sheet? = if (path == null) null else sheets.getOrPut(path) { files.open(zip, path, ::knows)?.use { it.tree() }?.let { Sheet(path, it, files.links(zip, path)) } }
+        private fun whole(path: String): Node? = files.open(zip, path, ::knows)?.use { x -> x.tree().also { x.finish() } }
+
+        private fun sheet(path: String?): Sheet? = if (path == null) null else sheets.getOrPut(path) { whole(path)?.let { Sheet(path, it, files.links(zip, path)) } }
 
         private fun theme(master: Sheet?): Theme = themes.getOrPut(master?.path.orEmpty()) {
             val path = master?.next("/theme") ?: links.values.firstOrNull { it.type.endsWith("/theme") }?.path
