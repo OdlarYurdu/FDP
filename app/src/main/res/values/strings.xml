@@ -227,7 +227,8 @@
     <string name="msg_link_blocked">This link does not lead to the web, so it was not opened</string>
     <string name="msg_merge_failed">This document cannot be added: %1$s</string>
     <string name="msg_merge_locked">Protected with a password, so it cannot be added: %1$s</string>
-    <string name="msg_no_access">FDP cannot get at this file. It may have been moved or deleted, or its app does not allow it.</string>
+    <string name="msg_no_access">FDP cannot find this file. It may have been moved or deleted.</string>
+    <string name="msg_not_allowed">The app that has this file does not let FDP read it. Save the file on the phone, then choose it with Open.</string>
     <string name="msg_no_app">No app can do this</string>
     <string name="msg_no_glyph">No available font has these characters: %1$s</string>
     <string name="msg_no_room">There is no room for that much text here. Shorten it or choose a smaller size.</string>

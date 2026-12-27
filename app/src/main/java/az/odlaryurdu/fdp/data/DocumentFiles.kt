@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.FileUtils
 import android.os.Process
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -33,6 +34,9 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
+/** What has to be written does not fit on the phone. */
+class NoSpace : IOException("No space left")
+
 /**
  * Moves documents between the user's storage and the private files the engine works on.
  * @param recovery has the old content of a document as long as the new one is not there
@@ -42,7 +46,8 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
 
     /** Documents that live in the app: scans, new files and ones received without lasting access. */
     private val ownDir = File(context.filesDir, "documents").apply { mkdirs() }
-    private val workDir = File(context.cacheDir, "work").apply { mkdirs() }
+    /** Not among the caches: Android empties those when the storage is nearly full, and what is open would be gone. */
+    private val workDir = File(context.noBackupFilesDir, "work")
     private val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
     private val laidOutDir = File(context.cacheDir, "word").apply { mkdirs() }
     private val thumbDir = File(context.filesDir, "thumbnails").apply { mkdirs() }
@@ -62,8 +67,9 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
     fun open(source: Uri, hint: String? = null): Opened {
         // An extension that is added here would make a mere number look like a name.
         val given = givenName(source)
-        val type = extensionOf(resolver.getType(source))
+        val type = extensionOf(runCatching { resolver.getType(source) }.getOrNull())
         val copied = newWorkFile(Names.tidy(given, type))
+        sizeOf(source)?.let(::makeRoom)
         copy(source, copied)
         val name = if (hint != null && Names.saysNothing(given)) hint else given
         val nameless = Names.saysNothing(name)
@@ -77,7 +83,13 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         if (isOwn(source) || keepAccess(source)) return Opened(source, title, work, nameless)
         // Shared by another app for this moment only: without a copy it could never be opened again.
         val known = sameOwnFile(work)
-        val own = known ?: newOwnFile(title).also { write(work, it.toUri()) }
+        val own = known ?: try {
+            makeRoom(work.length())
+            newOwnFile(title).also { write(work, it.toUri()) }
+        } catch (e: IOException) {
+            work.delete()
+            throw e
+        }
         return Opened(own.toUri(), own.name, work, Names.saysNothing(own.name) || nameless && known == null, title.takeUnless { nameless }, isNew = known == null)
     }
 
@@ -148,6 +160,7 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
 
     fun newWorkFile(title: String): File {
         val ext = title.substringAfterLast('.', "pdf").lowercase().filter { it.isLetterOrDigit() }.take(8).ifEmpty { "pdf" }
+        workDir.mkdirs()
         return File(workDir, "${UUID.randomUUID()}.$ext")
     }
 
@@ -197,6 +210,23 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
     fun word(text: Int): String = context.getString(text)
 
     fun freeSpace() = ownDir.usableSpace
+
+    /** Said before a large document is copied, not after minutes of it. Caches of other apps give way to it. */
+    @Throws(IOException::class)
+    private fun makeRoom(bytes: Long) {
+        if (bytes + SPARE <= freeSpace()) return
+        val storage = context.getSystemService(StorageManager::class.java)
+        try {
+            val place = storage.getUuidForPath(ownDir)
+            if (storage.getAllocatableBytes(place) < bytes + SPARE) throw NoSpace()
+            storage.allocateBytes(place, bytes + SPARE)
+        } catch (e: NoSpace) {
+            throw e
+        } catch (_: Exception) {
+            // Nobody knows then, and copying will tell.
+            if (bytes > freeSpace()) throw NoSpace()
+        }
+    }
 
     fun canWrite(uri: Uri): Boolean {
         if (uri.scheme == ContentResolver.SCHEME_FILE) return uri.toFile().canWrite()
@@ -290,7 +320,7 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
     }
 
     /** Null when nobody knows. */
-    private fun sizeOf(uri: Uri): Long? = runCatching {
+    private fun sizeOf(uri: Uri): Long? = if (uri.scheme == ContentResolver.SCHEME_FILE) uri.toFile().length() else runCatching {
         resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
     }.getOrNull()
 
@@ -391,11 +421,15 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
     /** Removes leftovers of earlier runs. A document may already be opening meanwhile, so newer files stay. */
     fun cleanUp() {
         workDir.listFiles()?.filter { it.lastModified() < started - 2000 }?.forEach { it.delete() }
+        // Where they were up to version 2.4.
+        File(context.cacheDir, "work").deleteRecursively()
         val old = System.currentTimeMillis() - 24 * 3600 * 1000L
         shareDir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.deleteRecursively() }
     }
 
     private companion object {
+        /** Stays free, for the phone and for what is written beside a document. */
+        const val SPARE = 16L * 1024 * 1024
         const val LAID_OUT = 12
         const val MAX_LAID_OUT = 40L * 1024 * 1024
     }

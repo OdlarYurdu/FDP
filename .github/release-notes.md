@@ -9,6 +9,7 @@ A free reader and editor of PDF, Word and PowerPoint documents, and a reader of 
 - Text (.txt), Markdown (.md) and web pages (.html) open on pages like a PDF. You can search them, have them read aloud, mark and note things, merge them, and turn them into PDF or Word. The file itself stays as it is.
 - Web pages open without scripts and without the network, so they cannot tell anybody that you read them.
 - Some shapes in old presentations that LibreOffice had saved were missing. Now a plain shape stands in their place.
+- A large file from another app, like a book sent in WhatsApp, no longer fails because Android emptied the caches while it was opening. When the phone has too little free space, FDP says so before it copies, and it tells a missing file from one it is not allowed to read.
 
 New in 2.4.0: presentations of PowerPoint 97 to 2003 (.ppt) open and can be changed, and selecting text with a finger no longer waits.
 

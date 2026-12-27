@@ -20,6 +20,7 @@ import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
 import az.odlaryurdu.fdp.data.LibraryEntry
+import az.odlaryurdu.fdp.data.NoSpace
 import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.data.Settings
@@ -679,7 +680,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private class NoSpace : IOException()
 
     /** Joins documents to a new one, in this order. Those of Word and slides become pages first. */
     fun merge(parts: List<LibraryEntry>, title: String) {

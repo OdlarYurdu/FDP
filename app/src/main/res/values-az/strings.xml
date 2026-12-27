@@ -226,7 +226,8 @@
     <string name="msg_link_blocked">Bu keçid internet ünvanı deyil, ona görə açılmadı</string>
     <string name="msg_merge_failed">Bu sənəd əlavə edilə bilmir: %1$s</string>
     <string name="msg_merge_locked">Parolla qorunur, ona görə əlavə edilə bilmir: %1$s</string>
-    <string name="msg_no_access">FDP bu fayla çata bilmir. Fayl köçürülüb və ya silinib, ya da onun proqramı icazə vermir.</string>
+    <string name="msg_no_access">FDP bu faylı tapmır. O, köçürülüb və ya silinib.</string>
+    <string name="msg_not_allowed">Faylın olduğu proqram onu oxumağa FDP-yə icazə vermir. Faylı telefonda saxlayın, sonra «Aç» ilə seçin.</string>
     <string name="msg_no_app">Bunu edə bilən tətbiq yoxdur</string>
     <string name="msg_no_glyph">Heç bir şriftdə bu simvollar yoxdur: %1$s</string>
     <string name="msg_no_room">Burada bu qədər mətnə yer yoxdur. Mətni qısaldın və ya daha kiçik ölçü seçin.</string>

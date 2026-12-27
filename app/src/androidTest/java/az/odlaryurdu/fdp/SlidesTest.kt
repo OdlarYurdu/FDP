@@ -189,6 +189,26 @@ class SlidesTest {
         }
     }
 
+    /** Android empties the caches when the storage is nearly full, even while a document is opening. */
+    @Test fun aDocumentOpensWithoutCaches() {
+        val files = DocumentFiles(context, Recovery(File(context.filesDir, "recovery-test")))
+        val sent = File(context.cacheDir, "share/test").apply { mkdirs() }
+        var made: File? = null
+        try {
+            val file = asset("teqdimat.pptx", File(sent, "Boş yer.pptx"))
+            File(context.cacheDir, "work").deleteRecursively()
+            File(context.noBackupFilesDir, "work").deleteRecursively()
+            val opened = files.open(FileProvider.getUriForFile(context, "${context.packageName}.files", file))
+            made = opened.uri.toFile()
+            assertEquals(file.length(), opened.workFile.length())
+            assertFalse(opened.workFile.startsWith(context.cacheDir))
+            opened.workFile.delete()
+        } finally {
+            made?.delete()
+            sent.deleteRecursively()
+        }
+    }
+
     private companion object {
         const val SLIDES = 6
         const val PICTURES = 5
