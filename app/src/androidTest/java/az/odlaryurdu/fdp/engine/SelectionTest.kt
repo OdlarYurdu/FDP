@@ -38,11 +38,11 @@ class SelectionTest {
         "Active radar method, its principle", "Passive radar method", "Radar range parameters",
     )
 
-    private fun page(rows: List<List<Pair<Int, String>>>, rotate: Int = 0): PdfSession {
+    private fun page(rows: List<List<Pair<Int, String>>>, rotate: Int = 0, step: Int = 14): PdfSession {
         val pdf = PDFDocument()
         val res = pdf.newDictionary().apply { put("Font", pdf.newDictionary().apply { put("F1", pdf.addSimpleFont(Font("Helvetica"), Font.SIMPLE_ENCODING_LATIN)) }) }
         val body = rows.withIndex().joinToString("\n") { (i, row) ->
-            row.joinToString("\n") { (x, t) -> "BT /F1 10 Tf $x ${742 - i * 14} Td (${t.replace("(", "\\(").replace(")", "\\)")}) Tj ET" }
+            row.joinToString("\n") { (x, t) -> "BT /F1 10 Tf $x ${742 - i * step} Td (${t.replace("(", "\\(").replace(")", "\\)")}) Tj ET" }
         }
         pdf.insertPage(-1, pdf.addPage(Rect(0f, 0f, 595f, 842f), rotate, res, body))
         val file = File(dir, "in${System.nanoTime()}.pdf")
@@ -140,6 +140,26 @@ class SelectionTest {
         // Below the third row the fourth is the first that can be seen.
         assertEquals(l.text.indexOf("48."), l.placeBelow(hit.y1 + 1))
         assertEquals(0, l.placeBelow(0f))
+    }
+
+    /** MuPDF makes a block of each line when they are far from each other, and then no sentence was read to its end. */
+    @Test fun sentencesGoOnInLinesThatAreFarApart() = page(
+        listOf(
+            "1. Lift", "The wing of an aircraft pushes the air down, and because of that a force", "that points up appears. It grows with the square of the speed and with the",
+            "Mach number as well.", "1.1 Units", "Speed", "Altitude", "Range",
+        ).map { listOf(40 to it) }, step = 20,
+    ).use { s ->
+        val l = s.pageText(0)
+        assertTrue(l.text, "a force\nthat points up" in l.text && "with the\nMach number as well.\n\n1.1" in l.text)
+        // Headings and short entries stay on their own.
+        assertTrue(l.text, l.text.startsWith("1. Lift\n\nThe wing") && "1.1 Units\n\nSpeed\n\nAltitude\n\nRange" in l.text)
+        for (word in listOf("Lift", "wing", "points", "Mach", "Altitude", "Range")) {
+            val at = l.text.indexOf(word)
+            val hit = s.find(word)
+            val area = l.areasOfText(at..<at + word.length).single().bounds
+            assertTrue("$word $area $hit", kotlin.math.abs(area.x0 - hit.x0) < 1 && area.contains(PPoint(hit.centerX, hit.centerY)))
+            assertEquals(word, l.text.substring(l.placesOf(l.wordAt(PPoint(hit.centerX, hit.centerY), 5f)!!)))
+        }
     }
 
     @Test fun anEmptyPageHasNothing() = page(emptyList()).use { s ->

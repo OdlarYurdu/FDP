@@ -213,12 +213,12 @@ class Speech(private val context: Context, private val scope: CoroutineScope) {
         private const val SENTENCE_PAUSE = 250f
         private const val PARAGRAPH_PAUSE = 500f
 
-        /** Sentences of joined lines, none longer than the speech engine accepts. Their places count from [offset]. */
+        /** Sentences of joined lines, with the number of a heading in front of it, none longer than the speech engine accepts. Their places count from [offset]. */
         fun sentences(text: String, offset: Int = 0): List<Sentence> {
             val joined = Mapped(text, IntArray(text.length) { it + offset })
                 .replace(Regex("""(?<=\p{L})[-\u00AD]\r?\n(?=\p{Ll})"""), "").replace(Regex("""\r?\n\s*\r?\n"""), "\u2029").replace(Regex("""\s*\r?\n"""), " ")
             return joined.split(Regex("\u2029")).flatMap { paragraph ->
-                val parts = paragraph.split(Regex("""(?<=[.!?…:;])\s+(?=[\p{Lu}\d"«“(–-])|\s+(?=[$BULLETS]\s)""")).flatMap { it.chunked(MAX_LENGTH) }.map { it.trim() }
+                val parts = paragraph.split(Regex("""(?<=[.!?…:;])(?<!^\s{0,9}[\d.]{1,9}\.)\s+(?=[\p{Lu}\d"«“(–-])|\s+(?=[$BULLETS]\s)""")).flatMap { it.chunked(MAX_LENGTH) }.map { it.trim() }
                     .filter { s -> s.text.any(Char::isLetterOrDigit) }
                 parts.mapIndexed { i, s -> Sentence(s.text, s.from, endsParagraph = i == parts.lastIndex) }
             }

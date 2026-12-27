@@ -30,7 +30,7 @@ class PageText(st: StructuredText) {
     private val lines: List<Line>
     /** The lines that are not only spaces. */
     private val written: List<Line>
-    /** The words, with a line break after each line and an empty line after each block. */
+    /** The words, with a line break after each line and an empty line after each paragraph. */
     val text: String
     /** The number of the letter for each place in [text], and the place in it for each letter. */
     private val letters: IntArray
@@ -47,11 +47,15 @@ class PageText(st: StructuredText) {
                 append(s)
                 while (letters.size < length) letters += codes.size
             }
+            var before: Line? = null
             for (block in st.blocks.orEmpty()) {
+                var isFirst = true
                 for (line in block.lines.orEmpty()) {
                     val chars = line.chars.orEmpty()
                     if (chars.isEmpty()) continue
                     val first = codes.size
+                    // The place of the empty line, which is only written when it is known what comes after it.
+                    val gap = length
                     for (ch in chars) {
                         places += length
                         // The letters that stand for formulas mean nothing outside.
@@ -62,10 +66,18 @@ class PageText(st: StructuredText) {
                         codes += ch.c
                         quads += ch.quad.toPQuad()
                     }
-                    lines += line(first, quads, line.dir.toPPoint())
+                    val now = line(first, quads, line.dir.toPPoint())
+                    val last = before
+                    if (isFirst && last != null && !goesOn(last, now, codes)) {
+                        insert(gap, '\n')
+                        letters.add(gap, first)
+                        for (i in first until places.size) places[i]++
+                    }
+                    lines += now
+                    before = now
+                    isFirst = false
                     put("\n")
                 }
-                put("\n")
             }
         }
         this.codes = codes.toIntArray()
@@ -94,6 +106,24 @@ class PageText(st: StructuredText) {
             y1 = max(y1, y)
         }
         return Line(first, quads.size, origin, dir, x0, x1, y0, y1)
+    }
+
+    /**
+     * Whether the sentence of [a] continues in [b], the first line of another block. Where lines are far from each other,
+     * MuPDF makes a block of each of them.
+     */
+    private fun goesOn(a: Line, b: Line, codes: List<Int>): Boolean {
+        val height = a.y1 - a.y0
+        if (abs(b.y1 - b.y0 - height) > height * 0.1f || a.dir.x * b.dir.x + a.dir.y * b.dir.y < 0.99f) return false
+        val start = a.along(b.origin)
+        val down = a.across(b.origin) - a.across(a.origin)
+        // Right below, beginning at the same place, and not longer: then the line before it is full.
+        if (down !in height * 0.5f..height * 2.4f || abs(start - a.x0) > height || start + b.x1 - b.x0 > a.x1 + height * 2) return false
+        val end = (a.end - 1 downTo a.first).firstOrNull { !Character.isWhitespace(codes[it]) } ?: return false
+        val next = (b.first until b.end).firstOrNull { !Character.isWhitespace(codes[it]) } ?: return false
+        if (codes[end] < 128 && codes[end].toChar() in ".!?:;" || codes[end] == '…'.code) return false
+        // A capital letter may as well begin the next entry of a list, unless the line is as long as those of a text.
+        return Character.isLowerCase(codes[next]) || Character.isLetterOrDigit(codes[next]) && a.x1 - a.x0 > height * 15
     }
 
     // ---- Finding ------------------------------------------------------------------------------
@@ -205,8 +235,12 @@ class PageText(st: StructuredText) {
         }
     }
 
-    /** The part of [text] that these letters are. */
-    fun placesOf(range: IntRange): IntRange = places[range.first] until (places.getOrNull(range.last + 1) ?: text.length)
+    /** The part of [text] that these letters are, without the line breaks after them. */
+    fun placesOf(range: IntRange): IntRange {
+        var end = places.getOrNull(range.last + 1) ?: text.length
+        while (end > places[range.first] && text[end - 1] == '\n') end--
+        return places[range.first] until end
+    }
 
     /** The areas of a part of [text]. */
     fun areasOfText(part: IntRange): List<PQuad> {

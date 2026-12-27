@@ -17,6 +17,10 @@ class SpeechTest {
 
     @Test fun veryLongTextIsCut() = assertTrue(split("söz ".repeat(3000)).all { it.length <= 1500 })
 
+    @Test fun aNumberStaysWithItsHeading() {
+        assertEquals(listOf("1. Giriş", "2.1. Qanad", "48. Radar nədir?", "İl 1990.", "Sonra 5.", "Yer."), split("1. Giriş\n\n2.1. Qanad\n\n48. Radar nədir?\n\nİl 1990. Sonra 5. Yer."))
+    }
+
     @Test fun everyWordKnowsItsPlace() {
         val text = "Təyyarənin qa-\nnadı hava\naxınını yönəldir. Bu artır!\n\n• Birinci bənd\n• İkinci bənd\n"
         val all = Speech.sentences(text)
