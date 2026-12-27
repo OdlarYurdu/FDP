@@ -106,8 +106,9 @@ class OldBook(private val file: File, private val locale: Locale = Locale.getDef
         private const val MOST_TABS = 500
         internal const val MOST_CELLS = 1_000_000
 
-        /** The extensions, with the type that other apps know them by. */
-        val TYPES = mapOf("xls" to "application/vnd.ms-excel", "xlt" to "application/vnd.ms-excel", "xla" to "application/vnd.ms-excel")
+        /** What other apps call it, and its extensions: workbooks and templates. */
+        const val TYPE = "application/vnd.ms-excel"
+        val TYPES = setOf("xls", "xlt")
 
         private fun stream(file: File): Bytes {
             val head = ByteArray(4)

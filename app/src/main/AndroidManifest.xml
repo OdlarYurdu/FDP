@@ -58,6 +58,7 @@
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.template" />
                 <data android:mimeType="application/vnd.ms-excel.sheet.macroenabled.12" />
                 <data android:mimeType="application/vnd.ms-excel.template.macroenabled.12" />
+                <data android:mimeType="application/vnd.ms-excel" />
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/x-cbz" />
                 <data android:mimeType="application/vnd.comicbook+zip" />
@@ -88,6 +89,7 @@
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.template" />
                 <data android:mimeType="application/vnd.ms-excel.sheet.macroenabled.12" />
                 <data android:mimeType="application/vnd.ms-excel.template.macroenabled.12" />
+                <data android:mimeType="application/vnd.ms-excel" />
                 <!-- Not text/plain: whoever shares words from anywhere would be offered FDP for them. -->
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/csv" />

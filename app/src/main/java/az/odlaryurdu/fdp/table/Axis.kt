@@ -36,7 +36,7 @@ class Axis(val count: Int, size: (Int) -> Float) {
         private const val MORE_COLUMNS = 60
 
         fun columns(sheet: Sheet, own: Map<Int, Float> = emptyMap()) =
-            Axis((sheet.columnCount + MORE_COLUMNS).coerceAtMost(Names.MOST_COLUMNS)) { own[it] ?: sheet.widths[it] ?: sheet.usualWidth }
+            Axis((sheet.reach.second + 1 + MORE_COLUMNS).coerceAtMost(Names.MOST_COLUMNS)) { own[it] ?: sheet.widths[it] ?: sheet.usualWidth }
 
         /** Rows without a height of their own are as high as what is in them needs. */
         fun rows(sheet: Sheet, columns: Axis): Axis {
@@ -46,7 +46,7 @@ class Axis(val count: Int, size: (Int) -> Float) {
                 if (row.hidden) heights[row.number] = 0f else if (row.height != null) heights[row.number] = row.height else {
                     var need = 0f
                     for ((i, cell) in row.cells.withIndex()) {
-                        if (cell.value == null || large.getOrNull(cell.look) != true) continue
+                        if (cell.value == null || sheet.looks.getOrNull(cell.look)?.turn != 0 || large.getOrNull(cell.look) != true) continue
                         val look = sheet.looks[cell.look]
                         val letter = look.size * 4 / 3 * 0.5f
                         val room = ((columns.size(row.columns[i]) - 6) / letter).coerceAtLeast(1f)
@@ -56,7 +56,7 @@ class Axis(val count: Int, size: (Int) -> Float) {
                     if (need > sheet.usualHeight) heights[row.number] = need
                 }
             }
-            return Axis((sheet.rowCount + MORE_ROWS).coerceAtMost(Names.MOST_ROWS)) { heights[it] ?: sheet.usualHeight }
+            return Axis((sheet.reach.first + 1 + MORE_ROWS).coerceAtMost(Names.MOST_ROWS)) { heights[it] ?: sheet.usualHeight }
         }
     }
 }

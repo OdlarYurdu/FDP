@@ -3,8 +3,11 @@ package az.odlaryurdu.fdp.table
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.text.TextPages.escape
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** Sheets as web pages that are then printed: for notes on them, for the printer, and for joining them with other documents. */
 object TablePages {
@@ -13,24 +16,43 @@ object TablePages {
     private const val MOST_COLUMNS = 256
     private const val MARGIN = 36
     private const val WIDEST_PAPER = 6000
-    /** Of digits, in parts of the size of letters. */
-    private const val DIGIT = 0.507f
+    /** What needs more than an upright page has. */
+    private const val WIDE = 1000
+    private const val INK = 0x1b1b1f
+    private const val BASE = "*{box-sizing:border-box}body{margin:0;color:#1b1b1f;-webkit-print-color-adjust:exact;print-color-adjust:exact}h2{font:600 13pt sans-serif;margin:0 0 10px}p{font:9pt sans-serif;color:#5b5b66}"
 
     /**
      * @param title above the table, or null
      * @param font the file of letters with this name, in Base64
+     * @param measure how wide a text of a drawing is
+     * @param picture makes a picture fit for a place, or gives null when it cannot be shown
      * @param more says that so many rows and columns are left out
      * @return null for a sheet with nothing in it
      */
-    fun sheet(sheet: Sheet, formats: NumberFormats, title: String?, font: (String) -> String, more: (rows: Int, columns: Int) -> String): TextPages.Sheet? {
-        val lastRow = maxOf(sheet.rows.lastOrNull { r -> !r.hidden && r.cells.any(::says) }?.number ?: -1, sheet.merged.maxOfOrNull { if (says(sheet.cell(it.top, it.left))) it.bottom else -1 } ?: -1)
-        val lastColumn = maxOf(
-            sheet.rows.maxOfOrNull { r -> r.cells.indexOfLast(::says).let { if (it < 0) -1 else r.columns[it] } } ?: -1,
-            sheet.merged.maxOfOrNull { if (says(sheet.cell(it.top, it.left))) it.right else -1 } ?: -1,
-        )
-        if (lastRow < 0 || lastColumn < 0) return null
+    fun sheet(sheet: Sheet, formats: NumberFormats, title: String?, font: (String) -> String, measure: (String, Letters) -> Float = { t, l -> t.length * l.size * 0.66f }, picture: (ByteArray, Float, Float) -> ByteArray? = { b, _, _ -> b }, more: (rows: Int, columns: Int) -> String): TextPages.Sheet? {
+        val faces = LinkedHashSet<String>()
+        var pens = 0
+        fun svg(w: Float, h: Float, place: String, draw: (Pen) -> Unit) = buildString {
+            append("<svg width=\"").append(SvgPen.n(w)).append("\" height=\"").append(SvgPen.n(h)).append("\" style=\"").append(place).append("\">")
+            draw(SvgPen(this, "g${pens++}_", faces, measure, picture))
+            append("</svg>")
+        }
+        if (sheet.isChart) {
+            val chart = sheet.drawings.firstOrNull() ?: return null
+            val (wide, high) = TextPages.paper(WIDE)
+            val body = title?.let { "<h2>${escape(it)}</h2>" }.orEmpty() + svg(wide - 2f * MARGIN, high - 2f * MARGIN - 40, "display:block") { chart.draw(it, wide - 2f * MARGIN, high - 2f * MARGIN - 40, formats) }
+            return TextPages.Sheet("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>${letters(faces, font)}$BASE</style></head><body>$body</body></html>", wide, high, MARGIN)
+        }
         val axis = Axis.columns(sheet)
         val heights = Axis.rows(sheet, axis)
+        val places = sheet.drawings.map { it to it.anchor.box(axis, heights) }.filter { (_, b) -> b.width > 0 || b.height > 0 }
+        val lastRow = maxOf(sheet.rows.lastOrNull { r -> !r.hidden && r.cells.any(::says) }?.number ?: -1, sheet.merged.maxOfOrNull { if (says(sheet.cell(it.top, it.left))) it.bottom else -1 } ?: -1, places.maxOfOrNull { heights.at(it.second.bottom - 1) } ?: -1)
+        val lastColumn = maxOf(
+            sheet.rows.maxOfOrNull { r -> r.cells.indexOfLast(::says).let { if (it < 0) -1 else r.columns[it] } } ?: -1,
+            sheet.merged.maxOfOrNull { if (says(sheet.cell(it.top, it.left))) it.right else -1 } ?: -1, places.maxOfOrNull { axis.at(it.second.right - 1) } ?: -1,
+            sheet.sparks.keys.maxOfOrNull { (it and 0xFFFFF).toInt() } ?: -1,
+        )
+        if (lastRow < 0 || lastColumn < 0) return null
         val allColumns = (0..lastColumn).filterNot(axis::isHidden)
         val columns = allColumns.take(MOST_COLUMNS)
         if (columns.isEmpty()) return null
@@ -49,47 +71,100 @@ object TablePages {
             spans[Sheet.key(r[0], c[0])] = m
         }
 
+        // Each drawing stands in the cell where it begins, and goes along with it when rows get higher.
+        val drawn = HashMap<Long, StringBuilder>()
+        for ((d, box) in places) {
+            var row = heights.at(box.y)
+            var column = axis.at(box.x)
+            spans.entries.firstOrNull { it.value.has(row, column) }?.key?.let { row = (it shr 20).toInt(); column = (it and 0xFFFFF).toInt() }
+            if (row !in seenRows || column !in seenColumns) continue
+            val w = box.width.toFloat().coerceAtMost(WIDEST_PAPER.toFloat())
+            val h = box.height.toFloat().coerceAtMost(WIDEST_PAPER.toFloat())
+            val place = "position:absolute;z-index:1;overflow:visible;left:${SvgPen.n((box.x - axis.start(column)).toFloat())}px;top:${SvgPen.n((box.y - heights.start(row)).toFloat())}px"
+            drawn.getOrPut(Sheet.key(row, column)) { StringBuilder() }.append(svg(w, h, place) { d.draw(it, w, h, formats) })
+        }
+
         val classes = LinkedHashMap<String, String>()
-        val faces = LinkedHashSet<String>()
         val body = StringBuilder()
+        /** Places that are already taken by one before them. */
+        val taken = HashSet<Long>()
         fun cell(row: Int, column: Int) {
             val key = Sheet.key(row, column)
             val span = spans[key]
-            if (span == null && key in covered) return
+            if (span == null && key in covered || taken.remove(key)) return
             val source = if (span != null) sheet.cell(span.top, span.left) else sheet.cell(row, column)
             val look = if (span != null) sheet.look(source, span.top, span.left) else sheet.look(source, row, column)
             val shown = formats.show(source?.value, look.format)
             val end = if (span != null) sheet.look(sheet.cell(span.bottom, span.right), span.bottom, span.right) else look
-            val side = if (look.side != Side.USUAL) look.side else if (source?.number != null) Side.RIGHT else if (source?.value is Boolean || source?.value is Failure) Side.CENTRE else Side.LEFT
+            val side = if (look.across) Side.CENTRE else if (look.side != Side.USUAL) look.side else if (source?.number != null) Side.RIGHT else if (source?.value is Boolean || source?.value is Failure) Side.CENTRE else Side.LEFT
             val style = style(look.copy(right = look.right ?: end.right, bottom = look.bottom ?: end.bottom), shown.colour ?: look.colour, side)
             val name = classes.getOrPut(style) { "c${classes.size}" }
-            body.append("<td class=\"").append(name).append('"')
+            val wide = if (span != null) (span.left..span.right).sumOf { axis.size(it).toDouble() }.toFloat() else axis.size(column)
+            val high = if (span != null) (span.top..span.bottom).sumOf { heights.size(it).toDouble() }.toFloat() else heights.size(row)
+            // What lies in the cell without taking room there.
+            val art = StringBuilder(drawn[key] ?: "")
+            sheet.sparks[key]?.let { k -> art.append(svg(wide, high, "position:absolute;left:0;top:0") { CellArt.spark(it, k, wide, high) { c -> c } }) }
+            val size = look.size * 4 / 3
+            look.mark?.let { m -> art.append(svg(size, size, "position:absolute;left:2px;${if (look.level == Level.TOP) "top:1px" else if (look.level == Level.MIDDLE) "top:calc(50% - ${SvgPen.n(size / 2)}px)" else "bottom:1px"}") { CellArt.sign(it, m, size) }) }
+            if (look.falling != null || look.rising != null) {
+                art.append("<svg viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\" style=\"position:absolute;left:0;top:0;width:100%;height:100%\">")
+                for ((e, d) in listOf(look.falling to "M0 0L100 100", look.rising to "M0 100L100 0")) if (e != null) art.append("<path d=\"$d\" stroke=\"${rgb(e.colour ?: INK)}\" stroke-width=\"${e.width}\" vector-effect=\"non-scaling-stroke\"/>")
+                art.append("</svg>")
+            }
+            body.append("<td class=\"").append(name).append(if (art.isEmpty() && (look.turn == 0 || abs(look.turn) == 90 || look.turn == Look.STACKED)) "" else " art").append('"')
             if (span != null) {
                 val across = columns.count { it in span.left..span.right }
                 val down = rows.count { it in span.top..span.bottom }
                 if (across > 1) body.append(" colspan=\"").append(across).append('"')
                 if (down > 1) body.append(" rowspan=\"").append(down).append('"')
+            } else if (look.across && source?.value != null) {
+                val more = columns.asSequence().dropWhile { it <= column }.takeWhile { c -> sheet.cell(row, c)?.value == null && Sheet.key(row, c) !in covered && Sheet.key(row, c) !in drawn && sheet.look(sheet.cell(row, c), row, c).across }.onEach { taken += Sheet.key(row, it) }.count()
+                if (more > 0) body.append(" colspan=\"").append(more + 1).append('"')
             }
-            if (look.bar > 0) (look.bar * 100).roundToInt().let { body.append(" style=\"background:linear-gradient(90deg,${rgb(look.barColour)}88 $it%,transparent $it%)\"") }
-            body.append('>')
-            var text = shown.text
+            if (look.bar > 0) {
+                val from = SvgPen.n(look.barFrom * 100)
+                val to = SvgPen.n((look.barFrom + look.bar) * 100)
+                val c = rgb(look.barColour)
+                body.append(" style=\"background:linear-gradient(90deg,transparent $from%,${c}99 $from%,$c${if (look.barFades) "33" else "99"} $to%,transparent $to%)\"")
+            }
+            body.append('>').append(art)
+            var text = if (look.barAlone || look.mark?.alone == true) "" else shown.text
             if (text.isNotEmpty()) {
                 faces += look.face
-                val room = (if (span != null) (span.left..span.right).sumOf { axis.size(it).toDouble() }.toFloat() else axis.size(column)) - 6 - look.indent * 9
-                val letter = look.size * 4 / 3 * DIGIT
+                val pad = if (look.mark != null) size + 2 else 0f
+                val room = wide - 6 - pad - look.indent * 9
+                val letters = Letters(look.size, look.bold, look.italic, font = look.font)
+                fun need() = measure(text, letters)
                 val value = source?.value
-                if (value is Double && text.length * letter > room) {
-                    // Nothing of a number may be cut off.
-                    if (look.format == NumberFormats.GENERAL) for (places in 8 downTo 0) if (text.length * letter > room) text = formats.show(value, if (places == 0) "0" else "0." + "#".repeat(places)).text.trimEnd('.', ',')
-                    val share = (room / (text.length * letter)).coerceIn(0.4f, 1f)
-                    body.append("<span style=\"font-size:").append((share * 100).toInt()).append("%\">").append(escape(text)).append("</span>")
-                } else if (!look.wrap && span == null && side == Side.LEFT && text.length * letter * 1.7f > room) {
-                    // Longer words go on over empty places beside them.
-                    var width = axis.size(column)
-                    var next = column + 1
-                    while (next <= lastColumn && width < text.length * letter * 2 && sheet.cell(row, next)?.value == null && Sheet.key(row, next) !in covered) width += axis.size(next++)
-                    body.append("<div style=\"width:").append((width - 4).roundToInt()).append("px\">").append(escape(text.replace('\n', ' '))).append("</div>")
-                } else body.append(escape(if (look.wrap) text else text.replace('\n', ' ')))
+                val rich = (value as? Rich)?.takeIf { it.toString() == text }
+                fun written(s: String) = if (rich != null) pieces(rich, look, s, faces) else escape(s)
+                when {
+                    look.turn == Look.STACKED -> body.append("<span style=\"writing-mode:vertical-rl;text-orientation:upright;letter-spacing:-.1em\">").append(written(text)).append("</span>")
+                    abs(look.turn) == 90 -> body.append("<span style=\"display:inline-block;writing-mode:vertical-rl;max-height:").append(SvgPen.n(high)).append("px").append(if (look.turn > 0) ";transform:rotate(180deg)" else "").append("\">").append(written(text)).append("</span>")
+                    look.turn != 0 -> {
+                        val far = Math.toRadians(abs(look.turn).toDouble())
+                        val tall = (need() * 1.05 * sin(far) + size * cos(far)).toFloat()
+                        val from = if (side == Side.RIGHT) wide - 6 else if (side == Side.CENTRE) wide / 2 else size * 0.8f
+                        val y = when (look.level) { Level.TOP -> "top:0"; Level.MIDDLE -> "top:calc(50% - ${SvgPen.n(tall / 2)}px)"; Level.BOTTOM -> "bottom:0" }
+                        body.append("<div style=\"overflow:visible;position:absolute;left:0;$y;width:").append(SvgPen.n(from)).append("px;height:").append(SvgPen.n(tall)).append("px\"><span style=\"position:absolute;line-height:1.2;")
+                            .append(if (look.turn > 0) "left:100%;bottom:0;transform-origin:0 100%" else "right:0;bottom:0;transform-origin:100% 100%").append(";transform:rotate(").append(-look.turn).append("deg)\">").append(written(text)).append("</span></div>")
+                    }
+                    value is Double && shown.gap in 0 until text.length && need() <= room -> body.append("<span style=\"display:flex;justify-content:space-between\"><span>").append(escape(text.take(shown.gap))).append("</span><span>").append(escape(text.drop(shown.gap))).append("</span></span>")
+                    (value is Double || look.shrink && !look.wrap) && need() > room -> {
+                        // Nothing of a number may be cut off.
+                        if (value is Double && look.format == NumberFormats.GENERAL) for (places in 8 downTo 0) if (need() > room) text = formats.show(value, if (places == 0) "0" else "0." + "#".repeat(places)).text.trimEnd('.', ',')
+                        val share = (room / need()).coerceIn(0.4f, 1f)
+                        body.append("<span style=\"font-size:").append((share * 100).toInt()).append("%\">").append(if (value is Double) escape(text) else written(text)).append("</span>")
+                    }
+                    !look.wrap && span == null && !look.across && side == Side.LEFT && need() * 1.05f > room -> {
+                        // Longer words go on over empty places beside them.
+                        var over = wide - pad
+                        var next = column + 1
+                        while (next <= lastColumn && over < need() * 1.05f + 12 && sheet.cell(row, next)?.value == null && Sheet.key(row, next) !in covered) over += axis.size(next++)
+                        body.append("<div style=\"width:").append((over - 4).roundToInt()).append("px\">").append(written(text.replace('\n', ' '))).append("</div>")
+                    }
+                    else -> body.append(written(if (look.wrap) text else text.replace('\n', ' ')))
+                }
             }
             body.append("</td>")
         }
@@ -111,25 +186,62 @@ object TablePages {
             for (r in rows.take(still)) row(r)
             body.append("</thead>")
         }
+        // The rows below a drawing stay on one page with it, if they fit there.
+        val paper = TextPages.paper(width + 2 * MARGIN + 2)
+        val page = (paper.second - 2 * MARGIN) * 0.9 - rows.take(still).sumOf { heights.size(it).toDouble() }
+        val index = HashMap<Int, Int>().also { m -> rows.forEachIndexed { i, r -> m[r] = i } }
+        fun height(r: IntRange) = r.sumOf { heights.size(rows[it]).toDouble() }
+        val together = ArrayList<IntRange>()
+        for ((_, box) in places.sortedBy { it.second.y }) {
+            var top = heights.at(box.y)
+            var bottom = heights.at(box.bottom - 1)
+            repeat(5) { for (m in sheet.merged) if (m.top <= bottom && m.bottom >= top) { top = minOf(top, m.top); bottom = maxOf(bottom, m.bottom) } }
+            val range = (index[top] ?: continue)..(index[bottom] ?: continue)
+            if (range.first < still || height(range) > page) continue
+            val before = together.lastOrNull()
+            if (before == null || range.first > before.last) together += range else {
+                val both = before.first..maxOf(before.last, range.last)
+                if (height(both) <= page) together[together.lastIndex] = both
+            }
+        }
         body.append("<tbody>")
-        for (r in rows.drop(still)) row(r)
+        for (i in still until rows.size) {
+            if (together.any { it.first == i }) body.append("</tbody><tbody class=\"one\">")
+            row(rows[i])
+            if (together.any { it.last == i }) body.append("</tbody><tbody>")
+        }
         body.append("</tbody></table>")
         if (rows.size < allRows.size || columns.size < allColumns.size) body.append("<p>").append(escape(more(allRows.size - rows.size, allColumns.size - columns.size))).append("</p>")
 
         val needs = width + 2 * MARGIN + 2
-        val paper = TextPages.paper(needs)
         val style = buildString {
-            for (face in faces) append("@font-face{font-family:\"").append(face).append("\";src:url(data:font/ttf;base64,").append(font(face)).append(")}")
-            append("*{box-sizing:border-box}body{margin:0;color:#1b1b1f;-webkit-print-color-adjust:exact;print-color-adjust:exact")
-            if (needs > WIDEST_PAPER) append(";zoom:").append(String.format(Locale.ROOT, "%.4f", WIDEST_PAPER.toFloat() / needs))
-            append("}h2{font:600 13pt sans-serif;margin:0 0 10px}p{font:9pt sans-serif;color:#5b5b66}")
-            append("table{border-collapse:collapse;table-layout:fixed}tr{break-inside:avoid}td{padding:0 3px;line-height:1.22;overflow:hidden;white-space:nowrap")
+            append(letters(faces, font)).append(BASE)
+            if (needs > WIDEST_PAPER) append("body{zoom:").append(String.format(Locale.ROOT, "%.4f", WIDEST_PAPER.toFloat() / needs)).append('}')
+            append("table{border-collapse:collapse;table-layout:fixed}tr,.one{break-inside:avoid}td{padding:0 3px;line-height:1.22;overflow:hidden;white-space:nowrap")
             if (sheet.grid) append(";border:1px solid #e1e1e8")
             append("}td>div{overflow:hidden;position:relative}")
-            append("td:has(>div){overflow:visible}")
+            append("td:has(>div),td.art{overflow:visible}td.art{position:relative}")
             for ((css, name) in classes) append("td.").append(name).append('{').append(css).append('}')
         }
         return TextPages.Sheet("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>$style</style></head><body>$body</body></html>", paper.first, paper.second, MARGIN)
+    }
+
+    private fun letters(faces: Set<String>, font: (String) -> String) = faces.joinToString("") { "@font-face{font-family:\"$it\";src:url(data:font/ttf;base64,${font(it)})}" }
+
+    /** Words of which some look unlike the others. */
+    private fun pieces(text: Rich, look: Look, shown: String, faces: MutableSet<String>) = buildString {
+        val first = text.runs.firstOrNull()?.start?.coerceAtMost(shown.length) ?: shown.length
+        append(escape(shown.take(first)))
+        text.runs.forEachIndexed { i, run ->
+            val end = (text.runs.getOrNull(i + 1)?.start ?: shown.length).coerceAtMost(shown.length)
+            if (run.start >= end) return@forEachIndexed
+            val l = run.on(look)
+            faces += l.face
+            append("<span style=\"font-family:'").append(l.face).append("',sans-serif;font-size:").append(if (run.rise == 0) l.size else l.size * 0.65f).append("pt;color:").append(rgb(l.colour ?: INK))
+            append(";text-decoration:").append(listOfNotNull("underline".takeIf { l.underline }, "line-through".takeIf { l.strike }).joinToString(" ").ifEmpty { "none" })
+            if (run.rise != 0) append(";vertical-align:").append(if (run.rise > 0) "super" else "sub").append(";line-height:0")
+            append("\">").append(escape(shown.substring(run.start, end))).append("</span>")
+        }
     }
 
     private fun says(cell: Cell?) = cell?.value?.toString()?.isNotBlank() == true
@@ -147,7 +259,7 @@ object TablePages {
         val lines = listOfNotNull("underline".takeIf { l.underline }, "line-through".takeIf { l.strike })
         if (lines.isNotEmpty()) append(";text-decoration:").append(lines.joinToString(" "))
         for ((name, e) in listOf("left" to l.left, "top" to l.top, "right" to l.right, "bottom" to l.bottom)) {
-            if (e != null) append(";border-").append(name).append(':').append(e.width).append("px ").append(if (e.dashed) "dashed" else "solid").append(' ').append(rgb(e.colour ?: 0x1b1b1f))
+            if (e != null) append(";border-").append(name).append(':').append(e.width).append("px ").append(if (e.double) "double" else if (e.dashed) "dashed" else "solid").append(' ').append(rgb(e.colour ?: 0x1b1b1f))
         }
     }
 }

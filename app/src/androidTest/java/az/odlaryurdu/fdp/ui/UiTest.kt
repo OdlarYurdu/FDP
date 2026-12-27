@@ -105,6 +105,8 @@ import az.odlaryurdu.fdp.scan.Filter
 import az.odlaryurdu.fdp.table.Choice
 import az.odlaryurdu.fdp.table.SheetView
 import az.odlaryurdu.fdp.table.XlsxBook
+import az.odlaryurdu.fdp.table.Drawing
+import az.odlaryurdu.fdp.table.old.OldBook
 import az.odlaryurdu.fdp.table.Names as CellNames
 
 /** Walks through all of the app once more on a screen of another size. That takes long, so such tests run on a device of their own. */
@@ -1807,6 +1809,106 @@ class UiTest {
 
     private fun tapCell(name: String) = cell(name).let { device.click(it.x, it.y) }
 
+    /** The middle of a chart or picture on the screen, which is brought there first. */
+    private fun drawing(which: (Drawing) -> Boolean): Point {
+        val corner = find(By.res("table")).visibleBounds
+        return onMain {
+            val d = grid.sheet.drawings.first(which)
+            val box = d.anchor.box(grid.columns, grid.rows)
+            grid.scrollBy((box.x + box.width / 2).toFloat() * grid.scale - grid.x.toFloat() - 200f, (box.y + box.height / 2).toFloat() * grid.scale - grid.y.toFloat() - 400f)
+            Point(corner.left + grid.screenX(0).toInt() + (((box.x + box.width / 2) * grid.scale).toInt()), corner.top + grid.screenY(0).toInt() + (((box.y + box.height / 2) * grid.scale).toInt()))
+        }
+    }
+
+    private fun open(which: (Drawing) -> Boolean) {
+        val at = drawing(which)
+        device.click(at.x, at.y)
+        until("something alone on the screen") { model.table!!.opened != null }
+    }
+
+    /** Charts, pictures and shapes over the cells, which open when they are touched. */
+    @Test fun showsChartsAndPictures() {
+        val file = demoFile("diaqram.xlsx")
+        openTable(file, "Təsərrüfat.xlsx", XlsxBook.TYPES["xlsx"]!!)
+        shot("53-charts")
+        onMain { grid.fitScreen() }
+        shot("53-sheet")
+        onMain { app.settings.theme = ThemeMode.OLED }
+        shot("53-sheet-dark")
+        open { it.chart?.label == "Satış, kq" }
+        find(By.text(s(R.string.chart_hint)))
+        shot("53-chart-dark")
+        onMain { app.settings.theme = ThemeMode.SYSTEM }
+        val chart = find(By.res("chart")).visibleBounds
+        // The finger goes over the columns until it finds one.
+        device.swipe(chart.centerX() - 60, chart.centerY() + chart.height() / 5, chart.centerX(), chart.centerY() + chart.height() / 5, 20)
+        assertTrue(device.wait(Until.gone(By.text(s(R.string.chart_hint))), SLOW))
+        shot("53-chart")
+        device.pressBack()
+        until("the sheet") { model.table!!.opened == null }
+        open { it.chart?.label == "May ayında pay" }
+        shot("53-pie")
+        device.setOrientationLeft()
+        try {
+            find(By.res("chart"))
+            shot("53-pie-wide")
+        } finally {
+            device.setOrientationNatural()
+        }
+        find(By.res("chart"))
+        device.pressBack()
+        until("the sheet again") { model.table!!.opened == null }
+        open { it.chart == null && it.opens }
+        val picture = find(By.res("picture"))
+        shot("53-picture")
+        picture.pinchOpen(0.6f)
+        shot("53-picture-large")
+        device.pressBack()
+        until("the sheet after the picture") { model.table!!.opened == null }
+
+        click(By.res("sheet-tab").hasDescendant(By.text("Görünüş")))
+        until("the looks of cells") { model.table!!.tab == 1 && model.table!!.view?.isReady == true }
+        shot("53-looks")
+        onMain { grid.fitScreen() }
+        onMain { app.settings.theme = ThemeMode.OLED }
+        shot("53-looks-dark")
+        onMain { app.settings.theme = ThemeMode.SYSTEM }
+        click(By.res("sheet-tab").hasDescendant(By.text("Yalnız diaqram")))
+        find(By.res("chart"))
+        shot("53-chart-sheet")
+
+        showPages()
+        shot("53-pages")
+        // Two pages for the first sheet, as no chart is cut in two.
+        assertEquals(4, onMain { model.pageCount })
+        val text = runBlocking { model.plainText(0) }
+        assertTrue(text, "Satış, kq" in text && "Hovuzlar" in text)
+        goTo(2)
+        shot("53-pages-looks")
+        goTo(3)
+        shot("53-pages-chart")
+    }
+
+    /** What Excel wrote before 2007 is read like any other workbook. */
+    @Test fun readsOldWorkbooks() {
+        val old = demoFile("kohne.xls")
+        openTable(old, "Köhnə.xls", OldBook.TYPE)
+        shot("54-old")
+        assertTrue(onMain { model.title.startsWith("Köhnə") && model.title.endsWith(".xls") && grid.sheet.drawings.size == 4 })
+        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        assertTrue(shared.name.endsWith(".xls") && shared.readBytes().contentEquals(old.readBytes()))
+        open { it.chart?.label == "Gəlir, ₼" }
+        shot("54-old-chart")
+        device.pressBack()
+        until("the sheet") { model.table!!.opened == null }
+        showPages()
+        shot("54-old-pages")
+        assertTrue("Yanvar" in runBlocking { model.plainText(0) })
+        // A bank may call a page of the web a workbook.
+        open(written("hesab.xls", "<html><body><table><tr><td>Hesab</td><td>125</td></tr></table></body></html>"), "Hesab.xls", OldBook.TYPE)
+        assertTrue("125" in runBlocking { model.plainText(0) })
+    }
+
     @Test fun readsWorkbooks() {
         val file = demoFile("cedvel.xlsx")
         openTable(file, "Balıqlar.xlsx", XlsxBook.TYPES["xlsx"]!!)
@@ -3266,6 +3368,13 @@ class UiTest {
                 press(R.string.search)
                 textField()
                 show("table-search")
+            }
+            part("chart") {
+                openTable(demoFile("diaqram.xlsx"), "Təsərrüfat.xlsx", XlsxBook.TYPES["xlsx"]!!)
+                show("chart-sheet")
+                open { it.chart?.label == "Satış, kq" }
+                find(By.res("chart"))
+                show("chart")
             }
             part("scan") {
                 start(Intent(Intent.ACTION_MAIN))

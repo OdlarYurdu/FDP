@@ -1,17 +1,18 @@
 package az.odlaryurdu.fdp.table.old
 
 import az.odlaryurdu.fdp.engine.word.old.Bytes
+import az.odlaryurdu.fdp.table.Anchor
 import az.odlaryurdu.fdp.table.Area
 import az.odlaryurdu.fdp.table.Cell
 import az.odlaryurdu.fdp.table.Chart
 import az.odlaryurdu.fdp.table.Compute
 import az.odlaryurdu.fdp.table.Conditions
 import az.odlaryurdu.fdp.table.Drawing
-import az.odlaryurdu.fdp.table.Failure
+import az.odlaryurdu.fdp.table.Dress
+import az.odlaryurdu.fdp.table.Free
 import az.odlaryurdu.fdp.table.Names
 import az.odlaryurdu.fdp.table.References
 import az.odlaryurdu.fdp.table.Row
-import az.odlaryurdu.fdp.table.Rule
 import az.odlaryurdu.fdp.table.Sheet
 import az.odlaryurdu.fdp.table.Styles
 import java.io.IOException
@@ -63,7 +64,7 @@ internal class OldSheet(private val all: OldGlobals, private val b: Bytes, priva
         val records = Records(b, place)
         records.next()
         val chart = runCatching { OldChart(all, references).read(records) }.getOrNull()
-        return Sheet(name, emptyList(), all.looks, drawings = listOfNotNull(chart?.let { Drawing(az.odlaryurdu.fdp.table.Anchor(az.odlaryurdu.fdp.table.Free(0f), az.odlaryurdu.fdp.table.Free(0f), width = 960f, height = 600f), listOf(Drawing.Part(it))) }), lost = if (chart == null) 1 else 0, isChart = true)
+        return Sheet(name, emptyList(), all.looks, drawings = listOfNotNull(chart?.let { Drawing(Anchor(Free(0f), Free(0f), width = 960f, height = 600f), listOf(Drawing.Part(it))) }), lost = if (chart == null) 1 else 0, isChart = true)
     }
 
     fun read(place: Int): Sheet {
@@ -86,7 +87,7 @@ internal class OldSheet(private val all: OldGlobals, private val b: Bytes, priva
             val line = lines[n]
             Row(n, IntArray(list.size) { list[it].first }, Array(list.size) { list[it].second }, line?.height, line?.hidden == true, line?.look ?: 0)
         }
-        fun sheet(drawings: List<Drawing>, lost: Int, dresses: List<az.odlaryurdu.fdp.table.Dress>) = Sheet(name, rows, all.looks, widths, usualWidth, usualHeight, merged, if (frozen) pane.first.coerceIn(0, 100) else 0, if (frozen) pane.second.coerceIn(0, 50) else 0, grid, dresses, notes, links, drawings, emptyMap(), lost, cut, all.since1904, columnLooks)
+        fun sheet(drawings: List<Drawing>, lost: Int, dresses: List<Dress>) = Sheet(name, rows, all.looks, widths, usualWidth, usualHeight, merged, if (frozen) pane.first.coerceIn(0, 100) else 0, if (frozen) pane.second.coerceIn(0, 50) else 0, grid, dresses, notes, links, drawings, emptyMap(), lost, cut, all.since1904, columnLooks)
         val plain = sheet(emptyList(), 0, emptyList())
         if (!whole) return plain
         val shapes = OldShapes(all, picture)

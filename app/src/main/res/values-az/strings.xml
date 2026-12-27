@@ -301,6 +301,7 @@
     <string name="password_wrong">Parol yanlışdır</string>
     <string name="paste">Yapışdır</string>
     <string name="pause">Fasilə</string>
+    <string name="picture">Şəkil</string>
     <string name="picture_broken">oxunmur</string>
     <string name="picture_n">Şəkil %1$d</string>
     <string name="pictures_discard">Bu şəkil siyahısından imtina edilsin?</string>
@@ -550,7 +551,10 @@
     <string name="table_cell_empty">Boş</string>
     <string name="table_too_much">Bir dəfəyə kopyalamaq üçün çoxdur</string>
     <string name="table_cut_here">Bu vərəq çox uzundur. Son sətirləri göstərilmir.</string>
-    <string name="table_drawings">Bu vərəqin diaqram və şəkilləri göstərilmir.</string>
+    <string name="table_drawings">Bu vərəqin bəzi rəsmləri göstərilə bilmir.</string>
+    <string name="chart">Diaqram</string>
+    <string name="chart_hint">Dəyərləri görmək üçün diaqrama toxunun</string>
+    <string name="drawing_open">Aç: %s</string>
     <string name="table_protected">bu cədvəl parolla qorunur. Əvvəlcə Excel-də parolu götürün.</string>
     <plurals name="table_rows">
         <item quantity="one">%d sətir</item>

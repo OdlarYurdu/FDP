@@ -156,6 +156,7 @@ import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.table.XlsxBook
+import az.odlaryurdu.fdp.table.old.OldBook
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.OLD_SLIDES
@@ -764,6 +765,7 @@ fun fileType(name: String) = when (name.substringAfterLast('.').lowercase()) {
     "docx" -> DOCX_TYPE
     "doc" -> OLD_WORD_TYPE
     in OLD_SLIDES -> OLD_SLIDES_TYPE
+    in OldBook.TYPES -> OldBook.TYPE
     else -> name.substringAfterLast('.').lowercase().let { SLIDES_TYPES[it] ?: TextPages.TYPES[it] ?: XlsxBook.TYPES[it] } ?: "*/*"
 }
 

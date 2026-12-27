@@ -45,7 +45,8 @@ class Drawing(val anchor: Anchor, val parts: List<Part>, val name: String = "") 
     sealed interface Content
 
     val chart: Chart? get() = parts.singleOrNull()?.content as? Chart
-    val picture: Picture? get() = parts.singleOrNull()?.content as? Picture
+    /** Whether there is more to see when it is looked at alone. */
+    val opens = parts.any { it.content !is Figure }
 }
 
 /**

@@ -19,6 +19,7 @@ import kotlin.math.sqrt
 
 /** How colours are changed for a dark ground. */
 interface Tones {
+    val isDark: Boolean get() = false
     fun ground(c: Int): Int = c
     /** For letters and thin lines that lie on [on]. */
     fun ink(c: Int, on: Int): Int = c
@@ -587,7 +588,7 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
                 when (g.kind) {
                     Kind.COLUMN, Kind.BAR -> bars(g, s.groups, xs, plot, s.lying, ::x, ::y, ys, tags)
                     Kind.AREA -> areas(g, xs.n, ::x, ::y, ys, tags)
-                    Kind.LINE, Kind.SCATTER -> lines(g, if (s.free) 0 else xs.n, plot, ::x, ::y, ys, s, tags)
+                    Kind.LINE, Kind.SCATTER -> lines(g, if (s.free) 0 else xs.n, plot, ::x, ::y, ys, tags)
                     Kind.BUBBLE -> bubbles(g, plot, ::x, ::y, tags)
                     else -> Unit
                 }
@@ -771,14 +772,13 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
             low.reversed().forEach { r.line(it.first, it.second) }
             pen.draw(r.close(), s.look.fill, s.look.line)
             g.drops?.let { d -> if (j == g.series.lastIndex) top.forEachIndexed { i, (px, py) -> straight(px, py, px, low[i].second, d) } }
-            marks.lastOrNull { isNow(s, it.point) && all.getOrNull(it.series) === s }
             now?.takeIf { all.getOrNull(it.series) === s }?.let { m -> top.getOrNull(m.point)?.let { (px, py) -> ring(px, py, s.look.fill?.colour) } }
         }
     }
 
     private fun ring(x: Float, y: Float, colour: Int?) = pen.draw(Route().ellipse(x - 6, y - 6, x + 6, y + 6), Ground(colour ?: Styles.BLACK), Stroke(tones.ink(Styles.BLACK, paper), 2.5f))
 
-    private fun lines(g: Group, n: Int, plot: Rect, x: (Series, Int) -> Float?, y: (Double) -> Float, scale: Scale, system: Any, tags: MutableList<() -> Unit>) {
+    private fun lines(g: Group, n: Int, plot: Rect, x: (Series, Int) -> Float?, y: (Double) -> Float, scale: Scale, tags: MutableList<() -> Unit>) {
         val piles = stacks(g, max(n, count(g.series)))
         val size = piles.firstOrNull()?.size ?: return
         fun value(j: Int, i: Int): Double? = piles[j][i]?.second?.takeIf { scale.log == null || it > 0 }
@@ -1164,6 +1164,9 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
         val skip = ceil(pen.line(l) / (r.height / (m - 1))).toInt().coerceAtLeast(1)
         for (j in 0 until m step skip) cut(g.series[j].name, l, left - 6).let { s -> pen.write(s, r.l - 5 - pen.width(s, l), r.b - r.height * j / (m - 1) + (pen.rise(l) - pen.depth(l)) / 2, inked) }
     }
+
+    /** The colour by which the point that was touched is known. */
+    fun colour(m: Mark): Int? = all[m.series].let { s -> val look = s.points[m.point] ?: s.look; look.fill?.colour ?: look.line?.colour ?: s.marker?.fill?.colour }
 
     /** What the point that was touched says: the series, the place and the value. */
     fun say(m: Mark): Triple<String, String, String> {

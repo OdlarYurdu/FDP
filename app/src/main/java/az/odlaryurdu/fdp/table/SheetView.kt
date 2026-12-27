@@ -61,8 +61,8 @@ class SheetView(val sheet: Sheet, val formats: NumberFormats, val density: Float
 
     val isReady get() = width > 0
 
-    private val maxX get() = (columns.start(sheet.columnCount + 1) - columns.start(frozenColumns) - (width - headWidth - frozenWidth) / scale).coerceAtLeast(0.0)
-    private val maxY get() = (rows.start(sheet.rowCount + 2) - rows.start(frozenRows) - (height - headHeight - frozenHeight) / scale).coerceAtLeast(0.0)
+    private val maxX get() = (columns.start(sheet.reach.second + 2) - columns.start(frozenColumns) - (width - headWidth - frozenWidth) / scale).coerceAtLeast(0.0)
+    private val maxY get() = (rows.start(sheet.reach.first + 3) - rows.start(frozenRows) - (height - headHeight - frozenHeight) / scale).coerceAtLeast(0.0)
 
     /** How far down one is, from 0 to 1. */
     val progress get() = maxY.let { if (it == 0.0) 0f else (y / it).toFloat() }
@@ -113,6 +113,20 @@ class SheetView(val sheet: Sheet, val formats: NumberFormats, val density: Float
         val dx = if (area.left < frozenColumns) 0f else way(screenX(area.left), screenX(area.right) + columns.size(area.right) * scale, headWidth + frozenWidth, width)
         val dy = if (area.top < frozenRows) 0f else way(screenY(area.top), screenY(area.bottom) + rows.size(area.bottom) * scale, headHeight + frozenHeight, height)
         return dx to dy
+    }
+
+    /** The uppermost chart or picture at a place of the screen. Figures only cover cells and are nothing to be opened. */
+    fun drawingAt(px: Float, py: Float): Drawing? {
+        val sx = (px - originX(px < headWidth + frozenWidth)) / scale
+        val sy = (py - originY(py < headHeight + frozenHeight)) / scale
+        return sheet.drawings.lastOrNull { it.opens && it.anchor.box(columns, rows).has(sx, sy) }
+    }
+
+    /** Those charts and pictures that can be seen now. */
+    fun drawingsInSight(): List<Drawing> {
+        val left = (headWidth + frozenWidth - originX(false)) / scale
+        val top = (headHeight + frozenHeight - originY(false)) / scale
+        return sheet.drawings.filter { it.opens && it.anchor.box(columns, rows).touches(left, top, left + width / scale, top + height / scale) }
     }
 
     // ---- Choosing -----------------------------------------------------------------------------
@@ -221,7 +235,7 @@ class SheetView(val sheet: Sheet, val formats: NumberFormats, val density: Float
 
     /** Makes everything as large as the screen is wide, within limits. */
     fun fitScreen() {
-        val all = columns.start(sheet.columnCount).coerceAtLeast(1.0)
+        val all = columns.start(sheet.reach.second + 1).coerceAtLeast(1.0)
         zoomBy(((width - headWidth) / (all * density) / zoom).toFloat(), 0f, 0f)
         x = 0.0
     }

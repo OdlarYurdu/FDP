@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.table.old
 
 import az.odlaryurdu.fdp.engine.word.old.Bytes
 import az.odlaryurdu.fdp.table.Area
+import az.odlaryurdu.fdp.table.Edge
 import az.odlaryurdu.fdp.table.Rule
 import az.odlaryurdu.fdp.table.Styles
 
@@ -147,7 +148,7 @@ internal class OldRules(private val all: OldGlobals) {
             at += 118
         }
         if (says(27)) at += 8
-        var edges = arrayOfNulls<az.odlaryurdu.fdp.table.Edge>(4)
+        var edges = arrayOfNulls<Edge>(4)
         if (says(28)) {
             val x = b.i32(at)
             val y = b.i32(at + 4)

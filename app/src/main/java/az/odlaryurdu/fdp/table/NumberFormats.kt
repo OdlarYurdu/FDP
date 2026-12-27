@@ -17,8 +17,13 @@ import kotlin.math.roundToLong
 
 /** Numbers and dates as the formats of Excel write them, with the signs and names of [locale]. */
 class NumberFormats(private val locale: Locale, private val since1904: Boolean = false) {
-    /** @property colour what the format itself asks for, like red for what is below zero */
-    class Shown(val text: String, val colour: Int? = null)
+    /**
+     * @property colour what the format itself asks for, like red for what is below zero
+     * @property gap where the words are drawn apart until they fill the cell, or -1
+     */
+    class Shown(val text: String, val colour: Int? = null, val gap: Int = -1)
+
+    private fun shown(text: String, colour: Int?): Shown = text.indexOf(GAP).let { at -> if (at < 0) Shown(text, colour) else Shown(text.replace(GAP.toString(), ""), colour, at) }
 
     private val signs = DecimalFormatSymbols.getInstance(locale)
     private val point = signs.decimalSeparator
@@ -40,7 +45,7 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
         if (format == GENERAL || format == "@") return Shown(text)
         val all = sections(format)
         val section = all.getOrNull(3) ?: all.last().takeIf { s -> s.parts.any { it is Part.Text } } ?: return Shown(text)
-        return Shown(section.parts.joinToString("") { p -> if (p is Part.Text) text else (p as? Part.Plain)?.text.orEmpty() }, section.colour)
+        return shown(section.parts.joinToString("") { p -> if (p is Part.Text) text else (p as? Part.Plain)?.text.orEmpty() }, section.colour)
     }
 
     private fun number(value: Double, format: String): Shown {
@@ -51,13 +56,13 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
         else if (all.size == 1) 0 else if (value < 0) 1 else if (value == 0.0 && all.size > 2) 2 else 0
         val s = all[at]
         if (s.parts.isEmpty()) return Shown("", s.colour)
-        if (s.isDate) return Shown(date(value, s), s.colour)
+        if (s.isDate) return shown(date(value, s), s.colour)
         if (s.parts.any { it is Part.Text }) return Shown(general(value), s.colour)
-        if (s.parts.any { it is Part.General }) return Shown((if (value < 0 && at == 0) "-" else "") + s.parts.joinToString("") { p -> if (p is Part.General) general(abs(value)) else (p as? Part.Plain)?.text.orEmpty() }, s.colour)
+        if (s.parts.any { it is Part.General }) return shown((if (value < 0 && at == 0) "-" else "") + s.parts.joinToString("") { p -> if (p is Part.General) general(abs(value)) else (p as? Part.Plain)?.text.orEmpty() }, s.colour)
         val written = digits(abs(value), s)
         // A section of its own for what is below zero brings its own sign. What is rounded to nothing has none.
         val minus = value < 0 && (if (all.any { it.limit != null }) s.limit?.let { it.sign.startsWith('<') && it.value <= 0 } != true else at == 0) && written.any { it in '1'..'9' }
-        return Shown(if (minus) "-$written" else written, s.colour)
+        return shown(if (minus) "-$written" else written, s.colour)
     }
 
     /** Like Excel in a wide column: up to eleven signs, and very large or small numbers by powers of ten. */
@@ -141,7 +146,7 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
                 c == '\\' -> { code.getOrNull(i + 1)?.let(plain::append); next = i + 2 }
                 // As wide as the sign that follows.
                 c == '_' -> { plain.append(' '); next = i + 2 }
-                c == '*' -> next = i + 2
+                c == '*' -> { plain.append(GAP); next = i + 2 }
                 c == '[' -> {
                     val end = code.indexOf(']', i).let { if (it < 0) code.length else it }
                     val inner = code.substring(i + 1, end)
@@ -343,6 +348,8 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
 
     companion object {
         const val GENERAL = "General"
+        /** Stands in a text that is being made for a place that takes all the room there is. */
+        private const val GAP = '\uE0FF'
         /** Not from Excel: yes and no are shown as a box with a tick or without one. */
         const val TICK = "☑"
         private val COLOURS = mapOf("black" to 0xFF000000.toInt(), "blue" to 0xFF0000FF.toInt(), "cyan" to 0xFF00FFFF.toInt(), "green" to 0xFF00B050.toInt(), "magenta" to 0xFFFF00FF.toInt(), "red" to 0xFFFF0000.toInt(), "white" to 0xFFFFFFFF.toInt(), "yellow" to 0xFFFFFF00.toInt())
@@ -353,7 +360,7 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
             "3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333").split(' ').map { (0xFF000000 or it.toLong(16)).toInt() }
 
         /** The day that is [months] after [serial], as tables count days. */
-        fun addMonths(serial: Double, months: Int): Double = LocalDate.ofEpochDay(serial.toLong() - 25_569).plusMonths(months.toLong()).toEpochDay() + 25_569.0
+        fun addMonths(serial: Double, months: Int): Double = LocalDate.ofEpochDay(serial.coerceIn(-1e6, 1e7).toLong() - 25_569).plusMonths(months.toLong()).toEpochDay() + 25_569.0
 
         /** The formats that files only name by a number. Dates follow the custom of the place. */
         fun builtIn(id: Int, locale: Locale): String? = when (id) {

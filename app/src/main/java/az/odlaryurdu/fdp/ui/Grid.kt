@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.table.Choice
+import az.odlaryurdu.fdp.table.Drawing
 import az.odlaryurdu.fdp.table.Names
 import az.odlaryurdu.fdp.table.Sheet
 import az.odlaryurdu.fdp.table.SheetView
@@ -84,12 +86,12 @@ import kotlin.math.roundToInt
 
 /** A sheet that is moved, made larger and chosen from with the fingers. */
 @Composable
-fun BoxScope.Grid(v: SheetView, painter: GridPainter, hits: Set<Long>, hit: Long) {
+fun BoxScope.Grid(v: SheetView, painter: GridPainter, hits: Set<Long>, hit: Long, onOpen: (Drawing) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val colours = remember(scheme) { GridColours.of(scheme) }
     val scope = rememberCoroutineScope()
     val touch = LocalHapticFeedback.current
-    val hands = remember(v, scope) { GridHands(v, painter, scope) { touch.performHapticFeedback(HapticFeedbackType.LongPress) } }
+    val hands = remember(v, scope) { GridHands(v, painter, scope, onOpen) { touch.performHapticFeedback(HapticFeedbackType.LongPress) } }
     LaunchedEffect(v) {
         snapshotFlow { v.wanted to v.isReady }.collect { (cell, ready) ->
             if (cell == null || !ready) return@collect
@@ -109,13 +111,14 @@ fun BoxScope.Grid(v: SheetView, painter: GridPainter, hits: Set<Long>, hit: Long
     val a = v.area
     val chosen = a?.let { "$it: " + v.text(v.sheet.cell(it.top, it.left), it.top, it.left) } ?: v.sheet.name
     val ways = listOf(stringResource(R.string.cell_below) to (1 to 0), stringResource(R.string.cell_above) to (-1 to 0), stringResource(R.string.cell_right) to (0 to 1), stringResource(R.string.cell_left) to (0 to -1))
+    val seen = if (v.sheet.drawings.isEmpty() || !v.isReady) emptyList() else remember(v) { derivedStateOf { v.drawingsInSight().take(10) } }.value.map { it to stringResource(R.string.drawing_open, nameOf(it)) }
     Canvas(
         // Without this the paper would be drawn over the bar above, too.
         Modifier.fillMaxSize().clipToBounds().testTag("table").onSizeChanged { v.resize(it.width.toFloat(), it.height.toFloat()) }
             .semantics {
                 contentDescription = chosen
                 liveRegion = LiveRegionMode.Polite
-                customActions = ways.map { (name, way) -> CustomAccessibilityAction(name) { v.step(way.first, way.second); true } }
+                customActions = ways.map { (name, way) -> CustomAccessibilityAction(name) { v.step(way.first, way.second); true } } + seen.map { (d, name) -> CustomAccessibilityAction(name) { onOpen(d); true } }
             }
             .pointerInput(hands) { hands.watch(this) },
     ) { if (v.isReady) drawIntoCanvas { painter.draw(it.nativeCanvas, size.width, size.height, v, colours, hits, hit) } }
@@ -180,7 +183,7 @@ private fun BoxScope.Thumb(v: SheetView) {
 }
 
 /** Understands what fingers on a sheet mean. */
-internal class GridHands(private val v: SheetView, private val painter: GridPainter, private val scope: CoroutineScope, private val buzz: () -> Unit) {
+internal class GridHands(private val v: SheetView, private val painter: GridPainter, private val scope: CoroutineScope, private val open: (Drawing) -> Unit, private val buzz: () -> Unit) {
     private var flying: Job? = null
 
     private enum class Grasp { START, END, WIDTH, NOTHING }
@@ -257,6 +260,7 @@ internal class GridHands(private val v: SheetView, private val painter: GridPain
             inRows -> v.choice = Choice(row, 0, kind = Choice.Kind.ROWS)
             inColumns -> v.choice = Choice(0, column, kind = Choice.Kind.COLUMNS)
             else -> {
+                v.drawingAt(at.x, at.y)?.let { return open(it) }
                 v.choose(row, column)
                 v.wanted = row to column
             }

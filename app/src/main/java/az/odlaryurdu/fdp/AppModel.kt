@@ -33,6 +33,9 @@ import az.odlaryurdu.fdp.word.WordPasswordException
 import az.odlaryurdu.fdp.table.Book
 import az.odlaryurdu.fdp.table.TextBook
 import az.odlaryurdu.fdp.table.XlsxBook
+import az.odlaryurdu.fdp.table.old.OldBook
+import az.odlaryurdu.fdp.table.old.OldBookLocked
+import az.odlaryurdu.fdp.table.old.OldBookTooOld
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.ui.GridFonts
 import az.odlaryurdu.fdp.web.BookToPdf
@@ -285,6 +288,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     }
                     withContext(Dispatchers.IO) { WordFile.isCompound(work) } -> {
                         val kind = opened.title.substringAfterLast('.').lowercase()
+                        // It says itself what is wrong with it.
+                        if (kind in OldBook.TYPES) withContext(Dispatchers.IO) { oldBook(work) }
                         throw IOException(getApplication<Application>().getString(if (kind in SLIDES_TYPES) R.string.slides_protected else if (kind in XlsxBook.TYPES) R.string.table_protected else R.string.office_old))
                     }
                     else -> if (!later()) show(opened.uri, opened.title, work, unsaved = false)
@@ -330,9 +335,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return new
     }
 
+    /** The workbook of Excel 5 to 2003 in [work]. Blocking. */
+    private fun oldBook(work: File): Book = try {
+        OldBook(work)
+    } catch (e: OldBookLocked) {
+        throw IOException(getApplication<Application>().getString(R.string.table_protected), e)
+    } catch (e: OldBookTooOld) {
+        throw IOException(getApplication<Application>().getString(R.string.office_old), e)
+    }
+
     /** The document as a table, or null when it is none. Blocking. */
     private fun bookOf(work: File, title: String): Book? {
         if (XlsxBook.isBook(work)) return XlsxBook(work)
+        if (OldBook.isOldBook(work)) return oldBook(work)
         val kind = TextPages.kindOf(work, title)
         return if (kind == "csv" || kind == "tsv") TextBook(work, Names.withoutExtension(title), kind == "tsv") else null
     }
@@ -732,7 +747,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { files.copy(entry.uri.toUri(), file) }
         val isOldSlides = withContext(Dispatchers.IO) { OldSlides.isOldSlides(file) }
         if (isOldSlides || withContext(Dispatchers.IO) { OldWord.isOldWord(file) }) file = fromOld(file, isOldSlides).also(used::add)
-        withContext(Dispatchers.IO) { if (XlsxBook.isBook(file)) XlsxBook(file) else null }?.let { book ->
+        withContext(Dispatchers.IO) { if (XlsxBook.isBook(file)) XlsxBook(file) else if (OldBook.isOldBook(file)) oldBook(file) else null }?.let { book ->
             return files.newWorkFile("x.pdf").also(used::add).also { BookToPdf.convert(getApplication(), book, fonts, it) }
         }
         withContext(Dispatchers.IO) { TextPages.kindOf(file, entry.title) }?.let { kind ->

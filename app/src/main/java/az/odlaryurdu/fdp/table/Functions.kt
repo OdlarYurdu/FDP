@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.table
 import az.odlaryurdu.fdp.table.Compute.Here
 import az.odlaryurdu.fdp.table.Compute.Several
 import az.odlaryurdu.fdp.table.Compute.Stop
+import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -200,7 +201,7 @@ internal class Functions(private val c: Compute, private val since1904: Boolean,
         one("ISEVEN") { floor(abs(n(0))) % 2 == 0.0 }
         one("ISODD") { floor(abs(n(0))) % 2 == 1.0 }
 
-        one("DATE") { val y = int(0); try { c.serial(LocalDate.of(if (y < 1900) y + 1900 else y, 1, 1).plusMonths(int(1) - 1L).plusDays(int(2) - 1L)) } catch (_: java.time.DateTimeException) { fail("#NUM!") } }
+        one("DATE") { val y = int(0); try { c.serial(LocalDate.of(if (y < 1900) y + 1900 else y, 1, 1).plusMonths(int(1) - 1L).plusDays(int(2) - 1L)) } catch (_: DateTimeException) { fail("#NUM!") } }
         one("TIME") { ((n(0) * 3600 + n(1) * 60 + n(2)) / 86_400).let { if (it < 0) fail("#NUM!") else it - floor(it) } }
         // The first serial number of all is a day that never was.
         one("YEAR") { if (n(0) < 1 && !since1904) 1900 else date(0).year }

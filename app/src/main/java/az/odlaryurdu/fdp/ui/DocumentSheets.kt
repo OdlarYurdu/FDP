@@ -148,4 +148,4 @@ fun MergeSheet(chosen: List<LibraryEntry>, onDismiss: () -> Unit, onMerge: (List
 }
 
 /** Whether FDP can make pages of it that go into a PDF. */
-fun canBeMerged(e: LibraryEntry) = e.title.substringAfterLast('.').lowercase().let { it == "pdf" || it == "docx" || it == "doc" || it in az.odlaryurdu.fdp.word.SLIDES_TYPES || it in az.odlaryurdu.fdp.word.OLD_SLIDES || it in az.odlaryurdu.fdp.text.TextPages.TYPES || it in az.odlaryurdu.fdp.table.XlsxBook.TYPES }
+fun canBeMerged(e: LibraryEntry) = e.title.substringAfterLast('.').lowercase().let { it == "pdf" || it == "docx" || it == "doc" || it in az.odlaryurdu.fdp.word.SLIDES_TYPES || it in az.odlaryurdu.fdp.word.OLD_SLIDES || it in az.odlaryurdu.fdp.text.TextPages.TYPES || it in az.odlaryurdu.fdp.table.XlsxBook.TYPES || it in az.odlaryurdu.fdp.table.old.OldBook.TYPES }

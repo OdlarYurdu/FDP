@@ -15,6 +15,11 @@ interface Pen {
     /** Writes from [x] on the line [y], turned around that place to the left. */
     fun write(text: String, x: Float, y: Float, letters: Letters, turn: Float = 0f)
     fun width(text: String, letters: Letters): Float
+    /** A picture as a file, as wide and high as the place. Returns whether it could be read. */
+    fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): Boolean
+
+    /** Draws [what] with its corner at [x] and [y], turned to the right around the middle of [w] × [h]. */
+    fun at(x: Float, y: Float, w: Float, h: Float, turn: Float = 0f, flipX: Boolean = false, flipY: Boolean = false, what: () -> Unit)
     fun within(left: Float, top: Float, right: Float, bottom: Float, what: () -> Unit)
 
     /** How high letters rise above their line, and how deep they go. */
@@ -27,8 +32,11 @@ interface Pen {
     }
 }
 
-/** A line that a pen follows. */
-class Route {
+/**
+ * A line that a pen follows.
+ * @property holes whether a part inside of another one is a hole, whichever way around it goes
+ */
+class Route(val holes: Boolean = false) {
     /** M, L, C and Z as in [Outline.Step]. */
     val kinds = StringBuilder()
     var points = FloatArray(16)

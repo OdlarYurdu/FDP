@@ -9,10 +9,10 @@ import az.odlaryurdu.fdp.table.Anchor
 import az.odlaryurdu.fdp.table.Drawing
 import az.odlaryurdu.fdp.table.Figure
 import az.odlaryurdu.fdp.table.Ground
-import az.odlaryurdu.fdp.table.Inks
 import az.odlaryurdu.fdp.table.Letters
 import az.odlaryurdu.fdp.table.Level
 import az.odlaryurdu.fdp.table.Lines
+import az.odlaryurdu.fdp.table.Look
 import az.odlaryurdu.fdp.table.Outline
 import az.odlaryurdu.fdp.table.Picture
 import az.odlaryurdu.fdp.table.Rich
@@ -167,7 +167,7 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
     private fun words(t: OldThing): Lines? {
         val text = t.words ?: return null
         val side = when (t.side) { 2 -> Side.CENTRE; 3 -> Side.RIGHT; else -> Side.LEFT }
-        return lines(text, all.font(0)?.look ?: az.odlaryurdu.fdp.table.Look(), side)
+        return lines(text, all.font(0)?.look ?: Look(), side)
     }
 
     // ---- Before Excel 97 ----------------------------------------------------------------------
@@ -191,7 +191,7 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
                 val words = if (letters == 0) "" else all.words.plain(b, start, minOf(letters, b.size - start)).first
                 val from = start + letters + letters % 2
                 val looks = List(runs / 8) { b.u16(from + it * 8) to b.u16(from + it * 8 + 2) }.dropLast(1)
-                Figure("rect", fill(at), line(at + 4), lines(all.rich(words, looks), all.font(0)?.look ?: az.odlaryurdu.fdp.table.Look(), when (b.u16(at + 18) shr 1 and 7) { 2 -> Side.CENTRE; 3 -> Side.RIGHT; else -> Side.LEFT }), pads = FloatArray(4) { 3f })
+                Figure("rect", fill(at), line(at + 4), lines(all.rich(words, looks), all.font(0)?.look ?: Look(), when (b.u16(at + 18) shr 1 and 7) { 2 -> Side.CENTRE; 3 -> Side.RIGHT; else -> Side.LEFT }), pads = FloatArray(4) { 3f })
             }
             in 7..0x19 -> return null
             else -> { if (t.kind != 0) lost++; return null }
@@ -228,8 +228,8 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
         private val DASHES = listOf("solid", "sysDash", "sysDot", "sysDashDot", "sysDashDotDot", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot")
 
         /** Words with runs of different letters as lines. */
-        fun lines(text: CharSequence, usual: az.odlaryurdu.fdp.table.Look, side: Side): Lines {
-            fun letters(l: az.odlaryurdu.fdp.table.Look) = Letters(l.size, l.bold, l.italic, l.colour ?: Styles.BLACK, l.font, l.underline)
+        fun lines(text: CharSequence, usual: Look, side: Side): Lines {
+            fun letters(l: Look) = Letters(l.size, l.bold, l.italic, l.colour ?: Styles.BLACK, l.font, l.underline)
             val s = text.toString()
             val runs = (text as? Rich)?.runs.orEmpty()
             val out = ArrayList<Lines.Line>()

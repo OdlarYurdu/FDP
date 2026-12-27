@@ -31,13 +31,26 @@ object TextPages {
         "xhtml" to "application/xhtml+xml", "csv" to "text/csv", "tsv" to "text/tab-separated-values",
     )
 
+    /** Banks and web shops like to give tables this extension that are web pages or plain text. */
+    private val DISGUISED = setOf("xls", "xlt")
+    private val HTML = Regex("(?i)<(html|table|!doctype html)\\b")
+
     /** The kind of a file called [name], or null when it is none of these, whatever it is called. Blocking. */
     fun kindOf(file: File, name: String): String? {
-        val kind = name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it in TYPES } ?: return null
+        val end = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (end !in TYPES && end !in DISGUISED) return null
         val head = file.inputStream().use { i -> ByteArray(8192).let { it.copyOf(i.read(it).coerceAtLeast(0)) } }
         val begin = String(head, 0, min(head.size, 1024), Charsets.ISO_8859_1)
         if ("%PDF-" in begin || begin.startsWith("PK\u0003\u0004")) return null
-        return kind.takeIf { bomOf(head) != null || 0 !in head }
+        if (bomOf(head) == null && 0 in head) return null
+        if (end in TYPES) return end
+        val text = decode(head).trimStart()
+        return when {
+            HTML.containsMatchIn(text) -> "html"
+            text.isEmpty() || text.startsWith("<") || head[0] == 0xD0.toByte() -> null
+            '\t' in text.lineSequence().first() -> "tsv"
+            else -> "csv".takeIf { text.lineSequence().first().any { it == ',' || it == ';' } }
+        }
     }
 
     /** @param more says that so many rows and columns of a table are left out */

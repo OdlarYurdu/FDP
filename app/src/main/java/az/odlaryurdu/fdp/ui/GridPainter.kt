@@ -2,20 +2,27 @@ package az.odlaryurdu.fdp.ui
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.LinearGradient
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.MetricAffectingSpan
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import az.odlaryurdu.fdp.data.extractAsset
 import az.odlaryurdu.fdp.table.Area
 import az.odlaryurdu.fdp.table.Cell
+import az.odlaryurdu.fdp.table.CellArt
 import az.odlaryurdu.fdp.table.Choice
 import az.odlaryurdu.fdp.table.Edge
 import az.odlaryurdu.fdp.table.Failure
@@ -23,12 +30,18 @@ import az.odlaryurdu.fdp.table.Level
 import az.odlaryurdu.fdp.table.Look
 import az.odlaryurdu.fdp.table.Names
 import az.odlaryurdu.fdp.table.NumberFormats
+import az.odlaryurdu.fdp.table.Rich
 import az.odlaryurdu.fdp.table.Sheet
 import az.odlaryurdu.fdp.table.SheetView
 import az.odlaryurdu.fdp.table.Side
+import az.odlaryurdu.fdp.table.Tones
+import kotlinx.coroutines.CoroutineScope
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** The letters that come with the app. They are as wide as those of Office, so that everything fits its cell. */
 class GridFonts(private val context: Context) {
@@ -67,6 +80,17 @@ class GridColours(
         return (0xFF shl 24) or one(16) or one(8) or one(0)
     }
 
+    /** For charts and figures. Their own colours stay, but white and grey ones become those of this paper. */
+    val tones: Tones = object : Tones {
+        override val isDark = this@GridColours.dark
+        override fun ground(c: Int) = if (c and 0xFFFFFF == 0xFFFFFF) c and (0xFF shl 24) or (paper and 0xFFFFFF) else if (isDark && isGrey(c) && light(c) > 200) turned(c) else c
+        override fun ink(c: Int, on: Int): Int = if (!isDark) c else if (isGrey(c) && light(on) < 60) turned(c) else ColorUtils.setAlphaComponent(ink(c, on or (0xFF shl 24)), c ushr 24)
+        private fun light(c: Int) = (Color.red(c) + Color.green(c) + Color.blue(c)) / 3
+        private fun isGrey(c: Int) = maxOf(Color.red(c), Color.green(c), Color.blue(c)) - minOf(Color.red(c), Color.green(c), Color.blue(c)) < 24
+        /** As far from this paper as it was from a white one. */
+        private fun turned(c: Int) = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(paper, ink, (255 - light(c)) / 255f), c ushr 24)
+    }
+
     /** A colour for letters that can be read on [ground]. */
     fun ink(wanted: Int?, ground: Int?): Int {
         val under = ground ?: paper
@@ -89,12 +113,22 @@ class GridColours(
     }
 }
 
-/** Draws the part of a sheet that is on the screen. */
-class GridPainter(private val fonts: GridFonts) {
-    private class Drawn(val look: Look, val text: String, val ink: Int, val ground: Int?, val side: Side, val width: Float, val block: StaticLayout?, val squeeze: Float)
+/**
+ * Draws the part of a sheet that is on the screen.
+ * @param scope where charts and pictures are made ready, or null to wait for them
+ */
+class GridPainter(private val fonts: GridFonts, scope: CoroutineScope? = null) {
+    /**
+     * The words of a cell, ready to be drawn.
+     * @property wide and [high] what they need, in pixels of the sheet, before they are turned
+     * @property gap where they are drawn apart until they fill the cell, or -1
+     * @property room at the left that a sign takes
+     */
+    private class Drawn(val look: Look, val text: String, val ink: Int, val ground: Int?, val side: Side, val wide: Float, val high: Float, val block: StaticLayout? = null, val squeeze: Float = 1f, val size: Float = 1f, val gap: Int = -1, val wraps: Boolean = false, val room: Float = 0f)
 
     private val drawn = HashMap<Long, Drawn>()
     private var drawnFor: List<Any?> = emptyList()
+    private val drawings = DrawingPainter(fonts, scope)
     private val letters = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
     private val fill = Paint()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -181,11 +215,17 @@ class GridPainter(private val fonts: GridFonts) {
             for (k in (at - 1).coerceAtLeast(0) until line.cells.size) {
                 val column = line.columns[k]
                 val cell = line.cells[k]
-                if (cell.value != null && joined.none { it.has(row, column) } && !v.columns.isHidden(column)) {
+                if ((cell.value != null || cell.formula != null) && joined.none { it.has(row, column) } && !v.columns.isHidden(column)) {
                     val d = prepared(v, c, cell, row, column)
                     box.set(sx(column), sy(row), sx(column + 1), sy(row + 1))
-                    val need = d.width * scale + (6 + d.look.indent * 9) * scale
-                    if (d.block == null && d.squeeze == 1f && need > box.width() && cell.value is CharSequence) {
+                    val need = (d.wide + 6 + d.room + d.look.indent * 9) * scale
+                    if (d.look.across) {
+                        // In the middle of all places after it that are empty and alike.
+                        var to = column
+                        while (to + 1 < v.columns.count && isFree(v, joined, row, to + 1) && sheet.look(sheet.cell(row, to + 1), row, to + 1).across) to++
+                        box.right = sx(to + 1)
+                        words(canvas, d, v, box.left, box.right)
+                    } else if (!d.wraps && d.look.turn == 0 && d.squeeze == 1f && need > box.width() && (cell.value == null || cell.value is CharSequence)) {
                         // Longer words go on over empty places beside them.
                         var from = column
                         var to = column
@@ -201,13 +241,30 @@ class GridPainter(private val fonts: GridFonts) {
             box.set(sx(m.left), sy(m.top), sx(m.right + 1), sy(m.bottom + 1))
             words(canvas, prepared(v, c, sheet.cell(m.top, m.left), m.top, m.left), v, box.left, box.right)
         }
+        if (sheet.sparks.isNotEmpty()) for (row in rows) for (column in columns) {
+            val spark = sheet.sparks[Sheet.key(row, column)] ?: continue
+            val m = sheet.mergedAt(row, column) ?: Area(row, column, row, column)
+            box.set(sx(m.left), sy(m.top), sx(m.right + 1), sy(m.bottom + 1))
+            val ground = c.ground(sheet.look(sheet.cell(row, column), row, column).fill)
+            canvas.save()
+            canvas.translate(box.left, box.top)
+            canvas.scale(scale, scale)
+            CellArt.spark(CanvasPen(canvas, fonts, scale), spark, box.width() / scale, box.height() / scale) { c.ink(it, ground) }
+            canvas.restore()
+        }
         for (row in rows) for (column in columns) {
             val cell = sheet.cell(row, column)
             if (cell == null && !hasLook(sheet, row, column)) continue
             val look = prepared(v, c, cell, row, column).look
-            if (look.left == null && look.top == null && look.right == null && look.bottom == null) continue
+            if (look.left == null && look.top == null && look.right == null && look.bottom == null && look.rising == null && look.falling == null) continue
             val m = joined.firstOrNull { it.has(row, column) }
             box.set(sx(column), sy(row), sx(column + 1), sy(row + 1))
+            if (m == null || row == m.top && column == m.left) {
+                if (m != null) box.set(sx(m.left), sy(m.top), sx(m.right + 1), sy(m.bottom + 1))
+                edge(canvas, look.falling, c, v, box.left, box.top, box.right, box.bottom)
+                edge(canvas, look.rising, c, v, box.left, box.bottom, box.right, box.top)
+                box.set(sx(column), sy(row), sx(column + 1), sy(row + 1))
+            }
             if (m == null || column == m.left) edge(canvas, look.left, c, v, box.left, box.top, box.left, box.bottom)
             if (m == null || row == m.top) edge(canvas, look.top, c, v, box.left, box.top, box.right, box.top)
             if (m == null || column == m.right) edge(canvas, look.right, c, v, box.right, box.top, box.right, box.bottom)
@@ -226,6 +283,14 @@ class GridPainter(private val fonts: GridFonts) {
                 fill.color = 0xFFE5484D.toInt()
                 canvas.drawPath(shape, fill)
             }
+        }
+        for (d in sheet.drawings) {
+            val place = d.anchor.box(v.columns, v.rows)
+            val dx = (ox + place.x * scale).toFloat()
+            val dy = (oy + place.y * scale).toFloat()
+            // Arrows and tips may reach a little beyond their place.
+            val more = 40 * scale
+            if (dx < r + more && dy < b + more && dx + place.width * scale > l - more && dy + place.height * scale > t - more) drawings.draw(canvas, d, v.formats, c, dx, dy, place, scale)
         }
         v.area?.let { a ->
             // Far beyond the edges a rectangle would lose its corners.
@@ -256,31 +321,83 @@ class GridPainter(private val fonts: GridFonts) {
         letters.textScaleX = 1f
     }
 
+    /** Letters of a part of a cell that look unlike the others. */
+    private class Piece(val face: Typeface, val size: Float, val ink: Int, val underline: Boolean, val strike: Boolean, val rise: Int) : MetricAffectingSpan() {
+        override fun updateMeasureState(p: TextPaint) {
+            p.typeface = face
+            p.textSize = if (rise == 0) size else size * 0.65f
+            if (rise != 0) p.baselineShift -= (size * if (rise > 0) 0.35f else -0.12f).toInt()
+        }
+
+        override fun updateDrawState(p: TextPaint) {
+            updateMeasureState(p)
+            p.color = ink
+            p.isUnderlineText = underline
+            p.isStrikeThruText = strike
+        }
+    }
+
+    private fun pieces(text: Rich, shown: String, look: Look, c: GridColours, ground: Int?): CharSequence {
+        val out = SpannableStringBuilder(shown)
+        text.runs.forEachIndexed { i, run ->
+            val end = (text.runs.getOrNull(i + 1)?.start ?: shown.length).coerceAtMost(shown.length)
+            val l = run.on(look)
+            if (run.start < end) out.setSpan(Piece(fonts.of(l), l.size * PX_PER_POINT, c.ink(l.colour, ground), l.underline, l.strike, run.rise), run.start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return out
+    }
+
+    private fun block(text: CharSequence, ink: Int, room: Float, side: Side, most: Int = 200) =
+        StaticLayout.Builder.obtain(text, 0, text.length, TextPaint(letters).apply { color = ink }, room.toInt().coerceAtLeast(1))
+            .setAlignment(when (side) { Side.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE; Side.CENTRE -> Layout.Alignment.ALIGN_CENTER; else -> Layout.Alignment.ALIGN_NORMAL })
+            .setIncludePad(false).setMaxLines(most).build()
+
     private fun prepared(v: SheetView, c: GridColours, cell: Cell?, row: Int, column: Int): Drawn = drawn.getOrPut(Sheet.key(row, column)) {
         val look = v.sheet.look(cell, row, column)
         val shown = v.formats.show(cell?.value, look.format)
         val ground = c.ground(look.fill)
         val value = cell?.value
-        // Some programs write formulas and leave it to others to compute them.
+        // Some formulas have no value in the file and are none that can be computed here.
         val open = value == null && cell?.formula != null
         val ink = if (open) ColorUtils.setAlphaComponent(c.ink(null, ground), 0x88) else c.ink(shown.colour ?: look.colour, ground)
-        var text = if (open) "=" + cell?.formula else shown.text
-        val side = if (look.side != Side.USUAL) look.side else if (cell?.number != null) Side.RIGHT else if (value is Boolean || value is Failure) Side.CENTRE else Side.LEFT
+        val side = if (look.across) Side.CENTRE else if (look.side != Side.USUAL) look.side else if (cell?.number != null) Side.RIGHT else if (value is Boolean || value is Failure) Side.CENTRE else Side.LEFT
+        val sign = if (look.mark != null) look.size * PX_PER_POINT + 2 else 0f
+        if (look.barAlone || look.mark?.alone == true) return@getOrPut Drawn(look, "", ink, ground, side, 0f, 0f)
+        var text = if (open) "=" + cell.formula else shown.text
+        // What nobody can see need not be measured.
+        if (text.length > MOST_LETTERS) text = text.take(MOST_LETTERS)
         set(look, 1f)
+        val line = letters.descent() - letters.ascent()
         val area = v.sheet.mergedAt(row, column) ?: Area(row, column, row, column)
-        val room = (v.columns.start(area.right + 1) - v.columns.start(area.left)).toFloat() - 6 - look.indent * 9
-        if (look.wrap && value is CharSequence && room > 8) {
-            val block = StaticLayout.Builder.obtain(text, 0, text.length, TextPaint(letters).apply { color = ink }, room.toInt())
-                .setAlignment(when (side) { Side.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE; Side.CENTRE -> Layout.Alignment.ALIGN_CENTER; else -> Layout.Alignment.ALIGN_NORMAL })
-                .setIncludePad(false).setMaxLines(200).build()
-            return@getOrPut Drawn(look, text, ink, ground, side, room, block, 1f)
+        val isUp = look.turn == 90 || look.turn == -90
+        val room = if (isUp) (v.rows.start(area.bottom + 1) - v.rows.start(area.top)).toFloat() - 4 else (v.columns.start(area.right + 1) - v.columns.start(area.left)).toFloat() - 6 - sign - look.indent * 9
+        val isText = value is CharSequence
+        val rich = (value as? Rich)?.takeIf { shown.text == it.toString() }
+        if (look.turn == Look.STACKED) {
+            val tall = text.filter { it != '\n' }.take(200).toList().joinToString("\n")
+            val wide = text.maxOfOrNull { letters.measureText(it.toString()) } ?: 0f
+            return@getOrPut block(tall, ink, wide + 1, Side.CENTRE).let { Drawn(look, text, ink, ground, if (look.side == Side.USUAL) Side.CENTRE else side, it.width.toFloat(), it.height.toFloat(), it, wraps = true) }
+        }
+        if (look.wrap && isText && room > 8 && (look.turn == 0 || isUp)) {
+            // Along the way of turned words lies what is above and below in others.
+            val along = if (!isUp) side else when (look.level) { Level.MIDDLE -> Side.CENTRE; Level.BOTTOM -> if (look.turn > 0) Side.LEFT else Side.RIGHT; Level.TOP -> if (look.turn > 0) Side.RIGHT else Side.LEFT }
+            val b = block(if (rich != null) pieces(rich, text, look, c, ground) else text, ink, room, along)
+            return@getOrPut Drawn(look, text, ink, ground, side, room, b.height.toFloat(), b, wraps = true, room = sign)
         }
         text = text.replace('\n', ' ')
-        // What nobody can see need not be measured.
-        if (text.length > 2000) text = text.take(2000)
+        if (rich != null) {
+            val whole = pieces(rich, text, look, c, ground)
+            val b = block(whole, ink, Layout.getDesiredWidth(whole, letters) + 2, Side.LEFT, 1)
+            val size = if (look.shrink && b.width > room) (room / b.width).coerceAtLeast(0.2f) else 1f
+            return@getOrPut Drawn(look, text, ink, ground, side, b.width * size, b.height * size, b, size = size, room = sign)
+        }
         var width = letters.measureText(text)
         var squeeze = 1f
-        if (value is Double && width > room && room > 0) {
+        if (look.shrink && width > room) {
+            val size = (room / width).coerceAtLeast(0.2f)
+            return@getOrPut Drawn(look, text, ink, ground, side, width * size, line * size, size = size, room = sign)
+        }
+        if (value is Double && width > room && room > 0 && look.turn == 0) {
             // Half a number would be a wrong one: fewer places, then narrower digits, and at last only a hint.
             if (look.format == NumberFormats.GENERAL) for (places in 8 downTo 0) {
                 if (width <= room) break
@@ -294,7 +411,7 @@ class GridPainter(private val fonts: GridFonts) {
                 squeeze = 1f
             }
         }
-        Drawn(look, text, ink, ground, side, width * squeeze, null, squeeze)
+        Drawn(look, text, ink, ground, side, width * squeeze, line, squeeze = squeeze, gap = if (squeeze == 1f && text == shown.text) shown.gap else -1, room = sign)
     }
 
     private fun ground(canvas: Canvas, d: Drawn, v: SheetView) {
@@ -302,10 +419,26 @@ class GridPainter(private val fonts: GridFonts) {
             fill.color = d.ground
             canvas.drawRect(box, fill)
         }
-        if (d.look.bar > 0) {
-            val gap = 2 * v.scale
-            fill.color = ColorUtils.setAlphaComponent(d.look.barColour, 0x99)
-            canvas.drawRoundRect(box.left + gap, box.top + gap, box.left + gap + (box.width() - 2 * gap) * d.look.bar, box.bottom - gap, gap, gap, fill)
+        val look = d.look
+        val gap = 2 * v.scale
+        if (look.bar > 0) {
+            val left = box.left + gap + (box.width() - 2 * gap) * look.barFrom
+            val right = left + (box.width() - 2 * gap) * look.bar
+            fill.color = ColorUtils.setAlphaComponent(look.barColour, 0x99)
+            if (look.barFades) fill.shader = LinearGradient(left, 0f, right, 0f, ColorUtils.setAlphaComponent(look.barColour, 0xBB), ColorUtils.setAlphaComponent(look.barColour, 0x33), Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(left, box.top + gap, right, box.bottom - gap, gap / 2, gap / 2, fill)
+            fill.shader = null
+        }
+        look.mark?.let { m ->
+            val size = min(look.size * PX_PER_POINT, box.height() / v.scale - 2)
+            if (size < 3) return
+            val x = if (m.alone && d.side == Side.CENTRE) box.centerX() - size * v.scale / 2 else if (m.alone && d.side == Side.RIGHT) box.right - gap - size * v.scale else box.left + gap
+            val y = when (look.level) { Level.TOP -> box.top + v.scale; Level.MIDDLE -> box.centerY() - size * v.scale / 2; Level.BOTTOM -> box.bottom - v.scale * 1.5f - size * v.scale }
+            canvas.save()
+            canvas.translate(x, y)
+            canvas.scale(v.scale, v.scale)
+            CellArt.sign(CanvasPen(canvas, fonts, v.scale), m, size)
+            canvas.restore()
         }
     }
 
@@ -315,32 +448,58 @@ class GridPainter(private val fonts: GridFonts) {
         val scale = v.scale
         val gap = 3 * scale
         val indent = d.look.indent * 9 * scale
-        if (d.block != null) {
-            val high = d.block.height * scale
-            val y = if (high >= box.height()) box.top else when (d.look.level) { Level.TOP -> box.top + scale; Level.MIDDLE -> box.centerY() - high / 2; Level.BOTTOM -> box.bottom - high - scale }
+        val w = d.wide * scale
+        val h = d.high * scale
+        val turn = d.look.turn.takeIf { it != Look.STACKED } ?: 0
+        val rad = Math.toRadians(turn.toDouble())
+        val sin = abs(sin(rad)).toFloat()
+        val cos = cos(rad).toFloat()
+        val wide = w * cos + h * sin
+        val high = w * sin + h * cos
+        val slants = turn != 0 && abs(turn) != 90
+        val x = when {
+            // The end that is at the bottom stands in the middle.
+            slants && d.side == Side.CENTRE -> if (turn > 0) box.centerX() - h * sin / 2 else box.centerX() + h * sin / 2 - wide
+            d.side == Side.RIGHT -> box.right - gap - indent - wide
+            d.side == Side.CENTRE -> box.centerX() - wide / 2 + d.room * scale / 2
+            else -> box.left + gap + indent + d.room * scale
+        }
+        var y = when (d.look.level) { Level.TOP -> box.top + scale; Level.MIDDLE -> box.centerY() - high / 2; Level.BOTTOM -> box.bottom - scale - high }
+        // Of several lines that do not fit, the first ones are seen.
+        if (d.wraps && turn == 0 && h >= box.height()) y = box.top
+        val clips = turn != 0 || d.wraps || x < from || x + wide > to || high > box.height() + 2 * scale
+        if (clips) {
             canvas.save()
-            canvas.clipRect(box)
-            canvas.translate(box.left + gap + if (d.side == Side.RIGHT) 0f else indent, y)
-            canvas.scale(scale, scale)
+            canvas.clipRect(if (slants) box.left - v.density * 2000 else from, box.top, if (slants) box.right + v.density * 2000 else to, box.bottom)
+        }
+        if (turn == 0) content(canvas, d, x, y, scale) else {
+            canvas.translate(x + wide / 2, y + high / 2)
+            canvas.rotate(-turn.toFloat())
+            content(canvas, d, -w / 2, -h / 2, scale)
+        }
+        if (clips) canvas.restore()
+    }
+
+    private fun content(canvas: Canvas, d: Drawn, x: Float, y: Float, scale: Float) {
+        if (d.block != null) {
+            canvas.save()
+            canvas.translate(x, y)
+            canvas.scale(scale * d.size, scale * d.size)
             d.block.draw(canvas)
             canvas.restore()
             return
         }
-        set(d.look, scale)
+        set(d.look, scale * d.size)
         letters.color = d.ink
         letters.textScaleX = d.squeeze
-        val width = d.width * scale
-        val x = when (d.side) { Side.RIGHT -> box.right - gap - indent - width; Side.CENTRE -> box.centerX() - width / 2; else -> box.left + gap + indent }
-        val up = letters.ascent()
-        val down = letters.descent()
-        val y = when (d.look.level) { Level.TOP -> box.top + scale - up; Level.MIDDLE -> box.centerY() - (up + down) / 2; Level.BOTTOM -> box.bottom - scale - down }
-        val clips = x < from || x + width > to || down - up > box.height() + 2 * scale
-        if (clips) {
-            canvas.save()
-            canvas.clipRect(from, box.top, to, box.bottom)
-        }
-        canvas.drawText(d.text, x, y, letters)
-        if (clips) canvas.restore()
+        val line = y - letters.ascent()
+        val inner = box.width() - (6 + d.look.indent * 9 + d.room) * scale
+        if (d.gap in 0 until d.text.length && d.look.turn == 0 && d.wide * scale < inner) {
+            // What is before the gap stands at the left, and the rest at the right.
+            val left = box.left + (3 + d.room) * scale
+            canvas.drawText(d.text, 0, d.gap, left, line, letters)
+            canvas.drawText(d.text, d.gap, d.text.length, box.right - 3 * scale - letters.measureText(d.text, d.gap, d.text.length), line, letters)
+        } else canvas.drawText(d.text, x, line, letters)
     }
 
     private fun edge(canvas: Canvas, e: Edge?, c: GridColours, v: SheetView, x1: Float, y1: Float, x2: Float, y2: Float) {
@@ -348,7 +507,14 @@ class GridPainter(private val fonts: GridFonts) {
         line.color = c.ink(e.colour, null).let { if (e.colour == null) ColorUtils.setAlphaComponent(it, 0xCC) else it }
         line.strokeWidth = max(1f, e.width * v.density * v.zoom.coerceIn(0.6f, 1.5f))
         line.pathEffect = if (e.dashed) DashPathEffect(floatArrayOf(4 * v.scale, 3 * v.scale), 0f) else null
-        canvas.drawLine(x1, y1, x2, y2, line)
+        if (!e.double) return canvas.drawLine(x1, y1, x2, y2, line)
+        // Two thin lines with a gap that can still be seen.
+        line.strokeWidth = max(1f, line.strokeWidth / 3)
+        val far = max(line.strokeWidth * 2, 1.2f * v.scale) / 2
+        val dx = if (abs(x2 - x1) < abs(y2 - y1)) far else 0f
+        val dy = if (dx == 0f) far else 0f
+        canvas.drawLine(x1 - dx, y1 - dy, x2 - dx, y2 - dy, line)
+        canvas.drawLine(x1 + dx, y1 + dy, x2 + dx, y2 + dy, line)
     }
 
     // ---- Around the sheet ---------------------------------------------------------------------
@@ -468,6 +634,7 @@ class GridPainter(private val fonts: GridFonts) {
 
     private companion object {
         const val PX_PER_POINT = 4f / 3
+        const val MOST_LETTERS = 2000
     }
 }
 

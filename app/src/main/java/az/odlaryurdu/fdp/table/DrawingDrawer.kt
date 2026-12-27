@@ -1,0 +1,39 @@
+package az.odlaryurdu.fdp.table
+
+/** Draws all parts into [w] × [h]. Blocking, as pictures are read. */
+fun Drawing.draw(pen: Pen, w: Float, h: Float, formats: NumberFormats, tones: Tones = Tones.PLAIN) {
+    for (p in parts) {
+        val pw = p.width * w
+        val ph = p.height * h
+        if (pw <= 0 && ph <= 0) continue
+        val c = p.content
+        pen.at(p.left * w, p.top * h, pw, ph, p.turn, p.flipX && c is Picture, p.flipY && c is Picture) {
+            when (c) {
+                is Chart -> ChartDrawer(pen, c, pw, ph, formats, tones).draw()
+                is Figure -> FigureDrawer(pen, c, pw, ph, tones).draw(p.flipX, p.flipY)
+                is Picture -> c.draw(pen, pw, ph, tones)
+            }
+        }
+    }
+}
+
+/** With what is cut off it lies beyond the edges. */
+private fun Picture.draw(pen: Pen, w: Float, h: Float, tones: Tones) {
+    val bytes = bytes()
+    val meta = bytes?.let(Metafile::of)
+    val wide = w / (1 - (cut?.let { it[0] + it[2] } ?: 0f)).coerceAtLeast(0.01f)
+    val high = h / (1 - (cut?.let { it[1] + it[3] } ?: 0f)).coerceAtLeast(0.01f)
+    val x = -(cut?.get(0) ?: 0f) * wide
+    val y = -(cut?.get(1) ?: 0f) * high
+    pen.within(0f, 0f, w, h) {
+        if (meta != null) {
+            // Such a picture is made for white paper.
+            if (tones.isDark) pen.draw(Route().rect(0f, 0f, w, h), Ground(Styles.WHITE), null)
+            pen.at(x, y, wide, high) { meta.draw(pen, wide, high) }
+        } else if (bytes == null || !pen.picture(bytes, x, y, x + wide, y + high)) {
+            val line = Stroke(Inks.GREY)
+            pen.draw(Route().rect(0.5f, 0.5f, w - 0.5f, h - 0.5f).move(0f, 0f).line(w, h).move(w, 0f).line(0f, h), null, line)
+        }
+    }
+    line?.let { pen.draw(Route().rect(0f, 0f, w, h), null, Stroke(tones.ink(it.colour, tones.ground(Styles.WHITE)), it.width, it.dash)) }
+}

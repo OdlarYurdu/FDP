@@ -84,7 +84,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import az.odlaryurdu.fdp.R
-import az.odlaryurdu.fdp.data.Bookmark
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AttachmentInfo
 import az.odlaryurdu.fdp.engine.Note

@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.graphics.createBitmap
 import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.reader.SearchState
+import az.odlaryurdu.fdp.ui.CanvasPen
 import az.odlaryurdu.fdp.ui.GridColours
 import az.odlaryurdu.fdp.ui.GridFonts
 import az.odlaryurdu.fdp.ui.GridPainter
@@ -29,20 +30,23 @@ import java.util.Locale
 
 /** An open workbook. It outlives the screen that shows it. */
 @Stable
-class TableModel(val book: Book, private val scope: CoroutineScope, private val fonts: GridFonts, private val density: Float) : Searching {
+class TableModel(val book: Book, val scope: CoroutineScope, val fonts: GridFonts, private val density: Float) : Searching {
     sealed interface Page {
         data object Loading : Page
         class Failed(val reason: String) : Page
         class Ready(val view: SheetView) : Page
     }
 
-    val painter = GridPainter(fonts)
+    val painter = GridPainter(fonts, scope)
     private val pages = mutableStateMapOf<Int, Page>()
     private val loading = HashMap<Int, Deferred<SheetView?>>()
     var tab by mutableIntStateOf(book.active)
         private set
     val page: Page get() = pages[tab] ?: Page.Loading
     val view: SheetView? get() = (page as? Page.Ready)?.view
+
+    /** The chart or picture that has the screen for itself. */
+    var opened by mutableStateOf<Drawing?>(null)
 
     init { load(tab) }
 
@@ -75,8 +79,14 @@ class TableModel(val book: Book, private val scope: CoroutineScope, private val 
 
     /** The upper left corner of the sheet, for the list of documents. */
     fun picture(of: SheetView, width: Int): Bitmap {
-        val small = SheetView(of.sheet, of.formats, width / 460f)
         val picture = createBitmap(width, width * 297 / 210)
+        val chart = of.sheet.drawings.firstOrNull()?.takeIf { of.sheet.isChart }
+        if (chart != null) {
+            val scale = width / 460f
+            Canvas(picture).run { drawColor(-1); scale(scale, scale); chart.draw(CanvasPen(this, fonts, scale), 460f, 300f, of.formats) }
+            return picture
+        }
+        val small = SheetView(of.sheet, of.formats, width / 460f)
         small.resize(picture.width.toFloat(), picture.height.toFloat())
         GridPainter(fonts).draw(Canvas(picture), picture.width.toFloat(), picture.height.toFloat(), small, GridColours.LIGHT)
         return picture

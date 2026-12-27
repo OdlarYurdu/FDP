@@ -16,7 +16,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 | **Word** (DOCX, DOC) | bəli | Word kimi, tam | DOCX, PDF |
 | **PowerPoint** (PPTX, PPSX) | bəli | slaydların mətni | PPTX, Word, PDF |
 | **Köhnə PowerPoint** (PPT, PPS) | bəli | slaydların mətni, yeni PPTX-də | PPTX, Word, PDF |
-| **Excel** (XLSX, XLSM) və **CSV, TSV** | bəli | səhifələrində qeydlər | PDF, Word |
+| **Excel** (XLSX, XLSM, XLS) və **CSV, TSV** | bəli | səhifələrində qeydlər | PDF, Word |
 
 **Oxumaq**
 - Fasiləsiz sürüşdürmə və ya kitab kimi vərəqləmə, tək və qoşa səhifə, üz qabığı rejimi, sağdan sola
@@ -29,9 +29,12 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
 - Mətn (TXT), Markdown və veb səhifə (HTML) səhifə-səhifə oxunur: axtarış, səsli oxu, qeydlər, birləşdirmə, Word-ə çevirmə işləyir. Faylın özü dəyişmir, qeydlər və redaktə PDF kimi saxlanılır
 
-**Cədvəllər (XLSX, CSV, TSV)**
+**Cədvəllər (XLSX, XLS, CSV, TSV)**
 - Səhifə yox, əsl cədvəl kimi açılır: yerində qalan başlıqlar, iki barmaqla böyütmə, vərəqlər aşağıda, birləşmiş xanalar, sərhədlər, rənglər, şərti rənglər və zolaqlar, rəqəm və tarixlər Excel-dəki kimi
 - Xanaya toxunanda tam qiyməti, düsturu, qeydi və keçidi görünür; basılı tutub çəkəndə bir neçə xana seçilir və cəmi, ortası, ən kiçiyi, ən böyüyü deyilir; seçilən yer Excel-ə yapışdırmaq üçün kopyalanır
+- Diaqramlar, şəkillər və fiqurlar öz yerində, Excel-dəki kimi: sütun, xətt, sahə, dairə, halqa, nöqtə, radar, səth, birja, şəlalə, histoqram, ağac xəritəsi və başqaları. Toxunanda diaqram bütün ekranda açılır və barmaq altındakı dəyəri göstərir; şəkil böyüdülür
+- Xanaların görünüşü tam: xananın içində müxtəlif rəngli və ölçülü sözlər, maili və şaquli yazı, ikon dəstləri, zolaqlar, mini-qrafiklər, ikiqat və çarpaz sərhədlər
+- Köhnə Excel faylları (.xls, Excel 5–2003) çevrilmədən, birbaşa oxunur; makrolar heç vaxt işləmir. Bəzi bankların .xls adı ilə verdiyi veb və mətn cədvəlləri də açılır
 - Bütün vərəqlərdə axtarış, xanaya keçmək, sütunun enini dəyişmək; tünd mövzuda cədvəl də tünd olur
 - Bir toxunuşla səhifələrə çevrilir: qeydlər, çap, PDF və Word kimi saxlamaq, başqa sənədlərlə birləşdirmək
 
@@ -78,7 +81,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - PDF → Word mətnin rahat redaktəsi üçündür: sətir və səhifə sonları bir qədər sürüşə, mürəkkəb səhifə quruluşu sadələşə bilər. Diaqram və düsturlar şəkil kimi keçir. Skan olunmuş sənəddə əvvəlcə mətn tanınmalıdır.
 - Təqdimat oxunanda animasiya, keçid və video oynadılmır (videonun ilk şəkli görünür), amma faylda qalır. Redaktədə yalnız mətn dəyişir: yeni slayd və şəkil əlavə olunmur, diaqram və SmartArt-ın yazısı dəyişmir; telefonda olmayan şriftin yerinə eninə ən yaxın pulsuz şrift işlədilir. TIFF şəkilləri görünmür, WordArt-ın qövsdən başqa formaları düz mətn kimi yazılır. Köhnə .ppt-də animasiya qalmır, diaqram şəkil kimi görünür. Word və PowerPoint 97-dən əvvəlki, həmçinin parollu .doc və .ppt açılmır.
 - Veb səhifə internetsiz və skriptsiz açılır: yalnız faylın öz içindəki şəkillər görünür. 8 MB-dan böyük mətn faylı açılmır.
-- Cədvəllər yalnız oxunur: xanalar dəyişdirilmir. Diaqram və şəkillər göstərilmir (bu barədə yazılır), düsturların nəticəsi faylda saxlanılandır, telefonda yenidən hesablanmır. Milyondan artıq dolu xananın qalanı göstərilmir; səhifəyə çevirəndə bir vərəqdən ən çoxu 20 000 sətir və 256 sütun düşür. Köhnə .xls və parollu fayllar açılmır.
+- Cədvəllər yalnız oxunur: xanalar dəyişdirilmir. Düsturların nəticəsi faylda saxlanılandır. Xəritə diaqramları çəkilmir, göstərilə bilməyən rəsm varsa, bu barədə yazılır. Milyondan artıq dolu xananın qalanı göstərilmir; səhifəyə çevirəndə bir vərəqdən ən çoxu 20 000 sətir və 256 sütun düşür. Parollu fayllar və Excel 5-dən əvvəlki .xls açılmır.
 - Word redaktoru və slaydlar Android System WebView ilə işləyir; o çox köhnədirsə, Play Store-dan yenilənməlidir.
 - Rəqəmsal imzada FDP yalnız sənədin sonradan dəyişib-dəyişmədiyini göstərir; sertifikatı yoxlamır və sertifikatla imzalamır.
 - Skan olunmuş (şəkil) səhifədəki hərflər birbaşa dəyişdirilmir; tanınan mətn onları axtarılan edir. Əlyazma, ərəb və kiril yazısı tanınmır.
@@ -164,7 +167,7 @@ FDP ("PDF" backwards) is a free reader and editor of PDF, Word and PowerPoint do
 - **Several documents at once**: up to five, each with its own page and unsaved changes.
 - **Word (DOCX, and DOC of Word 97 to 2003)**: opens like a PDF and is edited like in Word. An old DOC is never written over: editing makes a new DOCX. A PDF can be turned into a Word document with real paragraphs, lists and tables.
 - **PowerPoint (PPTX)**: read like a PDF, one slide per page. The text of slides can be changed and saved as PowerPoint, with pictures, design and animations untouched, and a presentation can become a Word document. Presentations of PowerPoint 97 to 2003 (.ppt) are read, too; changing their text makes a new PPTX.
-- **Excel (XLSX) and tables as text (CSV, TSV)**: a real table, not pages: headings that stay in place, pinch to zoom, joined cells, conditional colours, numbers and dates as Excel shows them. Touch a cell for its value and formula, hold and draw for sums and averages, search all sheets. One tap turns it into pages for notes, printing and PDF. Tables are only read: cells cannot be changed, and charts and pictures are not shown.
+- **Excel (XLSX, and XLS of Excel 5 to 2003) and tables as text (CSV, TSV)**: a real table, not pages: headings that stay in place, pinch to zoom, joined cells, conditional colours, numbers and dates as Excel shows them. Touch a cell for its value and formula, hold and draw for sums and averages, search all sheets. One tap turns it into pages for notes, printing and PDF. Charts, pictures and shapes stand where Excel puts them; touch a chart and it fills the screen and tells the value under your finger. Tables are only read: cells cannot be changed. Macros never run, and maps are not drawn.
 - **Text, Markdown and web pages**: laid out on pages and read like a PDF. A web page gets neither scripts nor the network. The file itself is never changed.
 - **Scanner**: its own camera with live edges, photos taken by themselves, bent pages made flat, black letters on white paper, hints when a photo is bad, and offline text recognition in languages with Latin letters. Hundreds of pictures become one PDF.
 - **Reading at night**: black paper with pictures in their own colours.

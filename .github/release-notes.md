@@ -3,17 +3,14 @@ A free reader and editor of PDF, Word and PowerPoint documents, and a reader of 
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-All screens were looked at again, also on a small phone, on one held sideways, with very large letters and on a tablet.
-- While you type what to search for, the bar at the bottom makes room, so that you see the page and what was found on it.
-- Questions and dialogs can be scrolled when they do not fit, and their buttons are no longer squeezed with large letters.
-- Changing the text of a page works on small phones and held sideways too: the page stays in sight and no button is squeezed.
-- The names of buttons are no longer cut off: their letters get a little smaller instead.
-- The button that places a signature has its own row, and Word pages stand in the middle of a tablet.
-- Screen readers now say the names of the button that opens a file and of the page number.
-- A changed document has more room for its name at the top.
-- Sliders stay still under the finger while their number changes.
-- Word styles of lists have a name in your language.
-- In a form, the option that is chosen already is marked in every file.
+Excel sheets now look the way Excel shows them.
+- **Charts** of nearly every kind stand in the sheet: columns, lines, areas, pies, scatter, radar, stock, waterfall, histogram, treemap and more. Touch one and it fills the screen; slide a finger over it to read its values.
+- **Pictures and shapes** are shown too. A picture opens larger, and two fingers zoom in.
+- **Old Excel files** (.xls, from Excel 5 to 2003) open directly, with their charts and pictures. So do the web pages and texts that some banks call .xls.
+- Cells look right: words in several colours and sizes within one cell, turned and slanted text, icon sets, data bars, sparklines, double and diagonal borders.
+- All of this is also on the pages, for printing, notes and PDF.
+
+New in 2.5.1: all screens were looked at again, also on small phones, held sideways, with very large letters and on tablets.
 
 New in 2.5.0: Excel workbooks (.xlsx) and tables as text (.csv, .tsv) open as real tables with search, sums and pages to write on. Text, Markdown and web pages open like a PDF, and large files from other apps no longer fail.
 

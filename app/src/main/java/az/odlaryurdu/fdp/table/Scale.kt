@@ -5,7 +5,6 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
-import kotlin.math.roundToInt
 
 /** From values to places between 0 and 1. */
 internal class Scale(val least: Double, val most: Double, val step: Double, val small: Double, val log: Double?, private val reversed: Boolean) {
@@ -141,5 +140,3 @@ internal class Fit(val at: (Double) -> Double, val text: String, val share: Doub
         }
     }
 }
-
-internal fun Float.whole() = roundToInt().toFloat()

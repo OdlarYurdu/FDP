@@ -11,14 +11,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
-import kotlin.math.tan
 
 /** Presentations of PowerPoint 97 to 2003 (.ppt). They become a PPTX, which is read, changed and saved like any other one. */
 object OldSlides {

@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.table
 
 import az.odlaryurdu.fdp.text.TextPages.escape
+import java.util.Base64
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -11,8 +12,9 @@ import kotlin.math.sin
  * Draws into a web page, from which it is printed.
  * @param measure how wide a text is
  * @param faces gets the names of the letters that are used
+ * @param ready makes a picture fit for a place of some width and height, or gives null when it cannot be shown
  */
-class SvgPen(private val out: StringBuilder, private val prefix: String, private val faces: MutableSet<String>, private val measure: (String, Letters) -> Float) : Pen {
+class SvgPen(private val out: StringBuilder, private val prefix: String, private val faces: MutableSet<String>, private val measure: (String, Letters) -> Float, private val ready: (ByteArray, Float, Float) -> ByteArray? = { b, _, _ -> b }) : Pen {
     private var ids = 0
 
     override fun width(text: String, letters: Letters) = measure(text, letters)
@@ -26,6 +28,7 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
             for (i in 0 until when (kind) { 'C' -> 6; 'Z' -> 0; else -> 2 }) { if (i > 0) out.append(' '); out.append(n(p[at + i])) }
         }
         out.append("\" fill=\"").append(paint).append('"')
+        if (route.holes) out.append(" fill-rule=\"evenodd\"")
         if (fill != null && fill.isPlain) opacity("fill-opacity", fill.stops[0].second)
         if (line != null) {
             out.append(" stroke=\"").append(rgb(line.colour)).append("\" stroke-width=\"").append(n(line.width)).append("\" stroke-linejoin=\"round\"")
@@ -60,6 +63,22 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
         out.append('>').append(escape(text)).append("</text>")
     }
 
+    override fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): Boolean {
+        val fit = ready(bytes, right - left, bottom - top) ?: return false
+        val type = type(fit) ?: return false
+        out.append("<image x=\"${n(left)}\" y=\"${n(top)}\" width=\"${n(right - left)}\" height=\"${n(bottom - top)}\" preserveAspectRatio=\"none\" href=\"data:$type;base64,").append(Base64.getEncoder().encodeToString(fit)).append("\"/>")
+        return true
+    }
+
+    override fun at(x: Float, y: Float, w: Float, h: Float, turn: Float, flipX: Boolean, flipY: Boolean, what: () -> Unit) {
+        out.append("<g transform=\"translate(${n(x)} ${n(y)})")
+        if (turn != 0f) out.append(" rotate(${n(turn)} ${n(w / 2)} ${n(h / 2)})")
+        if (flipX || flipY) out.append(" translate(${n(if (flipX) w else 0f)} ${n(if (flipY) h else 0f)}) scale(${if (flipX) -1 else 1} ${if (flipY) -1 else 1})")
+        out.append("\">")
+        what()
+        out.append("</g>")
+    }
+
     override fun within(left: Float, top: Float, right: Float, bottom: Float, what: () -> Unit) {
         val id = "$prefix${ids++}"
         out.append("<clipPath id=\"$id\"><rect x=\"${n(left)}\" y=\"${n(top)}\" width=\"${n((right - left).coerceAtLeast(0f))}\" height=\"${n((bottom - top).coerceAtLeast(0f))}\"/></clipPath><g clip-path=\"url(#$id)\">")
@@ -68,6 +87,8 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
     }
 
     companion object {
+        private fun type(b: ByteArray) = when (b.firstOrNull()?.toInt()?.and(0xFF)) { 0x89 -> "image/png"; 0xFF -> "image/jpeg"; 0x47 -> "image/gif"; 0x42 -> "image/bmp"; 0x52 -> "image/webp"; else -> null }
+
         fun face(l: Letters) = Look(bold = l.bold, italic = l.italic, font = l.font).face
         fun n(v: Float): String = if (v == Math.rint(v.toDouble()).toFloat() && abs(v) < 1e7) v.toInt().toString() else String.format(Locale.ROOT, "%.2f", v)
         private fun rgb(c: Int) = String.format(Locale.ROOT, "#%06x", c and 0xFFFFFF)

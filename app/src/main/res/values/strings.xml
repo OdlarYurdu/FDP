@@ -302,6 +302,7 @@
     <string name="password_wrong">Wrong password</string>
     <string name="paste">Paste</string>
     <string name="pause">Pause</string>
+    <string name="picture">Picture</string>
     <string name="picture_broken">cannot be read</string>
     <string name="picture_n">Picture %1$d</string>
     <string name="pictures_discard">Discard this list of pictures?</string>
@@ -551,7 +552,10 @@
     <string name="table_cell_empty">Empty</string>
     <string name="table_too_much">That is too much to copy at once</string>
     <string name="table_cut_here">This sheet is very long. Its last rows are not shown.</string>
-    <string name="table_drawings">The charts and pictures of this sheet are not shown.</string>
+    <string name="table_drawings">Some drawings of this sheet cannot be shown.</string>
+    <string name="chart">Chart</string>
+    <string name="chart_hint">Touch the chart to read its values</string>
+    <string name="drawing_open">Open: %s</string>
     <string name="table_protected">this workbook is protected with a password. Remove the password in Excel first.</string>
     <plurals name="table_rows">
         <item quantity="one">%d row</item>

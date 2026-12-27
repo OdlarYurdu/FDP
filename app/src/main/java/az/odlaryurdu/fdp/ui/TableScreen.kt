@@ -3,7 +3,12 @@ package az.odlaryurdu.fdp.ui
 import android.content.ClipData
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,7 +70,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -185,8 +189,10 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
                         val tab = table.tab
                         val keys = remember(hits, tab) { hitKeys(hits, tab) }
                         val hit = table.hit?.takeIf { it.tab == tab }?.let { Sheet.key(it.row, it.column) } ?: -1
-                        Grid(page.view, table.painter, keys, hit)
-                        if (page.view.sheet.rowCount == 0) Text(stringResource(R.string.table_empty), Modifier.align(Alignment.Center), scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                        val sheet = page.view.sheet
+                        val chart = sheet.drawings.firstOrNull()?.chart?.takeIf { sheet.isChart }
+                        if (chart != null) ChartView(chart, page.view.formats, table.fonts) else Grid(page.view, table.painter, keys, hit) { table.opened = it }
+                        if (sheet.rowCount == 0 && sheet.drawings.isEmpty()) Text(stringResource(R.string.table_empty), Modifier.align(Alignment.Center), scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
@@ -199,6 +205,14 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
                 if (table.book.tabs.size > 1 && !typing) SheetTabs(table, low)
             }
         }
+    }
+
+    // What was opened stays until it is gone from the screen.
+    var last by remember { mutableStateOf(table.opened) }
+    table.opened?.let { last = it }
+    AnimatedVisibility(table.opened != null, enter = fadeIn() + scaleIn(initialScale = 0.96f), exit = fadeOut() + scaleOut(targetScale = 0.96f)) {
+        BackHandler(table.opened != null) { table.opened = null }
+        if (view != null) last?.let { DrawingScreen(view, it, table.fonts, table.scope) { table.opened = null } }
     }
 
     if (going && view != null) GoTo(view) { going = false }
@@ -232,7 +246,7 @@ private fun TableBar(model: ReaderModel, table: TableModel, low: Boolean, onBack
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
             if (sheet != null && !low) Text(
-                pluralStringResource(R.plurals.table_rows, sheet.rowCount, sheet.rowCount) + " × " + pluralStringResource(R.plurals.table_columns, sheet.columnCount, sheet.columnCount),
+                if (sheet.isChart) stringResource(R.string.chart) else pluralStringResource(R.plurals.table_rows, sheet.rowCount, sheet.rowCount) + " × " + pluralStringResource(R.plurals.table_columns, sheet.columnCount, sheet.columnCount),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -245,8 +259,8 @@ private fun TableBar(model: ReaderModel, table: TableModel, low: Boolean, onBack
                 fun item(label: Int, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
                     DropdownMenuItem({ Text(stringResource(label)) }, { menu = false; onClick() }, leadingIcon = { Icon(icon, null) }, enabled = enabled)
                 if (onOpen != null) item(R.string.open_another, Icons.Rounded.Add, onClick = onOpen)
-                item(R.string.table_go, Icons.Rounded.MyLocation, sheet != null, onGo)
-                item(R.string.table_fit_screen, Icons.Rounded.FitScreen, sheet != null) { table.view?.fitScreen() }
+                item(R.string.table_go, Icons.Rounded.MyLocation, sheet?.isChart == false, onGo)
+                item(R.string.table_fit_screen, Icons.Rounded.FitScreen, sheet?.isChart == false) { table.view?.fitScreen() }
                 HorizontalDivider()
                 item(R.string.share, Icons.Rounded.Share) { model.send(print = false) }
                 item(R.string.print, Icons.Rounded.Print) { model.showPages { model.send(print = true) } }

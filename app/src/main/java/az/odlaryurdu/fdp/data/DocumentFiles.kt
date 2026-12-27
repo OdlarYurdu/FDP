@@ -21,6 +21,7 @@ import az.odlaryurdu.fdp.engine.word.old.OldSlides
 import az.odlaryurdu.fdp.engine.word.old.OldWord
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.table.XlsxBook
+import az.odlaryurdu.fdp.table.old.OldBook
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.word.OLD_SLIDES_TYPE
 import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
@@ -99,6 +100,7 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         WordFile.isWord(file) -> "docx"
         WordFile.isSlides(file) -> "pptx"
         XlsxBook.isBook(file) -> "xlsx"
+        OldBook.isOldBook(file) -> "xls"
         OldWord.isOldWord(file) -> "doc"
         OldSlides.isOldSlides(file) -> "ppt"
         else -> null
@@ -109,6 +111,7 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         DOCX_TYPE -> "docx"
         OLD_WORD_TYPE -> "doc"
         OLD_SLIDES_TYPE -> "ppt"
+        OldBook.TYPE -> "xls"
         "application/epub+zip" -> "epub"
         "application/x-cbz", "application/vnd.comicbook+zip" -> "cbz"
         "application/oxps" -> "oxps"
