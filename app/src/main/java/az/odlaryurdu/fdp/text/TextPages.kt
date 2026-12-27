@@ -45,7 +45,8 @@ object TextPages {
         if (file.length() > LIMIT) throw TooLarge()
         val bytes = file.readBytes()
         return when (kind) {
-            "html", "htm", "xhtml" -> Sheet(decode(bytes, declared(bytes)), margin = 48)
+            // Pages within the page are never loaded, and would only say so.
+            "html", "htm", "xhtml" -> Sheet(decode(bytes, declared(bytes)) + "<style>iframe,frame,object,embed{display:none!important}</style>", margin = 48)
             "md", "markdown" -> Sheet(page(Markdown.html(decode(bytes)), MARKDOWN))
             "csv", "tsv" -> table(DelimitedText.rows(decode(bytes), if (kind == "tsv") '\t' else null), more)
             else -> decode(bytes).let { text -> Sheet(page(plain(text), if (isColumns(text)) COLUMNS else TEXT)) }

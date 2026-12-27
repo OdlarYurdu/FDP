@@ -53,7 +53,8 @@ object TextToPdf {
                 val margin = mils(sheet.margin)
                 val attributes = PrintAttributes.Builder()
                     .setMediaSize(PrintAttributes.MediaSize("fdp", "FDP", mils(sheet.width), mils(sheet.height)))
-                    .setResolution(PrintAttributes.Resolution("fdp", "FDP", 300, 300))
+                    // The web view takes dots for points where margins are concerned, so both have to be the same. Letters and lines have no resolution.
+                    .setResolution(PrintAttributes.Resolution("fdp", "FDP", 72, 72))
                     .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
                     .setMinMargins(PrintAttributes.Margins(margin, margin, margin, margin))
                     .build()
