@@ -755,12 +755,28 @@ class UiTest {
 
     /** A finger that is at each place of [path] at its time (ms). Between two of them it moves evenly. */
     private fun touch(vararg path: Triple<Int, Float, Float>) {
+        touch({ instrumentation.uiAutomation.injectInputEvent(it, it.action != MotionEvent.ACTION_MOVE) }, path)
+        SystemClock.sleep(300)
+    }
+
+    /** The same without a pause after it and straight to the window, so that the next touch can still be a second tap. */
+    private fun touchDirectly(vararg path: Triple<Int, Float, Float>) = touch({ event ->
+        onMain {
+            WindowInspector.getGlobalWindowViews().last { it.isShown }.let { window ->
+                val corner = IntArray(2).also(window::getLocationOnScreen)
+                event.offsetLocation(-corner[0].toFloat(), -corner[1].toFloat())
+                window.dispatchTouchEvent(event)
+            }
+        }
+    }, path)
+
+    private fun touch(give: (MotionEvent) -> Unit, path: Array<out Triple<Int, Float, Float>>) {
         val start = SystemClock.uptimeMillis()
         fun send(action: Int, after: Long, x: Float, y: Float) {
             SystemClock.sleep((start + after - SystemClock.uptimeMillis()).coerceAtLeast(0))
             val event = MotionEvent.obtain(start, start + after, action, x, y, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
-            instrumentation.uiAutomation.injectInputEvent(event, action != MotionEvent.ACTION_MOVE)
+            give(event)
             event.recycle()
         }
         path.first().let { (time, x, y) -> send(MotionEvent.ACTION_DOWN, time.toLong(), x, y) }
@@ -772,7 +788,6 @@ class UiTest {
             }
         }
         path.last().let { (time, x, y) -> send(MotionEvent.ACTION_UP, time + 16L, x, y) }
-        SystemClock.sleep(300)
     }
 
     /** Fingers are thick and never quite still. */
@@ -862,27 +877,30 @@ class UiTest {
         val x = word.x.toFloat()
         val y = word.y.toFloat()
         val scale = onMain { model.viewport.scale }
+        fun bars() = device.wait(Until.hasObject(By.desc(s(R.string.more))), 2_000) == true
         fun selected(what: String) {
             until(what) { model.selection?.text == "Təyyarənin" }
             onMain { model.clearSelection() }
             assertEquals(what, scale, onMain { model.viewport.scale }, 0.001f)
         }
         // A tap, and the same place again at once, this time held.
-        touch(Triple(0, x, y), Triple(40, x, y))
-        touch(Triple(0, x, y), Triple(1_200, x, y))
+        touchDirectly(Triple(0, x, y), Triple(40, x, y))
+        touchDirectly(Triple(0, x, y), Triple(1_200, x, y))
         selected("the second touch")
+        assertTrue("the bars stay", bars())
         // A tap elsewhere, and then the word.
-        touch(Triple(0, x, y + 150 * dp), Triple(40, x, y + 150 * dp))
-        touch(Triple(0, x, y), Triple(1_200, x, y))
+        touchDirectly(Triple(0, x, y + 150 * dp), Triple(40, x, y + 150 * dp))
+        touchDirectly(Triple(0, x, y), Triple(1_200, x, y))
         selected("a touch soon after one elsewhere")
+        assertFalse("the first tap counts as well", bars())
         // It slips when it comes down, which moves the page a little, and then rests.
-        touch(Triple(0, x, y - 14 * dp), Triple(100, x, y), Triple(1_400, x, y))
+        touchDirectly(Triple(0, x, y - 14 * dp), Triple(100, x, y), Triple(1_400, x, y))
         until("after slipping") { model.selection != null }
         shot("16-hasty")
         onMain { model.clearSelection() }
         // Two quick taps still zoom.
-        touch(Triple(0, x, y), Triple(40, x, y))
-        touch(Triple(0, x, y), Triple(40, x, y))
+        touchDirectly(Triple(0, x, y), Triple(40, x, y))
+        touchDirectly(Triple(0, x, y), Triple(40, x, y))
         until("zoomed") { model.viewport.scale > scale * 1.2f }
         assertNull(onMain { model.selection })
     }
