@@ -44,12 +44,21 @@ class GridFonts(private val context: Context) {
 class GridColours(
     val paper: Int, val ink: Int, val line: Int, val head: Int, val headInk: Int, val headOn: Int, val headOnInk: Int, val accent: Int, val hit: Int, val hitNow: Int, val dark: Boolean,
 ) {
-    /** Paper that somebody has painted white is only paper. On a dark ground other colours are toned down, or they would dazzle. */
+    /** Paper that somebody has painted white is only paper. On a dark ground pale colours become deep ones of the same kind, or they would dazzle. */
     fun ground(fill: Int?): Int? = when {
         fill == null -> null
         !dark -> onPaper(fill)
         min(fill shr 16 and 0xFF, min(fill shr 8 and 0xFF, fill and 0xFF)) > 240 -> null
-        else -> ColorUtils.blendARGB(fill, paper, 0.18f)
+        else -> deep(fill)
+    }
+
+    private fun deep(c: Int): Int {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(c, hsl)
+        hsl[1] *= 0.8f
+        // The paler it was, the nearer to the paper it is now, so what stood out still does.
+        hsl[2] = if (hsl[2] > 0.5f) 0.42f - (hsl[2] - 0.5f) * 0.56f else min(hsl[2], 0.42f)
+        return ColorUtils.HSLToColor(hsl)
     }
 
     /** In the light of the paper, which can be a warm one. */
@@ -61,7 +70,7 @@ class GridColours(
     /** A colour for letters that can be read on [ground]. */
     fun ink(wanted: Int?, ground: Int?): Int {
         val under = ground ?: paper
-        if (wanted == null) return if (ground == null) ink else if (ColorUtils.calculateLuminance(under) > 0.2) 0xFF1B1B21.toInt() else 0xFFFFFFFF.toInt()
+        if (wanted == null) return if (ground == null || dark && ColorUtils.calculateLuminance(under) < 0.12) ink else if (ColorUtils.calculateLuminance(under) > 0.2) 0xFF1B1B21.toInt() else 0xFFFFFFFF.toInt()
         if (!dark) return wanted
         var c: Int = wanted
         val towards = if (ColorUtils.calculateLuminance(under) > 0.3) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
@@ -156,6 +165,15 @@ class GridPainter(private val fonts: GridFonts) {
             canvas.drawRect(box.left, box.top, box.right - v.density * 0.75f, box.bottom - v.density * 0.75f, fill)
             ground(canvas, prepared(v, c, sheet.cell(m.top, m.left), m.top, m.left), v)
         }
+        // What was found is marked below its words, as with a pen.
+        if (hits.isNotEmpty()) for (row in rows) for (column in columns) {
+            val key = Sheet.key(row, column)
+            if (key !in hits) continue
+            val m = joined.firstOrNull { it.has(row, column) } ?: Area(row, column, row, column)
+            box.set(sx(m.left), sy(m.top), sx(m.right + 1), sy(m.bottom + 1))
+            fill.color = if (key == hit) c.hitNow else c.hit
+            canvas.drawRect(box, fill)
+        }
         for (row in rows) {
             val line = sheet.row(row) ?: continue
             val at = line.columns.binarySearch(left).let { if (it < 0) -it - 1 else it }
@@ -195,15 +213,10 @@ class GridPainter(private val fonts: GridFonts) {
             if (m == null || column == m.right) edge(canvas, look.right, c, v, box.right, box.top, box.right, box.bottom)
             if (m == null || row == m.bottom) edge(canvas, look.bottom, c, v, box.left, box.bottom, box.right, box.bottom)
         }
-        if (hits.isNotEmpty() || sheet.notes.isNotEmpty()) for (row in rows) for (column in columns) {
-            val key = Sheet.key(row, column)
-            val m = joined.firstOrNull { it.has(row, column) } ?: Area(row, column, row, column)
-            box.set(sx(m.left), sy(m.top), sx(m.right + 1), sy(m.bottom + 1))
-            if (key in hits) {
-                fill.color = if (key == hit) c.hitNow else c.hit
-                canvas.drawRect(box, fill)
-            }
-            if (key in sheet.notes) {
+        if (sheet.notes.isNotEmpty()) for (row in rows) for (column in columns) {
+            if (Sheet.key(row, column) in sheet.notes) {
+                val m = joined.firstOrNull { it.has(row, column) } ?: Area(row, column, row, column)
+                box.set(sx(m.left), sy(m.top), sx(m.right + 1), sy(m.bottom + 1))
                 val s = 7 * scale
                 shape.rewind()
                 shape.moveTo(box.right - s, box.top)

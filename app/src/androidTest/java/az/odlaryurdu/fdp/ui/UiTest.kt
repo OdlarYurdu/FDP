@@ -1869,6 +1869,7 @@ class UiTest {
         onMain { app.settings.theme = ThemeMode.OLED }
         click(By.res("sheet-tab").hasDescendant(By.text("Nümunələr")))
         until("the first sheet") { model.table!!.tab == 0 }
+        onMain { grid.choice = null; grid.fitScreen() }
         shot("52-dark")
         onMain { app.settings.theme = ThemeMode.SYSTEM }
 
