@@ -58,7 +58,9 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
     private fun draw(route: Route, fill: Ground?, line: Stroke?, isPlain: Boolean = true) = pen.draw(route, if (isPlain) tone(fill) else fill, line?.takeIf { it.width > 0 })
     private fun thin(s: Stroke?) = s?.let { Stroke(tones.ink(it.colour, paper), it.width, it.dash) }
     private fun straight(x1: Float, y1: Float, x2: Float, y2: Float, s: Stroke?) { if (s != null) pen.draw(Route().move(x1, y1).line(x2, y2), null, thin(s)) }
-    private fun ink(l: Letters, on: Int = paper) = l.copy(colour = tones.ink(l.colour ?: Styles.BLACK, on))
+    /** Letters without a colour of their own are white on what is deep. */
+    private fun ink(l: Letters, on: Int = paper) = l.copy(colour = if ((l.colour == null || l.colour == base.colour) && on != paper && isDeep(on)) Styles.WHITE else tones.ink(l.colour ?: Styles.BLACK, on))
+    private fun isDeep(c: Int) = (c ushr 16 and 0xFF) * 0.3 + (c ushr 8 and 0xFF) * 0.59 + (c and 0xFF) * 0.11 < 115
     private fun shown(v: Any?, format: String) = formats.show(v, format).text.trim()
 
     /** Lines no wider than [room], broken between words, and with a hint where something is left out. */

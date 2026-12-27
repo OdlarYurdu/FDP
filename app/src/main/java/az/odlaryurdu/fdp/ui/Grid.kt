@@ -206,7 +206,7 @@ internal class GridHands(private val v: SheetView, private val painter: GridPain
 
     private fun graspAt(at: Offset): Grasp {
         val reach = 18 * v.density
-        fun near(p: Pair<Float, Float>?) = if (p == null || p.first < v.headWidth - 1 || p.second < v.headHeight - 1) Float.MAX_VALUE else hypot(p.first - at.x, p.second - at.y)
+        fun near(p: Pair<Float, Float>?) = if (p == null) Float.MAX_VALUE else hypot(p.first - at.x, p.second - at.y)
         val grip = v.grip()
         if (grip != null && at.y < v.headHeight * 1.3f && abs(at.x - grip) < reach) return Grasp.WIDTH
         val start = near(v.startHandle())

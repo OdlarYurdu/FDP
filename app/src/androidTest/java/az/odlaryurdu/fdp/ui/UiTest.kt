@@ -1815,7 +1815,7 @@ class UiTest {
         return onMain {
             val d = grid.sheet.drawings.first(which)
             val box = d.anchor.box(grid.columns, grid.rows)
-            grid.scrollBy((box.x + box.width / 2).toFloat() * grid.scale - grid.x.toFloat() - 200f, (box.y + box.height / 2).toFloat() * grid.scale - grid.y.toFloat() - 400f)
+            grid.scrollBy(((box.x + box.width / 2 - grid.x) * grid.scale).toFloat() - (corner.width() - grid.headWidth) / 2, ((box.y + box.height / 2 - grid.y) * grid.scale).toFloat() - (corner.height() - grid.headHeight) / 2)
             Point(corner.left + grid.screenX(0).toInt() + (((box.x + box.width / 2) * grid.scale).toInt()), corner.top + grid.screenY(0).toInt() + (((box.y + box.height / 2) * grid.scale).toInt()))
         }
     }

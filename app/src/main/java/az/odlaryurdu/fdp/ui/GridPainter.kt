@@ -613,7 +613,7 @@ class GridPainter(private val fonts: GridFonts, scope: CoroutineScope? = null) {
     /** Two dots to draw what is chosen wider, or a grip for the width of a column. */
     private fun handles(canvas: Canvas, v: SheetView, c: GridColours, width: Float, height: Float) {
         for ((x, y) in listOfNotNull(v.startHandle(), v.endHandle())) {
-            if (x < v.headWidth - 1 || y < v.headHeight - 1 || x > width || y > height) continue
+            if (x > width || y > height) continue
             fill.isAntiAlias = true
             fill.color = c.paper
             canvas.drawCircle(x, y, 8 * v.density, fill)
@@ -654,9 +654,15 @@ class GridPainter(private val fonts: GridFonts, scope: CoroutineScope? = null) {
     }
 }
 
-/** Where the dots are that change what is chosen. None for one that is chosen by its row or column. */
-internal fun SheetView.startHandle(): Pair<Float, Float>? = area?.takeIf { choice?.kind == Choice.Kind.CELLS }?.let { screenX(it.left) to screenY(it.top) }
-internal fun SheetView.endHandle(): Pair<Float, Float>? = area?.takeIf { choice?.kind == Choice.Kind.CELLS }?.let { screenX(it.right) + columns.size(it.right) * scale to screenY(it.bottom) + rows.size(it.bottom) * scale }
+/** Where the dots are that change what is chosen. None for one that is chosen by its row or column, and none below what stands still. */
+internal fun SheetView.startHandle(): Pair<Float, Float>? = handle { dot(it.top, it.left, screenX(it.left), screenY(it.top)) }
+internal fun SheetView.endHandle(): Pair<Float, Float>? = handle { dot(it.bottom, it.right, screenX(it.right) + columns.size(it.right) * scale, screenY(it.bottom) + rows.size(it.bottom) * scale) }
+private fun SheetView.handle(place: (Area) -> Pair<Float, Float>?) = area?.takeIf { choice?.kind == Choice.Kind.CELLS }?.let(place)
+private fun SheetView.dot(row: Int, column: Int, x: Float, y: Float): Pair<Float, Float>? {
+    val left = headWidth + if (column < frozenColumns) 0f else frozenWidth
+    val top = headHeight + if (row < frozenRows) 0f else frozenHeight
+    return if (x < left - 1 || y < top - 1) null else x to y
+}
 
 /** Where the width of the chosen column can be changed. */
 internal fun SheetView.grip(): Float? = area?.takeIf { choice?.kind == Choice.Kind.COLUMNS }?.let { screenX(it.right) + columns.size(it.right) * scale }
