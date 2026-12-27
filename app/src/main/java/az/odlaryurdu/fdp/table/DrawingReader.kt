@@ -7,9 +7,10 @@ import az.odlaryurdu.fdp.table.XmlScanner.Node
  * @param target the path of a part of the file, by the name that the drawing has for it
  * @param chart reads a chart at a path
  * @param picture fetches the bytes at a path
+ * @param words what is written in a shape, when it is not the usual text of a drawing
  * @param control what the sheet says about a button or a box to tick, by the number of its shape
  */
-internal class DrawingReader(theme: List<Int>, private val target: (String) -> String?, private val chart: (String) -> Chart?, private val picture: (String) -> ByteArray?, private val control: (Int) -> Node? = { null }) {
+internal class DrawingReader(theme: List<Int>, private val target: (String) -> String?, private val chart: (String) -> Chart?, private val picture: (String) -> ByteArray?, private val words: (Node) -> Drawing.Content? = { null }, private val control: (Int) -> Node? = { null }) {
     private val inks = Inks(theme)
     private val dark = inks.named("tx1") ?: Styles.BLACK
     /** What could not be understood. */
@@ -29,6 +30,9 @@ internal class DrawingReader(theme: List<Int>, private val target: (String) -> S
         }
         return all
     }
+
+    /** One thing alone that others say the place of. Empty when nothing of it is known. */
+    fun one(thing: Node): List<Drawing.Part> = ArrayList<Drawing.Part>().also { part(thing, Frame.WHOLE, it, 0) }
 
     private fun anchor(a: Node): Anchor? {
         fun px(v: String?) = (v?.toLongOrNull() ?: 0L).coerceIn(-100_000_000L, 1_000_000_000L) / EMU
@@ -59,7 +63,7 @@ internal class DrawingReader(theme: List<Int>, private val target: (String) -> S
 
     private fun part(n: Node, f: Frame, to: MutableList<Drawing.Part>, depth: Int) {
         if (to.size > 500 || depth > 10) return
-        val own = when (n.name) { "graphicFrame" -> n.child("xfrm"); "grpSp" -> n.at("grpSpPr", "xfrm"); else -> n.at("spPr", "xfrm") }
+        val own = when (n.name) { "graphicFrame" -> n.child("xfrm"); "grpSp", "wgp" -> n.at("grpSpPr", "xfrm"); else -> n.at("spPr", "xfrm") }
         fun num(tag: String, key: String) = own?.child(tag)?.get(key)?.real() ?: 0.0
         // The anchor says where the outermost one is; only those in groups have places of their own.
         val inside = f !== Frame.WHOLE && own != null
@@ -73,14 +77,17 @@ internal class DrawingReader(theme: List<Int>, private val target: (String) -> S
         // Things to press or tick are hidden here, so that programs that do not know them leave them out.
         if (name?.flag("hidden") == true) { name.int("id")?.let(control)?.let { control(it, n) }?.let(::add); return }
         when (n.name) {
-            "graphicFrame" -> {
-                val link = n.find("chart")?.get("id")
+            "graphicFrame", "chart" -> {
+                val link = (if (n.name == "chart") n else n.find("chart"))?.get("id")
                 val c = link?.let(target)?.let(chart)
                 if (c != null) add(c) else lost++
             }
             "pic" -> picture(n)?.let(::add) ?: lost++
-            "sp", "cxnSp" -> figure(n)?.let(::add)
-            "grpSp" -> {
+            "sp", "cxnSp", "wsp" -> {
+                figure(n)?.let(::add)
+                words(n)?.let { to += Drawing.Part(it, x, y, w, h, turn) }
+            }
+            "grpSp", "wgp" -> {
                 val cx = num("chExt", "cx").takeIf { it > 0 } ?: num("ext", "cx").takeIf { it > 0 } ?: return
                 val cy = num("chExt", "cy").takeIf { it > 0 } ?: num("ext", "cy").takeIf { it > 0 } ?: return
                 val frame = Frame(x, y, w, h, num("chOff", "x"), num("chOff", "y"), cx, cy)

@@ -14,7 +14,7 @@ interface Book {
 
 enum class Side { USUAL, LEFT, CENTRE, RIGHT }
 enum class Level { TOP, MIDDLE, BOTTOM }
-enum class FontKind { SANS, SERIF, MONO }
+enum class FontKind { SANS, SERIF, MONO, ARIAL, CAMBRIA }
 
 /** @property width 1 for a thin line, 2 and 3 for thicker ones */
 data class Edge(val width: Int, val colour: Int?, val dashed: Boolean = false, val double: Boolean = false)
@@ -44,7 +44,7 @@ data class Look(
     val mark: Mark? = null,
 ) {
     /** The letters that come with the app and are as wide as those that are asked for. */
-    val face get() = when (font) { FontKind.SANS -> "Carlito"; FontKind.SERIF -> "LiberationSerif"; FontKind.MONO -> "LiberationMono" } +
+    val face get() = when (font) { FontKind.SANS -> "Carlito"; FontKind.SERIF -> "LiberationSerif"; FontKind.MONO -> "LiberationMono"; FontKind.ARIAL -> "LiberationSans"; FontKind.CAMBRIA -> "Caladea" } +
         if (bold && italic) "-BoldItalic" else if (bold) "-Bold" else if (italic) "-Italic" else "-Regular"
 
     companion object {

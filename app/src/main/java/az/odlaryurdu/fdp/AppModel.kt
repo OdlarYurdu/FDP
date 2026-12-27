@@ -224,7 +224,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             var made: Uri? = null
             try {
                 // Meanwhile the file is copied.
-                launch { withContext(Dispatchers.IO) { runCatching { officeKind(source, hint) }.getOrNull() }?.let { PageAhead.prepare(getApplication(), it) } }
+                launch { withContext(Dispatchers.IO) { runCatching { officeKind(source, hint) }.getOrNull() }?.takeIf { it }?.let { PageAhead.prepare(getApplication(), it) } }
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
                 if (opened.isNew || isStray(opened.uri)) made = opened.uri
                 val work = opened.workFile
@@ -359,7 +359,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Who reads Word documents or presentations opens the next one sooner. Called when the list of documents has nothing else to do. */
     fun prepareAhead() {
         if (opening || !PageAhead.isWorth(getApplication())) return
-        library.entries.maxByOrNull { it.openedAt }?.let { isSlides(it.title) }?.let { PageAhead.prepare(getApplication(), it) }
+        library.entries.maxByOrNull { it.openedAt }?.let { isSlides(it.title) }?.takeIf { it }?.let { PageAhead.prepare(getApplication(), it) }
     }
 
     /** The document of Word or the presentation of PowerPoint 97 to 2003 in [work] as a DOCX or PPTX, which takes its place. */

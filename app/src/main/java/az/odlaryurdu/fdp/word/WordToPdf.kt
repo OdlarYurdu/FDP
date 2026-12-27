@@ -5,6 +5,7 @@ import android.print.PdfPrint
 import android.os.SystemClock
 import android.print.PrintAttributes
 import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.office.OfficePdf
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.web.OfflinePage
 import com.artifex.mupdf.fitz.PDFDocument
@@ -32,8 +33,10 @@ object WordToPdf {
     private const val MAX_SIDE = 20_000
 
     /** @param preview shows the document as soon as something of it is there; whoever gave it closes it, too */
-    suspend fun convert(context: Context, source: File, target: File, password: String? = null, preview: Preview? = null) =
+    suspend fun convert(context: Context, source: File, target: File, password: String? = null, preview: Preview? = null) {
+        if (password == null && OfficePdf.word(context, source, target)) return
         convert(context, target, preview) { on -> PageAhead.word(context, on).apply { give(source, password) } }
+    }
 
     /** Returns false when a slide could not be drawn and its page is empty. */
     suspend fun convertSlides(context: Context, source: File, target: File, preview: Preview? = null): Boolean {

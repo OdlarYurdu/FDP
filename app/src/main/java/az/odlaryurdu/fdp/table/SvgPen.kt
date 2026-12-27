@@ -59,6 +59,7 @@ class SvgPen(private val out: StringBuilder, private val prefix: String, private
         faces += face
         out.append("<text x=\"${n(x)}\" y=\"${n(y)}\" font-family=\"$face\" font-size=\"${n(letters.size * Pen.PX)}\" fill=\"${rgb(letters.colour ?: Styles.BLACK)}\" xml:space=\"preserve\"")
         if (turn != 0f) out.append(" transform=\"rotate(${n(-turn)} ${n(x)} ${n(y)})\"")
+        if (letters.gap != 0f) out.append(" letter-spacing=\"${n(letters.gap)}\"")
         if (letters.underline) out.append(" text-decoration=\"underline\"")
         out.append('>').append(escape(text)).append("</text>")
     }

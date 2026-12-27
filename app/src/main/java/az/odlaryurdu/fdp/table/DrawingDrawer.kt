@@ -1,8 +1,10 @@
 package az.odlaryurdu.fdp.table
 
 /** Draws all parts into [w] × [h]. Blocking, as pictures are read. */
-fun Drawing.draw(pen: Pen, w: Float, h: Float, formats: NumberFormats, tones: Tones = Tones.PLAIN) {
-    for (p in parts) {
+fun Drawing.draw(pen: Pen, w: Float, h: Float, formats: NumberFormats, tones: Tones = Tones.PLAIN) = parts.draw(pen, w, h, formats, tones)
+
+fun List<Drawing.Part>.draw(pen: Pen, w: Float, h: Float, formats: NumberFormats, tones: Tones = Tones.PLAIN) {
+    for (p in this) {
         val pw = p.width * w
         val ph = p.height * h
         if (pw <= 0 && ph <= 0) continue
@@ -12,6 +14,7 @@ fun Drawing.draw(pen: Pen, w: Float, h: Float, formats: NumberFormats, tones: To
                 is Chart -> ChartDrawer(pen, c, pw, ph, formats, tones).draw()
                 is Figure -> FigureDrawer(pen, c, pw, ph, tones).draw(p.flipX, p.flipY)
                 is Picture -> c.draw(pen, pw, ph, tones)
+                is Drawing.Inlay -> c.draw(pen, pw, ph)
             }
         }
     }

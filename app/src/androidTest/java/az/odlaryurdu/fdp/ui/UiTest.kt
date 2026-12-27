@@ -80,7 +80,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
@@ -1720,14 +1722,26 @@ class UiTest {
     /** The first slide or page is there long before all of them are, and one can go back meanwhile. */
     @Test fun showsDocumentsWhileTheyAreBeingMade() {
         File(target.cacheDir, "word").listFiles()?.forEach { it.delete() }
-        fun begin(file: String, title: String, type: String): Long {
-            val uri = store(demoFile(file), title, type)
+        fun begin(file: File, title: String, type: String): Long {
+            val uri = store(file, title, type)
             val from = SystemClock.uptimeMillis()
             start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             until("the first page of $title", SLOW) { app.preview?.page != null }
             return SystemClock.uptimeMillis() - from
         }
-        for ((file, title, type) in listOf(Triple("teqdimat.pptx", "Erkən.pptx", SLIDES_TYPES.getValue("pptx")), Triple("hesabat.docx", "Erkən.docx", DOCX_TYPE))) {
+        // Only a document with something unusual in it takes the longer way.
+        val changed = File(target.cacheDir, "changed.docx")
+        ZipFile(demoFile("hesabat.docx")).use { from ->
+            ZipOutputStream(changed.outputStream()).use { to ->
+                for (e in from.entries()) {
+                    var bytes = from.getInputStream(e).readBytes()
+                    if (e.name == "word/document.xml") bytes = bytes.decodeToString().replaceFirst("<w:body>", """<w:body><w:p><w:ins w:id="901" w:author="A"><w:r><w:t>Yeni</w:t></w:r></w:ins></w:p>""").encodeToByteArray()
+                    to.putNextEntry(ZipEntry(e.name))
+                    to.write(bytes)
+                }
+            }
+        }
+        for ((file, title, type) in listOf(Triple(demoFile("teqdimat.pptx"), "Erkən.pptx", SLIDES_TYPES.getValue("pptx")), Triple(changed, "Erkən.docx", DOCX_TYPE))) {
             val seen = begin(file, title, type)
             shot("55-early-${title.substringAfter('.')}")
             until("document", SLOW) { app.preview == null && app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.title == title } == true }
@@ -1735,7 +1749,7 @@ class UiTest {
             assertTrue(onMain { !app.opening && model.currentPage == 0 })
             onMain { app.closeReader() }
         }
-        begin("teqdimat.pptx", "Geri.pptx", SLIDES_TYPES.getValue("pptx"))
+        begin(demoFile("teqdimat.pptx"), "Geri.pptx", SLIDES_TYPES.getValue("pptx"))
         onMain { app.preview?.cancel?.invoke() }
         until("home") { !app.opening && app.preview == null }
         assertTrue(onMain { app.told.isEmpty() && app.reader?.title != "Geri.pptx" })

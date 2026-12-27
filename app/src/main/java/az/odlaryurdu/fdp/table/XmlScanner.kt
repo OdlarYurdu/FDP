@@ -12,8 +12,9 @@ internal fun String.realFloat(): Float? = toFloatOrNull()?.takeIf { it.isFinite(
 /**
  * Goes through XML piece by piece. It knows no entities but the five of the language itself, so there is nothing a file could
  * have expanded or fetched. Names come without their prefixes.
+ * @param knows whether the newer way to write something, by its name, is one that the reader understands
  */
-internal class XmlScanner(input: InputStream) : AutoCloseable {
+internal class XmlScanner(input: InputStream, private val knows: (String) -> Boolean = { it.startsWith("cx") }) : AutoCloseable {
     enum class Piece { START, END, TEXT, NOTHING }
 
     private val reader = PushbackInputStream(input, 2).let { i ->
@@ -251,7 +252,7 @@ internal class XmlScanner(input: InputStream) : AutoCloseable {
             while (true) when (next()) {
                 Piece.START -> node().let { n ->
                     // Of what is written twice, the newer way is only read where it is known.
-                    val real = if (n.name != "AlternateContent") listOf(n) else (n.children.firstOrNull { it.name == "Choice" && it["Requires"].orEmpty().startsWith("cx") } ?: n.child("Fallback")?.takeIf { it.children.isNotEmpty() } ?: n.child("Choice"))?.children.orEmpty()
+                    val real = if (n.name != "AlternateContent") listOf(n) else (n.children.firstOrNull { it.name == "Choice" && knows(it["Requires"].orEmpty()) } ?: n.child("Fallback")?.takeIf { it.children.isNotEmpty() } ?: n.child("Choice"))?.children.orEmpty()
                     if (real.isNotEmpty()) (children ?: ArrayList<Node>().also { children = it }) += real
                 }
                 Piece.TEXT -> words += text

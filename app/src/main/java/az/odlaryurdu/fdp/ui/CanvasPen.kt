@@ -23,11 +23,13 @@ import kotlin.math.max
 /**
  * Draws on the screen.
  * @param detail pixels of the screen for one of the drawing: pictures are not read larger than that
+ * @param plain whether letters stand beside each other as Word and PowerPoint put them, which move no pairs together
+ * @param pictures reads a picture that is drawn so wide and so high
  */
-class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, private val detail: Float) : Pen {
+class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, private val detail: Float, plain: Boolean = false, private val pictures: (ByteArray, Int, Int) -> Bitmap? = ::read) : Pen {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
-    private val letters = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
+    private val letters = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply { if (plain) fontFeatureSettings = "'kern' 0, 'liga' 0" }
     private val path = Path()
     /** What the pictures that were drawn take, in bytes. */
     var weight = 0L
@@ -70,6 +72,7 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
         letters.typeface = fonts.of(Look(bold = l.bold, italic = l.italic, font = l.font))
         letters.textSize = l.size * Pen.PX
         letters.isUnderlineText = l.underline
+        letters.letterSpacing = l.gap / letters.textSize
         letters.color = l.colour ?: Styles.BLACK
     }
 
@@ -85,7 +88,7 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
     }
 
     override fun picture(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): Boolean {
-        val bitmap = read(bytes, ((right - left) * detail).toInt(), ((bottom - top) * detail).toInt()) ?: return false
+        val bitmap = pictures(bytes, ((right - left) * detail).toInt(), ((bottom - top) * detail).toInt()) ?: return false
         weight += bitmap.allocationByteCount
         canvas.drawBitmap(bitmap, null, RectF(left, top, right, bottom), SMOOTH)
         return true
@@ -112,7 +115,7 @@ class CanvasPen(private val canvas: Canvas, private val fonts: GridFonts, privat
         private const val MOST_SIDE = 3000
 
         /** The picture, not much larger than [wide] × [high], or null when it is of a kind that Android does not know. */
-        private fun read(bytes: ByteArray, wide: Int, high: Int): Bitmap? = try {
+        fun read(bytes: ByteArray, wide: Int, high: Int): Bitmap? = try {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
             if (o.outWidth <= 0 || o.outHeight <= 0) null else {

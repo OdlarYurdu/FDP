@@ -114,30 +114,6 @@ class PageEditor internal constructor(private val session: PdfSession) {
         }
     }
 
-    /** Adds the table of [contents] of the [count] pages that are new at [at], in front of what comes after them. */
-    private fun addContents(pdf: PDFDocument, contents: List<OutlineNode>, at: Int, count: Int) {
-        if (contents.isEmpty()) return
-        val all = pdf.outlineIterator()
-        try {
-            var item = all.item()
-            while (item != null) {
-                val page = item.uri?.let(pdf::resolveLink)?.let(pdf::pageNumberFromLocation) ?: -1
-                if (page >= at + count) break
-                all.next()
-                item = all.item()
-            }
-            var depth = 0
-            for (node in contents.take(MOST_CONTENTS)) {
-                // Into the entry before this one, or out of as many as have come to their end.
-                if (node.depth > depth) { all.prev(); all.down(); depth++ }
-                while (node.depth < depth) { all.up(); all.next(); depth-- }
-                all.insert(node.title, if (node.page < 0) null else pdf.formatLinkURI(LinkDestination.XYZ(0, at + node.page, 0f, node.y ?: 0f)), false)
-            }
-        } finally {
-            all.destroy()
-        }
-    }
-
     /** Adds recognised words as invisible text, which makes a scan searchable and selectable. */
     fun addTextLayer(layers: Map<Int, List<OcrWord>>) {
         val path = session.fonts.fontPath(FontFamily.SANS, bold = false, italic = false, office = false)
@@ -173,7 +149,6 @@ class PageEditor internal constructor(private val session: PdfSession) {
         private const val A4_SHORT = 595f
         private const val A4_LONG = 842f
         /** More entries than anybody reads would only take long. */
-        private const val MOST_CONTENTS = 5000
 
         private fun open(file: File, password: String?, fonts: FontProvider) = PdfSession.open(file, password, fonts)
 
@@ -187,5 +162,31 @@ class PageEditor internal constructor(private val session: PdfSession) {
                 pdf.destroy()
             }
         }
+    }
+}
+
+private const val MOST_CONTENTS = 5000
+
+/** Adds the table of [contents] of the [count] pages that are new at [at], in front of what comes after them. */
+internal fun addContents(pdf: PDFDocument, contents: List<OutlineNode>, at: Int, count: Int) {
+    if (contents.isEmpty()) return
+    val all = pdf.outlineIterator()
+    try {
+        var item = all.item()
+        while (item != null) {
+            val page = item.uri?.let(pdf::resolveLink)?.let(pdf::pageNumberFromLocation) ?: -1
+            if (page >= at + count) break
+            all.next()
+            item = all.item()
+        }
+        var depth = 0
+        for (node in contents.take(MOST_CONTENTS)) {
+            // Into the entry before this one, or out of as many as have come to their end.
+            if (node.depth > depth) { all.prev(); all.down(); depth++ }
+            while (node.depth < depth) { all.up(); all.next(); depth-- }
+            all.insert(node.title, if (node.page < 0) null else pdf.formatLinkURI(LinkDestination.XYZ(0, at + node.page, 0f, node.y ?: 0f)), false)
+        }
+    } finally {
+        all.destroy()
     }
 }

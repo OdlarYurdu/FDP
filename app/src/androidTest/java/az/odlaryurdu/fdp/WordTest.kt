@@ -1,12 +1,18 @@
 package az.odlaryurdu.fdp
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.view.View
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import az.odlaryurdu.fdp.data.BundledFonts
+import az.odlaryurdu.fdp.engine.LinkTarget
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.WordExport
+import az.odlaryurdu.fdp.office.OfficePdf
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.web.OfflinePage
 import az.odlaryurdu.fdp.word.SlidesPage
@@ -14,20 +20,7 @@ import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordPage
 import az.odlaryurdu.fdp.word.WordPasswordException
 import az.odlaryurdu.fdp.word.WordToPdf
-import kotlin.concurrent.thread
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -41,6 +34,21 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
+import kotlin.system.measureTimeMillis
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class WordTest {
@@ -58,7 +66,9 @@ class WordTest {
     @Test fun showsAWordDocumentAsPages() {
         println("web view " + WebView.getCurrentWebViewPackage()?.versionName)
         val pdf = File(context.cacheDir, "hesabat.pdf")
-        runBlocking { WordToPdf.convert(context, asset("hesabat.docx"), pdf) }
+        val docx = asset("hesabat.docx")
+        val times = List(3) { measureTimeMillis { assertTrue(runBlocking { OfficePdf.word(context, docx, pdf) }) } }
+        println("Word document in $times ms, ${pdf.length()} bytes")
         inPdf(pdf) {
             assertEquals(3, pageSizes().size)
             assertEquals(595f, pageSizes()[0].width, 1.5f)
@@ -66,6 +76,47 @@ class WordTest {
             val text = plainText(0)
             for (word in listOf("Uçuş idarəetmə sistemləri", "Giroskop", "Sensor 8", "işarələnmiş")) assertTrue("$word is missing in $text", word in text)
         }
+    }
+
+    /** Photos stay as they are, however many files the pages are written in, and links and headings lead to their places. */
+    @Test fun keepsPhotosLinksAndHeadings() {
+        val photo = ByteArrayOutputStream().also { out ->
+            Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF20A040.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }.toByteArray()
+        // Large pictures of another kind make the app write in parts.
+        val chart = ByteArrayOutputStream().also { out ->
+            Bitmap.createBitmap(2800, 2800, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2040C0.toInt()) }.compress(Bitmap.CompressFormat.PNG, 90, out)
+        }.toByteArray()
+        val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        fun picture(id: String) = """<w:p><w:r><w:drawing><wp:inline><wp:extent cx="4572000" cy="4572000"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="$id"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4572000" cy="4572000"/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"""
+        val end = """<w:p><w:pPr><w:pageBreakBefore/><w:outlineLvl w:val="0"/></w:pPr>"""
+        val body = """<w:p><w:hyperlink w:anchor="son"><w:r><w:t>Sona</w:t></w:r></w:hyperlink></w:p>""" + picture("photo") + List(3) { """$end<w:r><w:t>Fəsil ${it + 1}</w:t></w:r></w:p>""" + picture("chart$it") }.joinToString("") +
+            """$end<w:bookmarkStart w:id="1" w:name="son"/><w:r><w:t>Əlavə</w:t></w:r></w:p>""" + picture("photo")
+        val docx = File(context.cacheDir, "photos.docx")
+        ZipOutputStream(docx.outputStream()).use { zip ->
+            fun add(name: String, bytes: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry() }
+            add("_rels/.rels", """<Relationships><Relationship Id="a" Type="$rel/officeDocument" Target="word/document.xml"/></Relationships>""".toByteArray())
+            add("word/_rels/document.xml.rels", ("<Relationships>" + (List(3) { "chart$it" to "c$it.png" } + ("photo" to "p.jpg")).joinToString("") { (id, f) -> """<Relationship Id="$id" Type="$rel/image" Target="media/$f"/>""" } + "</Relationships>").toByteArray())
+            add("word/document.xml", ("""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="$rel" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>$body<w:sectPr/></w:body></w:document>""").toByteArray())
+            add("word/media/p.jpg", photo)
+            repeat(3) { add("word/media/c$it.png", chart) }
+        }
+        val pdf = File(context.cacheDir, "photos.pdf")
+        assertTrue(runBlocking { OfficePdf.word(context, docx, pdf) })
+        inPdf(pdf) {
+            assertEquals(5, pageSizes().size)
+            assertEquals(listOf("Fəsil 1" to 1, "Fəsil 2" to 2, "Fəsil 3" to 3, "Əlavə" to 4), outline().map { it.title to it.page })
+            assertEquals(listOf(4), links(0).map { (it.target as LinkTarget.Internal).page })
+            assertTrue("Əlavə" in plainText(4))
+        }
+        PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { all ->
+            for (i in 0 until all.pageCount) all.openPage(i).use { page ->
+                val seen = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888).also { page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+                val colour = seen.getPixel(page.width / 2, 300)
+                assertTrue("Page $i has ${Integer.toHexString(colour)}", if (i == 0 || i == 4) Color.green(colour) > 140 && Color.blue(colour) < 90 else Color.blue(colour) > 170 && Color.green(colour) < 90)
+            }
+        }
+        assertFalse(File(pdf.path + ".0").exists())
     }
 
     @Test fun asksForThePasswordOfAWordDocument() {

@@ -44,6 +44,9 @@ class Drawing(val anchor: Anchor, val parts: List<Part>, val name: String = "") 
 
     sealed interface Content
 
+    /** Something that others know how to draw. */
+    class Inlay(val draw: (Pen, w: Float, h: Float) -> Unit) : Content
+
     val chart: Chart? get() = parts.singleOrNull()?.content as? Chart
     /** Whether there is more to see when it is looked at alone. */
     val opens = parts.any { it.content !is Figure }
@@ -85,8 +88,9 @@ class Stroke(val colour: Int, val width: Float = 1f, val dash: FloatArray? = nul
     }
 }
 
-/** Letters of a drawing. The size is in points. */
-data class Letters(val size: Float = 10f, val bold: Boolean = false, val italic: Boolean = false, val colour: Int? = null, val font: FontKind = FontKind.SANS, val underline: Boolean = false)
+/** Letters of a drawing. The size is in points.
+ *  @property gap pixels that are added after each letter */
+data class Letters(val size: Float = 10f, val bold: Boolean = false, val italic: Boolean = false, val colour: Int? = null, val font: FontKind = FontKind.SANS, val underline: Boolean = false, val gap: Float = 0f)
 
 /** Lines of words, each made of pieces of one look. */
 class Lines(val lines: List<Line>) {
