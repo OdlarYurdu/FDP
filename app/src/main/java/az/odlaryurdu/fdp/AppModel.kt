@@ -67,6 +67,8 @@ import az.odlaryurdu.fdp.ui.forgetPictures
 import az.odlaryurdu.fdp.ui.forgetThumbnails
 import az.odlaryurdu.fdp.word.OpenEditor
 import az.odlaryurdu.fdp.word.OLD_SLIDES
+import az.odlaryurdu.fdp.word.PageAhead
+import az.odlaryurdu.fdp.word.Preview
 import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.SlidesModel
 import az.odlaryurdu.fdp.word.WordFile
@@ -74,6 +76,7 @@ import az.odlaryurdu.fdp.word.WordModel
 import az.odlaryurdu.fdp.word.WordToPdf
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -136,6 +139,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     private val editor: OpenEditor? get() = word ?: slides
     var opening by mutableStateOf(false)
+        private set
+    /** The document that is being opened, while its pages are still being made. */
+    var preview by mutableStateOf<Preview?>(null)
         private set
     private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
     /** What was found is being opened: the next one has to wait, or it would come between. */
@@ -214,9 +220,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         opening = true
-        scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             var made: Uri? = null
             try {
+                // Meanwhile the file is copied.
+                launch { withContext(Dispatchers.IO) { runCatching { officeKind(source, hint) }.getOrNull() }?.let { PageAhead.prepare(getApplication(), it) } }
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
                 if (opened.isNew || isStray(opened.uri)) made = opened.uri
                 val work = opened.workFile
@@ -250,7 +258,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         try {
                             withContext(Dispatchers.IO) { WordFile.check(office); if (!isSlides) WordFile.useUsualNames(office) }
                             if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
-                                val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), office, pdf) else { WordToPdf.convert(getApplication(), office, pdf); true }
+                                // Where one has read before comes with the finished pages.
+                                if (editor == null && library[opened.uri.toString()]?.let { it.page > 0 || it.fraction > 0 } != true) preview = Preview(opened.title, settings.colorMode.isDark) { opener?.cancel() }
+                                val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), office, pdf, preview) else { WordToPdf.convert(getApplication(), office, pdf, preview = preview); true }
                                 // Next time a slide that is missing now may be drawn.
                                 if (whole) withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
                             }
@@ -259,7 +269,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             pdf.delete()
                             throw e
                         }
-                        if (later()) { office.delete(); pdf.delete() } else show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
+                        if (later()) { office.delete(); pdf.delete() } else {
+                            preview?.place()?.let { (page, part) -> library.update(opened.uri.toString(), opened.title) { it.copy(page = page, fraction = part) } }
+                            show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
+                            reader?.let { new ->
+                                withTimeoutOrNull(3000) { snapshotFlow { new.phase }.first { it != ReaderModel.Phase.Loading } }
+                                // Until its first page is drawn as well.
+                                if (preview?.page != null) delay(250)
+                            }
+                        }
                     }
                     book != null -> if (!later()) {
                         val source = ReaderModel.TableSource(book, gridFonts, getApplication<Application>().resources.displayMetrics.density) { pdf -> printBook(book, opened.uri, work, pdf) }
@@ -294,6 +312,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     }
                     else -> if (!later()) show(opened.uri, opened.title, work, unsaved = false)
                 }
+            } catch (e: CancellationException) {
+                made?.takeIf(::isStray)?.let(files::forget)
+                throw e
             } catch (e: Throwable) {
                 // A document that is too large for the memory is one that cannot be opened.
                 if (e !is Exception && e !is OutOfMemoryError) throw e
@@ -310,10 +331,35 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // A copy of what cannot be opened is nowhere to be seen, so nobody could delete it.
                 made?.takeIf(::isStray)?.let(files::forget)
             } finally {
+                preview?.close()
+                preview = null
                 opening = false
+                if (!PageAhead.isWorth(getApplication())) PageAhead.forget()
                 next?.let { next = null; if (it != source) open(it) }
             }
         }
+        opener = job
+        job.start()
+    }
+
+    private var opener: Job? = null
+
+    /** Whether [source] seems to be a presentation, or a Word document, whose pages have yet to be made. Null for all else. Blocking. */
+    private fun officeKind(source: Uri, hint: String?): Boolean? {
+        if (files.hasLaidOut(source)) return null
+        return isSlides(hint ?: library[source.toString()]?.title ?: files.displayName(source))
+    }
+
+    private fun isSlides(name: String): Boolean? = when (Names.extension(name)) {
+        in SLIDES_TYPES, in OLD_SLIDES -> true
+        "docx", "docm", "dotx", "dotm", "doc" -> false
+        else -> null
+    }
+
+    /** Who reads Word documents or presentations opens the next one sooner. Called when the list of documents has nothing else to do. */
+    fun prepareAhead() {
+        if (opening || !PageAhead.isWorth(getApplication())) return
+        library.entries.maxByOrNull { it.openedAt }?.let { isSlides(it.title) }?.let { PageAhead.prepare(getApplication(), it) }
     }
 
     /** The document of Word or the presentation of PowerPoint 97 to 2003 in [work] as a DOCX or PPTX, which takes its place. */
@@ -904,14 +950,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Android needs memory. What FDP can make again goes, so that the app itself need not be ended. */
     fun spareMemory() {
+        PageAhead.forget()
         readers.forEach { it.renderer.spare() }
         forgetThumbnails()
         forgetPictures()
         scope.launch(Engine.dispatcher) { PdfSession.spareMemory() }
     }
 
+    private var away: Job? = null
+
+    fun onForeground() {
+        away?.cancel()
+        away = null
+    }
+
     /** Called when the app leaves the screen; from then on the system may end it at any time. */
     fun onBackground() {
+        // Choosing a document in another app takes a moment, too.
+        away?.cancel()
+        away = scope.launch { delay(60_000); PageAhead.forget() }
         scope.launch(NonCancellable) { storeUnsaved() }
     }
 

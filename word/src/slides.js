@@ -4,6 +4,7 @@ import './signs.js';
 import { soft, tidy } from './charts.js';
 import { drawing } from './drawings.js';
 import { Editing } from './slidesedit.js';
+import { darken, fit, place as placeOf } from './preview.js';
 import { buildPresentation, parseZip, renderSlide, RECOMMENDED_ZIP_LIMITS } from '@aiden0z/pptx-renderer';
 
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
@@ -145,6 +146,7 @@ async function open(editing) {
       post('ready', slides.length);
       return edit.show(Math.min(editing.at ?? 0, slides.length - 1));
     }
+    fit(width);
     for (const [i, slide] of slides.entries()) {
       const sheet = leaf(i);
       place.append(sheet);
@@ -182,7 +184,7 @@ const LIMITS = { ...RECOMMENDED_ZIP_LIMITS, maxEntries: 20000, maxEntryUncompres
 
 let edit = null;
 window.fdp = {
-  open, show: (index) => edit?.show(index), write: (id, text) => edit?.write(id, text), step: (by) => edit?.step(by), leave: () => edit?.choose(null),
+  open, darken, place: () => placeOf('.slide'), show: (index) => edit?.show(index), write: (id, text) => edit?.write(id, text), step: (by) => edit?.step(by), leave: () => edit?.choose(null),
   undo: () => edit?.undo(), redo: () => edit?.redo(), parts: () => edit?.parts() ?? null,
 };
 post('loaded');

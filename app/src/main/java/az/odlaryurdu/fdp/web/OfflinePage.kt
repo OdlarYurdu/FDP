@@ -30,7 +30,7 @@ import java.io.InputStream
 abstract class OfflinePage(
     context: Context,
     /** Called on the main thread. */
-    private val on: (event: String, value: Any?) -> Unit,
+    internal var on: (event: String, value: Any?) -> Unit,
 ) : WebView(context) {
 
     private val main = Handler(Looper.getMainLooper())
@@ -65,6 +65,28 @@ abstract class OfflinePage(
 
     /** The script of the page is ready to be called. */
     protected abstract fun start()
+
+    /** Whether the page has something to show. One that is made ahead gets that later and says so with [begin]. */
+    protected open val hasWork get() = true
+
+    protected fun begin() {
+        if (loaded) start()
+    }
+
+    /** The page shows whole sheets of paper, which the phone makes as small as it must. */
+    protected fun showSheets() {
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+    }
+
+    /** Lets fingers move the page and make it larger, and nothing else. */
+    fun beLookedAt() {
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+        isHapticFeedbackEnabled = false
+        setOnLongClickListener { true }
+    }
 
     /** Type and contents of a file of the page, or null when it has none by that name. Not called on the main thread. */
     protected abstract fun file(path: String): Pair<String, InputStream>?
@@ -106,7 +128,7 @@ abstract class OfflinePage(
                 if (closed) return@post
                 if (event == "loaded") {
                     loaded = true
-                    start()
+                    if (hasWork) start()
                 } else on.invoke(event, v)
             }
         }

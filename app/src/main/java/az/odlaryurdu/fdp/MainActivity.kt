@@ -46,6 +46,7 @@ import az.odlaryurdu.fdp.ui.BAR_HEIGHT
 import az.odlaryurdu.fdp.ui.FdpTheme
 import az.odlaryurdu.fdp.ui.HomeScreen
 import az.odlaryurdu.fdp.ui.PicturesScreen
+import az.odlaryurdu.fdp.ui.PreviewScreen
 import az.odlaryurdu.fdp.ui.ReaderScreen
 import az.odlaryurdu.fdp.ui.ScanScreen
 import az.odlaryurdu.fdp.ui.SettingsScreen
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         // Started with a document, FDP shows that at once and not its list first, unless it takes too long.
         val patience = SystemClock.uptimeMillis() + 900
-        splash.setKeepOnScreenCondition { (app.opening || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
+        splash.setKeepOnScreenCondition { (app.opening && app.preview?.page == null || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
         setContent {
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
                             Screen.PICTURES -> PicturesScreen(app)
                             Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }
                         }
+                        app.preview?.let { p -> p.page?.let { PreviewScreen(app, p, it) } }
                         if (app.recovered != null) RecoveryDialog(app) else UpdateDialog(app.updates)
                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = BAR_HEIGHT + 8.dp))
                     }
@@ -158,6 +160,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.updates.inFront = true
+        app.onForeground()
         // What was given up in the background is needed again.
         app.reader?.renderer?.refresh()
     }

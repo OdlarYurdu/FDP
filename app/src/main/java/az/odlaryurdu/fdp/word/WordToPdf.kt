@@ -4,7 +4,6 @@ import android.content.Context
 import android.print.PdfPrint
 import android.os.SystemClock
 import android.print.PrintAttributes
-import android.view.View
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.web.OfflinePage
@@ -32,24 +31,30 @@ object WordToPdf {
     private const val PX_PER_INCH = 96f
     private const val MAX_SIDE = 20_000
 
-    suspend fun convert(context: Context, source: File, target: File, password: String? = null) =
-        convert(context, target) { on -> WordPage(context, source, printing = true, author = "", password = password, on = on) }
+    /** @param preview shows the document as soon as something of it is there; whoever gave it closes it, too */
+    suspend fun convert(context: Context, source: File, target: File, password: String? = null, preview: Preview? = null) =
+        convert(context, target, preview) { on -> PageAhead.word(context, on).apply { give(source, password) } }
 
     /** Returns false when a slide could not be drawn and its page is empty. */
-    suspend fun convertSlides(context: Context, source: File, target: File): Boolean {
+    suspend fun convertSlides(context: Context, source: File, target: File, preview: Preview? = null): Boolean {
         var whole = true
-        convert(context, target) { on -> SlidesPage(context, source) { event, value -> if (event == "blank") whole = false else on(event, value) } }
+        convert(context, target, preview) { on ->
+            PageAhead.slides(context) { event, value -> if (event == "blank") whole = false else on(event, value) }.apply { give(source) }
+        }
         return whole
     }
 
-    private suspend fun convert(context: Context, target: File, open: (on: (String, Any?) -> Unit) -> OfflinePage) = withContext(Dispatchers.Main) {
+    private suspend fun convert(context: Context, target: File, preview: Preview?, open: (on: (String, Any?) -> Unit) -> OfflinePage) = withContext(Dispatchers.Main) {
         val sizes = CompletableDeferred<List<Pair<Int, Int>>>()
         val began = SystemClock.elapsedRealtime()
         var heard = began
+        var shown: OfflinePage? = null
         val page = open { event, value ->
             // A document full of faults must not keep it waiting with them.
             if (event != "problem") heard = SystemClock.elapsedRealtime()
             when (event) {
+                // The first slide is drawn, or the text has its pages.
+                "slide", "pages" -> shown?.let { preview?.show(it) }
                 "print" -> try {
                     val all = value as JSONArray
                     val list = List(all.length()) { all.getJSONArray(it).let { p -> p.getInt(0) to p.getInt(1) } }
@@ -64,10 +69,8 @@ object WordToPdf {
                 "gone" -> sizes.completeExceptionally(IOException(context.getString(R.string.too_heavy)))
             }
         }
+        shown = page
         try {
-            // It is never shown, but without a size it would lay nothing out.
-            page.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY))
-            page.layout(0, 0, 1200, 1600)
             // A long document takes longer, but every page and slide of it is told.
             fun goesOn() = SystemClock.elapsedRealtime().let { it - heard < TIMEOUT && it - began < LONGEST }
             while (!sizes.isCompleted && goesOn()) withTimeoutOrNull(STEP) { sizes.join() }
@@ -78,7 +81,7 @@ object WordToPdf {
         } catch (e: TimeoutCancellationException) {
             throw IOException(context.getString(R.string.too_heavy), e)
         } finally {
-            page.close()
+            if (preview?.page !== page) page.close()
         }
     }
 

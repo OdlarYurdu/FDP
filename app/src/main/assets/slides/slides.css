@@ -19,3 +19,11 @@ img, image { image-orientation: none; }
 .editing .slide { box-shadow: 0 2px 14px #0005; }
 .editing [data-text] { outline: 1.5px dashed #7c6cf0cc; outline-offset: -1px; }
 .editing [data-text=chosen] { outline: 3px solid #6c5ce7; }
+
+/* The page is seen while it is being written, see preview.js. */
+@media screen {
+  .dark { filter: invert(1) hue-rotate(180deg); }
+  .dark img, .dark image, .dark canvas { filter: invert(1) hue-rotate(180deg); }
+  html:not(.editing), html:not(.editing) body { background: transparent; }
+  html:not(.editing) .slide { background: white; margin-bottom: 12px; }
+}

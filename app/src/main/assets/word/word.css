@@ -36,3 +36,9 @@ html, body { margin: 0; background: transparent; -webkit-tap-highlight-color: tr
   .superdoc__layers, .superdoc__document, .superdoc__sub-document, .super-editor-container, .super-editor, .editor-element { width: 100% !important; }
   .presentation-editor__viewport { margin-inline: auto; }
 }
+
+/* The page is seen while it is being written, see preview.js. */
+@media screen {
+  .dark { filter: invert(1) hue-rotate(180deg); }
+  .dark img, .dark image, .dark canvas { filter: invert(1) hue-rotate(180deg); }
+}

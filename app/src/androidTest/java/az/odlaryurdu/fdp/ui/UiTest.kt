@@ -1717,6 +1717,30 @@ class UiTest {
         }
     }
 
+    /** The first slide or page is there long before all of them are, and one can go back meanwhile. */
+    @Test fun showsDocumentsWhileTheyAreBeingMade() {
+        File(target.cacheDir, "word").listFiles()?.forEach { it.delete() }
+        fun begin(file: String, title: String, type: String): Long {
+            val uri = store(demoFile(file), title, type)
+            val from = SystemClock.uptimeMillis()
+            start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            until("the first page of $title", SLOW) { app.preview?.page != null }
+            return SystemClock.uptimeMillis() - from
+        }
+        for ((file, title, type) in listOf(Triple("teqdimat.pptx", "Erkən.pptx", SLIDES_TYPES.getValue("pptx")), Triple("hesabat.docx", "Erkən.docx", DOCX_TYPE))) {
+            val seen = begin(file, title, type)
+            shot("55-early-${title.substringAfter('.')}")
+            until("document", SLOW) { app.preview == null && app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.title == title } == true }
+            Log.i("FDP", "Seen early: $title $seen ms, ready before ${SystemClock.uptimeMillis()}")
+            assertTrue(onMain { !app.opening && model.currentPage == 0 })
+            onMain { app.closeReader() }
+        }
+        begin("teqdimat.pptx", "Geri.pptx", SLIDES_TYPES.getValue("pptx"))
+        onMain { app.preview?.cancel?.invoke() }
+        until("home") { !app.opening && app.preview == null }
+        assertTrue(onMain { app.told.isEmpty() && app.reader?.title != "Geri.pptx" })
+    }
+
     /** A presentation is read like any other document, under its own name. */
     @Test fun readsPresentations() {
         val kept = File(target.cacheDir, "word")

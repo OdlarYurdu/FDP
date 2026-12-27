@@ -15,10 +15,10 @@ import java.io.InputStream
 @SuppressLint("ViewConstructor")
 class WordPage(
     context: Context,
-    private val document: File,
+    @Volatile private var document: File?,
     printing: Boolean,
     author: String,
-    private val password: String? = null,
+    private var password: String? = null,
     on: (event: String, value: Any?) -> Unit,
 ) : OfflinePage(context, on) {
 
@@ -33,22 +33,36 @@ class WordPage(
 
     init {
         isVerticalScrollBarEnabled = !printing
+        if (printing) showSheets()
         loadUrl(ORIGIN + "index.html?" + (if (printing) "print=1&" else "") + "author=" + Uri.encode(author))
+    }
+
+    override val hasWork get() = document != null
+
+    /** For a page that was made without one. */
+    fun give(file: File, password: String?) {
+        document = file
+        this.password = password
+        begin()
     }
 
     override fun start() = call("open", password)
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? = super.onCreateInputConnection(outAttrs)?.let(::DeletingConnection)
 
-    override fun file(path: String): Pair<String, InputStream>? = when {
-        path == "document.docx" -> typeOf(path) to document.inputStream()
-        path == "has-math" -> "text/plain" to (if (WordFile.hasEquations(document)) "1" else "0").byteInputStream()
-        path == "drawings" -> "text/plain" to WordFile.drawings(document).also { drawings = it }.joinToString("\n").byteInputStream()
-        path.startsWith("drawing/") -> drawings?.getOrNull(path.substring(8).toIntOrNull() ?: -1)?.let { "application/octet-stream" to WordFile.drawing(document, it).inputStream() }
+    override fun file(path: String): Pair<String, InputStream>? = document?.let { ofDocument(path, it) } ?: when {
         path.startsWith("fonts/") -> typeOf(path) to context.assets.open(path)
         // Shared with the formula editor.
         path == "math.js" -> typeOf(path) to context.assets.open("formula/$path")
         path.endsWith(".html") || path.endsWith(".js") || path.endsWith(".css") -> typeOf(path) to context.assets.open("word/$path")
+        else -> null
+    }
+
+    private fun ofDocument(path: String, document: File): Pair<String, InputStream>? = when {
+        path == "document.docx" -> typeOf(path) to document.inputStream()
+        path == "has-math" -> "text/plain" to (if (WordFile.hasEquations(document)) "1" else "0").byteInputStream()
+        path == "drawings" -> "text/plain" to WordFile.drawings(document).also { drawings = it }.joinToString("\n").byteInputStream()
+        path.startsWith("drawing/") -> drawings?.getOrNull(path.substring(8).toIntOrNull() ?: -1)?.let { "application/octet-stream" to WordFile.drawing(document, it).inputStream() }
         else -> null
     }
 

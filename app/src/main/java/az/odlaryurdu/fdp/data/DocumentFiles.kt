@@ -377,6 +377,9 @@ class DocumentFiles(private val context: Context, private val recovery: Recovery
         return File(laidOutDir, "${short(uri.toString())}-${hex(digest.digest())}-${BuildConfig.VERSION_CODE}.pdf")
     }
 
+    /** Whether the pages of this document were kept, though it may have changed since. Blocking. */
+    fun hasLaidOut(uri: Uri): Boolean = short(uri.toString()).let { id -> laidOutDir.list()?.any { it.startsWith("$id-") && it.endsWith("-${BuildConfig.VERSION_CODE}.pdf") } == true }
+
     /** Puts what was kept in [place] into [pdf]. False when there is nothing: Android clears caches whenever it likes. Blocking. */
     fun takeLaidOut(place: File, pdf: File): Boolean {
         if (!place.isFile) return false

@@ -10,6 +10,7 @@ import { guardEquations } from './equations.js';
 import { deleting, guardDeleting, isWide } from './editing.js';
 import { hasLook, toggleLook } from './styles.js';
 import { installFind } from './find.js';
+import { darken, fit, place } from './preview.js';
 
 // The only ways out that the rules in index.html and the app's network lock do not cover. Nothing here needs them.
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete window[name];
@@ -23,6 +24,8 @@ const app = window.app ?? { on: (name, value) => console.log(name, value) };
 const post = (name, value = null) => app.on(name, JSON.stringify(value));
 const params = new URLSearchParams(location.search);
 const printing = params.has('print');
+// The usual papers with a little room beside them.
+if (printing) fit(840);
 
 // Free fonts with the same letter widths as the ones Word documents ask for.
 const face = (family, file) => ({
@@ -363,6 +366,8 @@ async function save(id) {
 
 window.fdp = {
   open,
+  darken,
+  place: () => place('.superdoc-page'),
   save,
   /**
    * Like save, for a copy that nobody asked for. It must not finish the word that is being written: the keyboard hears

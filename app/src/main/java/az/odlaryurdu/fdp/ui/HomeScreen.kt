@@ -238,7 +238,10 @@ fun HomeScreen(app: AppModel) {
             else if (finding) item("none", whole) { Text(stringResource(R.string.no_files_found), Modifier.padding(top = 48.dp), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
             items(shown, key = { it.uri }) { e -> RecentCard(app, e, Modifier.animateItem(), if (selecting) e.uri in picked else null, { toggle(e) }, { hold(e) }, onRename = { naming = e.uri }, onRemove = { removing = e }) }
         }
-        if (app.opening) Waiting()
+        if (app.opening) Waiting() else LaunchedEffect(Unit) {
+            delay(1500)
+            app.prepareAhead()
+        }
     }
 
     if (adding) AddPicturesSheet({ adding = false }, pictures)
