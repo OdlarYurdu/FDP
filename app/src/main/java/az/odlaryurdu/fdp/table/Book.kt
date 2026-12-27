@@ -17,7 +17,10 @@ enum class Level { TOP, MIDDLE, BOTTOM }
 enum class FontKind { SANS, SERIF, MONO }
 
 /** @property width 1 for a thin line, 2 and 3 for thicker ones */
-data class Edge(val width: Int, val colour: Int?, val dashed: Boolean = false)
+data class Edge(val width: Int, val colour: Int?, val dashed: Boolean = false, val double: Boolean = false)
+
+/** A sign beside a value. The first one of a [set] is for the least values. */
+data class Mark(val set: String, val step: Int, val alone: Boolean)
 
 /** How a cell looks. */
 data class Look(
@@ -27,20 +30,56 @@ data class Look(
     val left: Edge? = null, val top: Edge? = null, val right: Edge? = null, val bottom: Edge? = null,
     val format: String = "General",
     /** How much of the cell a bar fills, from 0 to 1, and its colour. */
-    val bar: Float = 0f, val barColour: Int = 0,
+    val bar: Float = 0f, val barColour: Int = 0, val barFrom: Float = 0f, val barFades: Boolean = false,
+    /** Only the bar is shown, without the value. */
+    val barAlone: Boolean = false,
+    /** How far the words are turned to the left, in degrees from -90 to 90, or [STACKED]. */
+    val turn: Int = 0,
+    /** Letters as small as they must be to fit. */
+    val shrink: Boolean = false,
+    /** In the middle of this cell and the empty ones after it that are alike. */
+    val across: Boolean = false,
+    /** Lines from corner to corner. */
+    val rising: Edge? = null, val falling: Edge? = null,
+    val mark: Mark? = null,
 ) {
     /** The letters that come with the app and are as wide as those that are asked for. */
     val face get() = when (font) { FontKind.SANS -> "Carlito"; FontKind.SERIF -> "LiberationSerif"; FontKind.MONO -> "LiberationMono" } +
         if (bold && italic) "-BoldItalic" else if (bold) "-Bold" else if (italic) "-Italic" else "-Regular"
+
+    companion object {
+        /** One letter below the other. */
+        const val STACKED = 255
+    }
+}
+
+/** Words of which some look unlike the others. Each run goes on to the next one, and what is before the first looks like the cell. */
+class Rich(private val text: String, val runs: List<Run>) : CharSequence by text {
+    /** @property rise 1 for letters above the line, -1 for those below */
+    class Run(val start: Int, val bold: Boolean, val italic: Boolean, val underline: Boolean, val strike: Boolean, val size: Float, val font: FontKind, val colour: Int?, val rise: Int = 0) {
+        fun on(l: Look) = l.copy(bold = bold, italic = italic, underline = underline, strike = strike, size = size, font = font, colour = colour)
+    }
+
+    override fun toString() = text
+    override fun equals(other: Any?) = other is Rich && other.text == text
+    override fun hashCode() = text.hashCode()
 }
 
 /** What a formula has come to when it cannot be computed, like #DIV/0! */
 @JvmInline
 value class Failure(val text: String)
 
-/** @property value a String, Double, Boolean or [Failure], or null for a cell that only has a look */
+/** @property value a String, [Rich], Double, Boolean or [Failure], or null for a cell that only has a look */
 class Cell(val value: Any?, val look: Int, val formula: String? = null) {
     val number: Double? get() = value as? Double ?: (value as? TextBook.Written)?.number
+    internal val isOpen get() = value === OPEN || value === OPEN_TABLE
+
+    companion object {
+        /** Stands for the result of a formula that the file does not have. */
+        internal val OPEN = Any()
+        /** The same for a formula that works with whole tables. */
+        internal val OPEN_TABLE = Any()
+    }
 }
 
 /**
@@ -82,13 +121,19 @@ class Sheet(
     val dresses: List<Dress> = emptyList(),
     val notes: Map<Long, String> = emptyMap(),
     val links: Map<Long, String> = emptyMap(),
-    /** Charts and pictures that are not shown. */
-    val drawings: Int = 0,
+    /** What lies over the cells, the lowest first. */
+    val drawings: List<Drawing> = emptyList(),
+    /** Small charts inside cells. */
+    val sparks: Map<Long, Spark> = emptyMap(),
+    /** How many things that lie over the cells cannot be shown. */
+    val lost: Int = 0,
     /** Rows that were too many to be read. */
     val cut: Boolean = false,
     val since1904: Boolean = false,
     /** The looks of columns in places that have no cell. */
     val columnLooks: Map<Int, Int> = emptyMap(),
+    /** Whether there are no cells but one chart that takes all the room. */
+    val isChart: Boolean = false,
 ) {
     val rowCount = maxOf(rows.lastOrNull()?.number?.plus(1) ?: 0, merged.maxOfOrNull { it.bottom + 1 } ?: 0)
     val columnCount = maxOf(rows.maxOfOrNull { r -> r.columns.lastOrNull()?.plus(1) ?: 0 } ?: 0, merged.maxOfOrNull { it.right + 1 } ?: 0)
@@ -104,6 +149,9 @@ class Sheet(
         }
         return -low - 1
     }
+
+    /** The last row and column that anything reaches, also a picture. */
+    val reach: Pair<Int, Int> by lazy { maxOf(rowCount - 1, drawings.maxOfOrNull { it.anchor.last.first } ?: -1) to maxOf(columnCount - 1, drawings.maxOfOrNull { it.anchor.last.second } ?: -1) }
 
     fun row(number: Int): Row? = indexOf(number).let { if (it < 0) null else rows[it] }
     fun cell(row: Int, column: Int): Cell? = row(row)?.at(column)

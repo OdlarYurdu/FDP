@@ -228,10 +228,71 @@ internal class XmlScanner(input: InputStream) : AutoCloseable {
         }
     }
 
+    /** All of a small file at once. */
+    fun tree(): Node {
+        begin()
+        return here()
+    }
+
+    /** The tag that has just been opened with everything in it. */
+    fun here(): Node {
+        var left = MOST_NODES
+        fun node(): Node {
+            if (--left < 0) throw IOException("The document is too large")
+            val own = name
+            val k = Array(attributes) { keys[it] }
+            val v = Array(attributes) { values[it] }
+            var children: ArrayList<Node>? = null
+            var words = ""
+            while (true) when (next()) {
+                Piece.START -> node().let { n ->
+                    // Of what is written twice, the newer way is only read where it is known.
+                    val real = if (n.name != "AlternateContent") listOf(n) else (n.children.firstOrNull { it.name == "Choice" && it["Requires"].orEmpty().startsWith("cx") } ?: n.child("Fallback")?.takeIf { it.children.isNotEmpty() } ?: n.child("Choice"))?.children.orEmpty()
+                    if (real.isNotEmpty()) (children ?: ArrayList<Node>().also { children = it }) += real
+                }
+                Piece.TEXT -> words += text
+                Piece.END, Piece.NOTHING -> return Node(own, k, v, children.orEmpty(), words)
+            }
+        }
+        return node()
+    }
+
+    /** A tag with all that is in it. */
+    class Node(val name: String, private val keys: Array<String>, private val values: Array<String>, val children: List<Node>, val text: String) {
+        operator fun get(key: String): String? = keys.indexOf(key).let { if (it < 0) null else values[it] }
+        fun int(key: String) = get(key)?.toIntOrNull()
+        fun float(key: String) = get(key)?.toFloatOrNull()?.takeIf { it.isFinite() }
+        fun flag(key: String) = get(key)?.let { it == "1" || it == "true" }
+
+        fun child(name: String): Node? = children.firstOrNull { it.name == name }
+        fun all(name: String): List<Node> = children.filter { it.name == name }
+        fun at(vararg path: String): Node? = path.fold(this as Node?) { n, name -> n?.child(name) }
+
+        /** The attribute "val" of the tag [name] in this one, which is how charts say most things. */
+        fun value(name: String): String? = child(name)?.get("val")
+
+        /** Of a tag that means yes when it says nothing else. */
+        fun yes(name: String): Boolean? = child(name)?.let { it.flag("val") ?: true }
+        fun find(name: String): Node? = children.firstNotNullOfOrNull { if (it.name == name) it else it.find(name) }
+    }
+
     override fun close() = reader.close()
 
     private companion object {
         const val LONGEST = 1 shl 20
         const val DEEPEST = 500
+        const val MOST_NODES = 1_000_000
+    }
+}
+
+/** All bytes, or null when there are more than [most]. */
+internal fun InputStream.upTo(most: Int): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val some = ByteArray(1 shl 16)
+    while (true) {
+        val n = read(some)
+        if (n < 0) return out.toByteArray()
+        out.write(some, 0, n)
+        if (out.size() > most) return null
     }
 }

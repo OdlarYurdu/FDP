@@ -40,7 +40,7 @@ class TableTest {
             Triple(-1234.5, "#,##0.0;(#,##0.0)", "(1,234.5)"), Triple(0.0, "0;-0;\"yox\"", "yox"), Triple(0.1234, "0.0%", "12.3%"), Triple(-0.001, "0.00", "0.00"), Triple(-0.005, "0.00", "-0.01"),
             Triple(12345678.0, "#,##0,", "12,346"), Triple(1500000.0, "0.0,,\" M\"", "1.5 M"), Triple(501234567.0, "000-000-00-00", "050-123-45-67"), Triple(5.0, "000", "005"),
             Triple(12345.0, "0.00E+00", "1.23E+04"), Triple(0.00012345, "0.00E+00", "1.23E-04"), Triple(9.999, "0.0E+0", "1.0E+1"), Triple(12345.0, "##0.0E+0", "12.3E+3"),
-            Triple(2.375, "# ?/?", "2 3/8"), Triple(0.5, "# ?/?", "1/2"), Triple(3.0, "# ??/??", "3"), Triple(1.99, "# ?/?", "2"), Triple(25.0, "#,##0.00 \"₼\"", "25.00 ₼"), Triple(5.0, "[$€-407] 0.0", "€ 5.0"),
+            Triple(2.375, "# ?/?", "2 3/8"), Triple(0.5, "# ?/?", "1/2"), Triple(3.0, "# ??/??", "3      "), Triple(1.99, "# ?/?", "2    "), Triple(25.0, "#,##0.00 \"₼\"", "25.00 ₼"), Triple(5.0, "[$€-407] 0.0", "€ 5.0"),
             Triple(150.0, "[>=100]\"çox\";[<100]\"az\"", "çox"), Triple(-7.0, "[>=100]0.0;0", "-7"), Triple(3.0, ";;;", ""), Triple(3.0, "\"№\"General", "№3"),
         )) assertEquals("$value as $format", text, show(value, format))
         assertEquals("salam!", show("salam", "0;-0;0;@\"!\""))
@@ -85,10 +85,11 @@ class TableTest {
         val heavy = (1..40).first { (a.cell(it, 4)!!.value as Double) > 18 }
         assertEquals(0xFF9C0006.toInt(), a.look(a.cell(heavy, 4), heavy, 4).colour)
         assertTrue((1..40).map { a.look(a.cell(it, 5), it, 5).fill }.distinct().size > 10)
-        assertEquals((a.cell(5, 6)!!.value as Double).toFloat(), a.look(a.cell(5, 6), 5, 6).bar, 0.01f)
+        // The shortest bar fills a tenth of the cell and the longest one nine tenths.
+        assertEquals(0.1f + 0.8f * (a.cell(5, 6)!!.value as Double).toFloat(), a.look(a.cell(5, 6), 5, 6).bar, 0.01f)
         val b = book.load(1)
         assertEquals(Area(0, 0, 0, 5), b.mergedAt(0, 3))
-        assertEquals(1, b.drawings)
+        assertEquals(1, b.drawings.size)
         assertEquals(Failure("#DIV/0!"), b.cell(20, 1)!!.value)
         assertEquals(listOf("12.34%", "-1,234,567.89", "1:30 PM", "42:00:00", "6.02E+23", "2 3/8", "27 December 2026, Sunday", "050-123-45-67", "TRUE"), (11..19).map { r -> b.cell(r, 1).let { show(it!!.value, b.look(it, r, 1).format) } })
         assertEquals(3001, book.load(2).rowCount)
@@ -113,7 +114,7 @@ class TableTest {
         assertEquals(listOf(0, 2, 4), s.rows.map { it.number })
         assertEquals("i<j &b", s.cell(4, 2)!!.value)
         assertNull(s.cell(4, 1))
-        assertEquals("1+1" to null, s.cell(4, 3)!!.run { formula to value })
+        assertEquals("1+1" to 2.0, s.cell(4, 3)!!.run { formula to value })
     }
 
     @Test fun readsTablesOfText() {

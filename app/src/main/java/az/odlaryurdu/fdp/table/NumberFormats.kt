@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
 import java.text.DecimalFormatSymbols
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatterBuilder
@@ -28,7 +29,7 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
     fun show(value: Any?, format: String): Shown = when (value) {
         null -> Shown("")
         is Double -> number(value, format)
-        is Boolean -> Shown(if (value) "TRUE" else "FALSE")
+        is Boolean -> Shown(if (format == TICK) (if (value) "☑" else "☐") else if (value) "TRUE" else "FALSE")
         is Failure -> Shown(value.text)
         else -> text(value.toString(), format)
     }
@@ -46,7 +47,7 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
         if (!value.isFinite()) return Shown("#NUM!")
         if (format == GENERAL) return Shown(general(value))
         val all = sections(format)
-        val at = if (all.any { it.limit != null }) all.indexOfFirst { s -> s.limit?.holds(value) ?: true }.let { if (it < 0) all.lastIndex else it }
+        val at = if (all.any { it.limit != null }) all.indexOfFirst { s -> s.limit?.holds(value) ?: true }.let { if (it < 0) (if (all.size == 1) return Shown(general(value)) else all.lastIndex) else it }
         else if (all.size == 1) 0 else if (value < 0) 1 else if (value == 0.0 && all.size > 2) 2 else 0
         val s = all[at]
         if (s.parts.isEmpty()) return Shown("", s.colour)
@@ -264,13 +265,37 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
         val hasWhole = parts.take(start).any { it is Part.Digit }
         var whole = if (hasWhole) floor(value).toLong() else 0
         val rest = value - whole
-        val most = when (below.takeWhile { it is Part.Digit }.size) { 0, 1 -> 9; 2 -> 99; else -> 999 }
-        val bottom = fixed?.coerceIn(1, 9999) ?: (1..most).minBy { d -> abs(rest - (rest * d).roundToLong().toDouble() / d) + d * 1e-12 }
+        val most = when (val n = below.takeWhile { it is Part.Digit }.size) { 0, 1 -> 9; else -> (1..n.coerceAtMost(9)).fold(1L) { a, _ -> a * 10 } - 1 }
+        val bottom = fixed?.coerceIn(1, 9999)?.toLong() ?: below(rest, most.toLong())
         var top = (rest * bottom).roundToLong()
-        if (hasWhole && top == bottom.toLong()) { whole++; top = 0 }
+        if (hasWhole && top == bottom) { whole++; top = 0 }
         val before = parts.take(parts.indexOfFirst { it is Part.Digit }).joinToString("") { (it as? Part.Plain)?.text.orEmpty() }
-        if (hasWhole && top == 0L) return "$before$whole"
-        return before + (if (hasWhole && whole > 0) "$whole " else "") + "$top/$bottom"
+        // Question marks keep the place of digits that are not there, so that the lines of a column stand under each other.
+        val above = parts.subList(start, slash).count { (it as? Part.Digit)?.sign == '?' }
+        val under = below.count { (it as? Part.Digit)?.sign == '?' }
+        if (hasWhole && top == 0L) return "$before$whole" + if (above > 0) " ".repeat(above + 2 + under) else ""
+        return before + (if (hasWhole && whole > 0) "$whole " else "") + top.toString().padStart(above) + "/" + bottom.toString().padEnd(under)
+    }
+
+    /** What is under the line of the fraction that comes nearest to [value], and is no more than [most]. */
+    private fun below(value: Double, most: Long): Long {
+        // Fractions whose parts come one after another, as Euclid found them, of which each is the best of its size.
+        var (a, b) = 0L to 1L
+        if (value < 1e-12) return 1
+        var x = 1 / value
+        while (true) {
+            val whole = floor(x)
+            val next = whole * b + a
+            if (next > most) {
+                // One of those in between can be nearer still.
+                val between = a + (most - a) / b * b
+                fun off(d: Long) = abs(value - (value * d).roundToLong().toDouble() / d)
+                return if (between > 0 && off(between) < off(b)) between else b
+            }
+            a = b.also { b = next.toLong() }
+            if (abs(value - (value * b).roundToLong().toDouble() / b) < 1e-11 || x - whole < 1e-12) return b
+            x = 1 / (x - whole)
+        }
     }
 
     // ---- Dates --------------------------------------------------------------------------------
@@ -294,7 +319,7 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
             is Part.Plain -> out.append(p.text)
             is Part.Half -> out.append(if (time.hour < 12) (if (p.short) "A" else "AM") else if (p.short) "P" else "PM")
             is Part.Split -> out.append(point).append((millis % 1000).toString().padStart(3, '0').padEnd(p.count, '0').take(p.count))
-            is Part.Time -> if (p.elapsed) out.append((millis / when (p.letter) { 'h' -> 3_600_000; 'm' -> 60_000; else -> 1000 }).toString().padStart(p.count, '0')) else when (p.letter) {
+            is Part.Time -> if (p.elapsed) out.append(((if (since1904) millis - 1462 * 86_400_000L else millis) / when (p.letter) { 'h' -> 3_600_000; 'm' -> 60_000; else -> 1000 }).toString().padStart(p.count, '0')) else when (p.letter) {
                 'y' -> if (p.count <= 2) two(time.year % 100, 2) else out.append(time.year)
                 'd' -> when (p.count) { 1, 2 -> two(time.dayOfMonth, p.count); 3 -> out.append(time.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)); else -> out.append(time.dayOfWeek.getDisplayName(TextStyle.FULL, locale)) }
                 'h' -> two(if (half) (time.hour + 11) % 12 + 1 else time.hour, p.count)
@@ -318,6 +343,8 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
 
     companion object {
         const val GENERAL = "General"
+        /** Not from Excel: yes and no are shown as a box with a tick or without one. */
+        const val TICK = "☑"
         private val COLOURS = mapOf("black" to 0xFF000000.toInt(), "blue" to 0xFF0000FF.toInt(), "cyan" to 0xFF00FFFF.toInt(), "green" to 0xFF00B050.toInt(), "magenta" to 0xFFFF00FF.toInt(), "red" to 0xFFFF0000.toInt(), "white" to 0xFFFFFFFF.toInt(), "yellow" to 0xFFFFFF00.toInt())
 
         /** The colours of Excel 97, by numbers from 0 to 63. */
@@ -325,17 +352,25 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
             "9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 " +
             "3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333").split(' ').map { (0xFF000000 or it.toLong(16)).toInt() }
 
+        /** The day that is [months] after [serial], as tables count days. */
+        fun addMonths(serial: Double, months: Int): Double = LocalDate.ofEpochDay(serial.toLong() - 25_569).plusMonths(months.toLong()).toEpochDay() + 25_569.0
+
         /** The formats that files only name by a number. Dates follow the custom of the place. */
         fun builtIn(id: Int, locale: Locale): String? = when (id) {
             0 -> GENERAL; 1 -> "0"; 2 -> "0.00"; 3 -> "#,##0"; 4 -> "#,##0.00"
-            5, 37 -> "#,##0;-#,##0"; 6, 38 -> "#,##0;[Red]-#,##0"; 7, 39 -> "#,##0.00;-#,##0.00"; 8, 40 -> "#,##0.00;[Red]-#,##0.00"
+            5, 37 -> minus("#,##0", "", locale); 6, 38 -> minus("#,##0", "[Red]", locale); 7, 39 -> minus("#,##0.00", "", locale); 8, 40 -> minus("#,##0.00", "[Red]", locale)
             9 -> "0%"; 10 -> "0.00%"; 11 -> "0.00E+00"; 12 -> "# ?/?"; 13 -> "# ??/??"
             14 -> day(locale); 15 -> "d-mmm-yy"; 16 -> "d-mmm"; 17 -> "mmm-yy"
             18 -> "h:mm AM/PM"; 19 -> "h:mm:ss AM/PM"; 20 -> "h:mm"; 21 -> "h:mm:ss"; 22 -> day(locale) + " h:mm"
             41, 42 -> "#,##0;-#,##0;\"-\";@"; 43, 44 -> "#,##0.00;-#,##0.00;\"-\";@"
+            // In East Asia these are dates in the ways of each country.
+            in 27..31, in 34..36, in 50..58 -> day(locale); 32 -> "h:mm"; 33 -> "h:mm:ss"
             45 -> "mm:ss"; 46 -> "[h]:mm:ss"; 47 -> "mm:ss.0"; 48 -> "##0.0E+0"; 49 -> "@"
             else -> null
         }
+
+        /** What is less than nothing stands in brackets where people count in dollars, and has a minus elsewhere. */
+        private fun minus(number: String, colour: String, locale: Locale) = if (locale.language == "en" && locale.country in setOf("", "US", "CA", "AU")) "${number}_);$colour($number)" else "$number;$colour-$number"
 
         private fun day(locale: Locale): String {
             val pattern = DateTimeFormatterBuilder.getLocalizedDateTimePattern(FormatStyle.SHORT, null, IsoChronology.INSTANCE, locale)

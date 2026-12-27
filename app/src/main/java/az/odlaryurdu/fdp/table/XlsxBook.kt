@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.table
 
+import az.odlaryurdu.fdp.table.XmlScanner.Node
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
@@ -10,17 +11,21 @@ import kotlin.math.roundToInt
 
 /** A workbook of Excel since 2007. It is only read: macros never run, and nothing that a file links to is fetched. */
 class XlsxBook(private val file: File, private val locale: Locale = Locale.getDefault()) : Book {
-    private class Part(val name: String, val path: String?)
+    private class Part(val name: String, val path: String?, val isChart: Boolean)
 
     /** Letters that can still be unpacked. A small file can claim to hold petabytes. */
     private var left = MOST_UNPACKED
+    /** The sheets that are shown, and all with the hidden ones, from which formulas and charts may take their values. */
     private val parts: List<Part>
+    private val all: List<Part>
     override val tabs: List<Book.Tab>
     override val active: Int
     private val since1904: Boolean
-    private val words: List<String>
+    private val words: List<CharSequence>
     private val theme: List<Int>
     private val styles: Styles
+    /** Names that the author has given to cells. */
+    private val names = HashMap<String, String>()
 
     init {
         ZipFile(file).use { zip ->
@@ -44,8 +49,10 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
                         "sheet" -> {
                             val link = links[xml.attr("id")]
                             if (xml.attr("state").let { s -> s != null && s != "visible" }) hidden += found.size
-                            found += Part(xml.attr("name").orEmpty(), link?.path?.takeIf { link.type.endsWith("/worksheet") })
+                            val isChart = link?.type?.endsWith("/chartsheet") == true
+                            found += Part(xml.attr("name").orEmpty(), link?.path?.takeIf { isChart || link.type.endsWith("/worksheet") }, isChart)
                         }
+                        "definedName" -> xml.attr("name")?.lowercase()?.let { n -> if (names.size < MOST_NAMES) names[n] = xml.words() }
                     }
                 }
             }
@@ -53,6 +60,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
             val shown = found.indices.filter { it !in hidden || hidden.size == found.size }.take(MOST_TABS)
             if (shown.isEmpty()) throw IOException("No sheets")
             parts = shown.map(found::get)
+            all = found
             active = shown.indexOf(front).coerceAtLeast(0)
             since1904 = old
             tabs = parts.map { p -> Book.Tab(p.name, p.path?.let { open(zip, it) }?.use(::tabColour)) }
@@ -96,18 +104,30 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         return path.joinToString("/")
     }
 
-    private fun words(xml: XmlScanner): List<String> {
-        val all = ArrayList<String>()
+    private fun words(xml: XmlScanner): List<CharSequence> {
+        val all = ArrayList<CharSequence>()
         xml.begin()
         xml.inside { if (it == "si") all += rich(xml) }
         return all
     }
 
     /** The words of a text that may come in pieces of different looks, without the hints for reading that Japanese has. */
-    private fun rich(xml: XmlScanner): String {
+    private fun rich(xml: XmlScanner): CharSequence {
         var whole = ""
-        xml.inside { if (it == "t") whole += plain(xml.words()) else if (it == "rPh") xml.inside { } }
-        return whole
+        var runs: ArrayList<Rich.Run>? = null
+        xml.inside {
+            when (it) {
+                "t" -> whole += plain(xml.words())
+                "r" -> {
+                    val r = xml.here()
+                    val look = r.child("rPr")
+                    if (look != null || runs != null) runs = (runs ?: ArrayList()).also { l -> l += styles.run(whole.length, look) }
+                    whole += plain(r.child("t")?.text.orEmpty())
+                }
+                "rPh" -> xml.inside { }
+            }
+        }
+        return runs?.let { Rich(whole, it) } ?: whole
     }
 
     /** Signs that XML does not allow are written like _x000D_. */
@@ -120,7 +140,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         xml.begin()
         var tags = 0
         xml.inside {
-            if (it == "tabColor") return styles.colour(xml, true)
+            if (it == "tabColor") return styles.colour(xml::attr, true)
             // It is the first thing in a sheet, if it is there at all.
             if (it != "sheetPr" && it != "outlinePr" || ++tags > 5) return null
         }
@@ -132,16 +152,60 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
     @Throws(IOException::class)
     override fun load(tab: Int): Sheet {
         val part = parts[tab]
-        val path = part.path ?: return Sheet(part.name, emptyList(), styles.looks, drawings = 1)
+        val path = part.path ?: return Sheet(part.name, emptyList(), styles.looks, lost = 1)
         left = MOST_UNPACKED
-        return ZipFile(file).use { zip -> (open(zip, path) ?: throw IOException("No sheet")).use { SheetReader(zip, path, part.name, it).read() } }
+        return ZipFile(file).use { zip -> if (part.isChart) chart(zip, path, part.name) else read(zip, path, part.name, true) }
     }
 
-    private inner class SheetReader(private val zip: ZipFile, private val path: String, private val name: String, private val xml: XmlScanner) {
+    /** @param whole or only the cells, for others that name them */
+    private fun read(zip: ZipFile, path: String, name: String, whole: Boolean): Sheet = (open(zip, path) ?: throw IOException("No sheet")).use { SheetReader(zip, path, name, it, whole).read() }
+
+    /** A sheet with nothing but a chart. */
+    private fun chart(zip: ZipFile, path: String, name: String): Sheet {
+        val link = open(zip, path)?.use { it.tree() }?.find("drawing")?.get("id")
+        val (drawings, lost) = links(zip, path)[link]?.let { l -> val others = sheets(null); drawings(zip, l.path, Compute(names, since1904, sheet = others), others) } ?: (emptyList<Drawing>() to 1)
+        return Sheet(name, emptyList(), styles.looks, drawings = drawings, lost = lost, isChart = true)
+    }
+
+    /** Finds sheets by their names, each of which is read only once. [own] is the one that is being looked at. */
+    private fun sheets(own: Sheet?): (String?) -> Sheet? {
+        val known = HashMap<String?, Sheet?>()
+        return { name ->
+            if (own != null && (name == null || name.equals(own.name, ignoreCase = true))) own
+            else synchronized(known) { known.getOrPut(name?.lowercase()) { all.firstOrNull { it.name.equals(name, ignoreCase = true) && !it.isChart }?.let { p -> try { ZipFile(file).use { zip -> read(zip, p.path ?: return@use null, p.name, false) } } catch (_: IOException) { null } } } }
+        }
+    }
+
+    private fun drawings(zip: ZipFile, path: String, compute: Compute, sheets: (String?) -> Sheet?, controls: Map<Int, String> = emptyMap()): Pair<List<Drawing>, Int> {
+        val others = links(zip, path)
+        val references = References(names, compute, sheets)
+        val reader = DrawingReader(theme, { id -> others[id]?.takeIf { !it.outside }?.path }, { p -> chartAt(zip, p, references) }, ::bytes) { n -> controls[n]?.let { open(zip, it) }?.use { it.tree() } }
+        val all = open(zip, path)?.use { reader.read(it.tree()) }.orEmpty()
+        return all to reader.lost
+    }
+
+    private fun chartAt(zip: ZipFile, path: String, references: References): Chart? = try {
+        open(zip, path)?.use { ChartReader(theme, references::values).read(it.tree()) }
+    } catch (_: RuntimeException) {
+        // One that is damaged leaves its place empty, and all the rest is there.
+        null
+    }
+
+    /** Of a picture, whenever it is looked at. */
+    private fun bytes(path: String): ByteArray? = try {
+        ZipFile(file).use { zip ->
+            val entry = zip.getEntry(path)
+            if (entry == null || entry.size > MOST_PICTURE) null else zip.getInputStream(entry).use { it.upTo(MOST_PICTURE) }
+        }
+    } catch (_: IOException) {
+        null
+    }
+
+    private inner class SheetReader(private val zip: ZipFile, private val path: String, private val name: String, private val xml: XmlScanner, private val whole: Boolean) {
         private val rows = ArrayList<Row>()
         private val widths = HashMap<Int, Float>()
         private val columnLooks = HashMap<Int, Int>()
-        private var usualWidth = 64f
+        private var usualWidth = Styles.usualWidth(8, styles.digit)
         private var usualHeight = 20f
         private val merged = ArrayList<Area>()
         private var frozenRows = 0
@@ -149,8 +213,14 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         private var grid = true
         private val links = HashMap<Long, String>()
         private val tables = ArrayList<String>()
-        private val conditions = ArrayList<Condition>()
+        private val rules = ArrayList<Rule>()
+        /** What newer files say about bars that older ones know too, by their ids. */
+        private val bars = HashMap<String, Node>()
+        private val linked = HashMap<Rule, String>()
+        private val sparks = ArrayList<Node>()
         private var drawing: String? = null
+        /** Things to press or tick, by the numbers of their shapes. */
+        private val controls = HashMap<Int, String>()
         private var cells = 0
         private var cut = false
         /** Formulas that other cells only refer to: the text, and the place it was written for. */
@@ -169,7 +239,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
                     }
                     "sheetFormatPr" -> {
                         usualHeight = (xml.float("defaultRowHeight") ?: 15f).coerceIn(4f, 409f) * PX_PER_POINT
-                        usualWidth = width(xml.float("defaultColWidth") ?: ((xml.float("baseColWidth") ?: 8f) + 1.14f))
+                        usualWidth = xml.float("defaultColWidth")?.let(::width) ?: Styles.usualWidth(xml.int("baseColWidth") ?: 8, styles.digit)
                     }
                     "col" -> {
                         val from = (xml.int("min") ?: 1) - 1
@@ -184,9 +254,11 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
                     }
                     "sheetData" -> rows()
                     "mergeCell" -> xml.attr("ref")?.let(Names::area)?.let { a -> if (!a.isOne && merged.size < MOST_MERGED) merged += a }
-                    "conditionalFormatting" -> condition()
+                    "conditionalFormatting" -> if (whole) conditions(xml.here())
+                    "sparklineGroup" -> if (whole && sparks.size < 1000) sparks += xml.here()
                     "hyperlink" -> xml.attr("ref")?.let(Names::area)?.let { a -> addresses += Triple(a, xml.attr("id"), xml.attr("location")) }
                     "drawing" -> drawing = xml.attr("id")
+                    "control" -> if (controls.size < 2000) xml.int("shapeId")?.let { controls[it] = xml.attr("id").orEmpty() }
                     "tablePart" -> tableIds = tableIds + xml.attr("id").orEmpty()
                 }
             }
@@ -195,13 +267,21 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
             for (id in tableIds.take(200)) others[id]?.path?.let(tables::add)
             val notes = HashMap<Long, String>()
             others.values.firstOrNull { it.type.endsWith("/comments") }?.let { l -> open(zip, l.path)?.use { notes(it, notes) } }
-            val drawings = others[drawing]?.let { l -> open(zip, l.path)?.use(::drawings) } ?: 0
-            val dresses = tables.mapNotNull { p -> open(zip, p)?.use(::table) } + conditions.sortedByDescending { it.rank }.mapNotNull { runCatching { it.dress() }.getOrNull() }
-            return Sheet(name, rows, styles.looks, widths, usualWidth, usualHeight, merged, frozenRows, frozenColumns, grid, dresses, notes, links, drawings, cut, since1904, columnLooks)
+            val dresses = tables.mapNotNull { p -> open(zip, p)?.use(::table) }
+            fun sheet(dresses: List<Dress>, drawings: List<Drawing>, sparks: Map<Long, Spark>, lost: Int) = Sheet(name, rows, styles.looks, widths, usualWidth, usualHeight, merged, frozenRows, frozenColumns, grid, dresses, notes, links, drawings, sparks, lost, cut, since1904, columnLooks)
+            val plain = sheet(emptyList(), emptyList(), emptyMap(), 0)
+            if (!whole) return plain
+            val sheets = sheets(plain)
+            val compute = Compute(names, since1904, sheet = sheets)
+            compute.fill(plain)
+            val path = others[drawing]?.path
+            val (drawings, lost) = if (path == null) emptyList<Drawing>() to 0 else drawings(zip, path, compute, sheets, controls.mapNotNull { (n, id) -> others[id]?.takeIf { it.type.endsWith("/ctrlProp") }?.let { n to it.path } }.toMap())
+            val effects = Conditions(plain, compute).dresses(rules.map { r -> linked[r]?.let(bars::get)?.let { bar(r, it) } ?: r })
+            return sheet(dresses + effects, drawings, sparks(sparks, References(names, compute, sheets)), lost)
         }
 
         /** Widths are counted in digits of the usual font. */
-        private fun width(digits: Float) = (digits.coerceIn(0f, 255f) * PX_PER_DIGIT).roundToInt().toFloat()
+        private fun width(digits: Float) = (digits.coerceIn(0f, 255f) * styles.digit).roundToInt().toFloat()
 
         private fun rows() {
             var number = -1
@@ -245,13 +325,15 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         private fun cell(row: Int, column: Int): Cell {
             val look = xml.int("s") ?: 0
             val type = xml.attr("t")
-            var value: String? = null
+            var value: CharSequence? = null
             var formula: String? = null
+            var isTable = false
             xml.inside {
                 when (it) {
                     "v" -> value = xml.words()
                     "is" -> value = rich(xml)
                     "f" -> {
+                        isTable = xml.attr("t") == "array"
                         val group = if (xml.attr("t") == "shared") xml.int("si") else null
                         val text = xml.words()
                         formula = if (text.isNotEmpty()) text.replace("_xlfn.", "").replace("_xlws.", "").also { f -> if (group != null) shared[group] = Triple(f, row, column) }
@@ -262,13 +344,16 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
             val v = value
             return Cell(
                 when {
+                    // Programs that cannot compute leave the result out.
+                    formula != null && (v == null || v.isEmpty() && type != "str") -> if (isTable) Cell.OPEN_TABLE else Cell.OPEN
                     v == null -> null
-                    type == "s" -> v.trim().toIntOrNull()?.let(words::getOrNull).orEmpty()
-                    type == "b" -> v.trim() == "1" || v.trim().equals("true", ignoreCase = true)
-                    type == "e" -> Failure(v)
-                    type == "str" || type == "inlineStr" || type == "d" -> plain(v)
-                    else -> v.trim().toDoubleOrNull() ?: v.ifBlank { null }
-                }.let { if (it is String && it.isEmpty()) null else it },
+                    type == "s" -> v.toString().trim().toIntOrNull()?.let(words::getOrNull) ?: ""
+                    type == "b" -> v.trim() == "1" || v.toString().trim().equals("true", ignoreCase = true)
+                    type == "e" -> Failure(v.toString())
+                    type == "inlineStr" -> v
+                    type == "str" || type == "d" -> plain(v.toString())
+                    else -> v.toString().trim().toDoubleOrNull() ?: v.ifBlank { null }
+                }.let { if (it is CharSequence && it.isEmpty()) null else it },
                 look, formula,
             )
         }
@@ -280,15 +365,8 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
 
         private fun rich2(xml: XmlScanner): String {
             var whole = ""
-            xml.inside { if (it == "text") whole += rich(xml) }
+            xml.inside { if (it == "text") whole += rich(xml).toString() }
             return whole
-        }
-
-        private fun drawings(xml: XmlScanner): Int {
-            var n = 0
-            xml.begin()
-            xml.inside { if (it == "graphicFrame" || it == "pic" || it == "sp") n++ }
-            return n
         }
 
         private fun table(xml: XmlScanner): Dress? {
@@ -307,89 +385,61 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
 
         // ---- Conditions -----------------------------------------------------------------------
 
-        private inner class Condition(val areas: List<Area>, val rank: Int, val dress: () -> Dress?)
-
-        private fun condition() {
-            val areas = xml.attr("sqref").orEmpty().split(' ').mapNotNull(Names::area)
-            xml.inside { tag ->
-                if (tag != "cfRule") return@inside
-                val type = xml.attr("type")
-                val rank = xml.int("priority") ?: 0
-                val change = xml.int("dxfId")?.let(styles.changes::getOrNull)
-                val how = xml.attr("operator")
-                val text = xml.attr("text")
-                val formulas = ArrayList<String>()
-                val limits = ArrayList<Pair<String, Double?>>()
-                val colours = ArrayList<Int>()
-                xml.inside {
-                    when (it) {
-                        "formula" -> formulas += xml.words()
-                        "cfvo" -> limits += xml.attr("type").orEmpty() to xml.attr("val")?.toDoubleOrNull()
-                        "color" -> styles.colour(xml, true)?.let(colours::add)
-                    }
-                }
-                if (areas.isEmpty() || conditions.size >= 500) return@inside
-                when (type) {
-                    "cellIs" -> {
-                        val values = formulas.map(::constant)
-                        if (change != null && values.isNotEmpty() && values.none { it == null }) conditions += Condition(areas, rank) { ConditionDress(areas, change, compare(how, values)) }
-                    }
-                    "containsText", "notContainsText", "beginsWith", "endsWith" -> if (change != null && text != null) conditions += Condition(areas, rank) {
-                        ConditionDress(areas, change) { v ->
-                            val s = v as? String ?: (v as? Double)?.toString().orEmpty()
-                            when (type) { "containsText" -> s.contains(text, true); "notContainsText" -> !s.contains(text, true); "beginsWith" -> s.startsWith(text, true); else -> s.endsWith(text, true) }
-                        }
-                    }
-                    "containsBlanks", "notContainsBlanks" -> if (change != null) conditions += Condition(areas, rank) { ConditionDress(areas, change) { v -> (v == null || v is String && v.isBlank()) == (type == "containsBlanks") } }
-                    "duplicateValues", "uniqueValues" -> if (change != null) conditions += Condition(areas, rank) {
-                        val counts = values(areas).groupingBy { it }.eachCount()
-                        ConditionDress(areas, change) { v -> v != null && (counts[v] ?: 0).let { if (type == "uniqueValues") it == 1 else it > 1 } }
-                    }
-                    "colorScale" -> if (colours.size == limits.size && colours.size >= 2) conditions += Condition(areas, rank) {
-                        val all = numbers(areas)
-                        if (all.isEmpty()) null else ScaleDress(areas, limits.zip(colours) { (t, v), c -> place(t, v, all) to c })
-                    }
-                    "dataBar" -> if (limits.size == 2 && colours.isNotEmpty()) conditions += Condition(areas, rank) {
-                        val all = numbers(areas)
-                        if (all.isEmpty()) null else BarDress(areas, place(limits[0].first, limits[0].second, all).let { if (limits[0].first == "min") minOf(it, 0.0) else it }, place(limits[1].first, limits[1].second, all), colours[0])
-                    }
-                }
+        private fun conditions(of: Node) {
+            // Newer ones have their place behind them, the older ones as an attribute.
+            val areas = (of["sqref"] ?: of.child("sqref")?.text).orEmpty().trim().split(' ').mapNotNull(Names::area)
+            for (n in of.all("cfRule")) {
+                if (rules.size >= 1000) return
+                val type = n["type"] ?: continue
+                val id = n["id"]
+                if (id != null && type == "dataBar" && of["sqref"] == null) bars[id] = n
+                if (areas.isEmpty()) continue
+                val graded = n.child(type)
+                val rank = n.int("priority") ?: if (id != null && type == "dataBar") continue else 0
+                val rule = Rule(
+                    areas, type, rank, n.flag("stopIfTrue") == true,
+                    n.int("dxfId")?.let(styles.changes::getOrNull) ?: n.child("dxf")?.let(styles::change),
+                    n["operator"] ?: n["timePeriod"], (n.all("formula").ifEmpty { n.all("f") }).map { it.text }, n["text"],
+                    graded?.all("cfvo").orEmpty().map(::limit), graded?.all("color").orEmpty().mapNotNull { styles.colour(it::get, true) },
+                    n.int("rank") ?: 10, n.flag("percent") == true, n.flag("bottom") == true || n.flag("aboveAverage") == false, n.flag("equalAverage") == true, n.int("stdDev") ?: 0,
+                    graded?.get("iconSet") ?: "3TrafficLights1", graded?.takeIf { it.flag("custom") == true }?.all("cfIcon")?.map { it["iconSet"].orEmpty() to (it.int("iconId") ?: 0) }, graded?.flag("showValue") == false, graded?.flag("reverse") == true,
+                )
+                rules += rule
+                n.find("id")?.text?.trim()?.let { linked[rule] = it }
             }
         }
 
-        private fun constant(formula: String): Any? = formula.toDoubleOrNull() ?: formula.takeIf { it.length >= 2 && it.startsWith('"') && it.endsWith('"') }?.run { substring(1, length - 1).replace("\"\"", "\"") }
+        private fun limit(n: Node) = Rule.Limit(n["type"].orEmpty(), n["val"] ?: n.child("f")?.text, n.flag("gte") != false)
 
-        private fun compare(how: String?, with: List<Any?>): (Any?) -> Boolean {
-            val a = with[0]
-            val b = with.getOrNull(1)
-            fun order(v: Any?, o: Any?): Int? = if (v is Double && o is Double) v.compareTo(o) else if (v is String && o is String) v.compareTo(o, ignoreCase = true) else null
-            return { v ->
-                val x = order(v, a)
-                when (how) {
-                    "equal" -> x == 0
-                    "notEqual" -> v != null && x != 0
-                    "greaterThan" -> x != null && x > 0
-                    "greaterThanOrEqual" -> x != null && x >= 0
-                    "lessThan" -> x != null && x < 0
-                    "lessThanOrEqual" -> x != null && x <= 0
-                    "between", "notBetween" -> { val y = order(v, b); x != null && y != null && (x >= 0 && y <= 0) == (how == "between") }
-                    else -> false
+        /** The same rule with what newer files add to it. */
+        private fun bar(r: Rule, of: Node): Rule {
+            val b = of.child("dataBar") ?: return r
+            val limits = b.all("cfvo").map(::limit).takeIf { it.size == 2 } ?: r.limits
+            val negative = if (b.flag("negativeBarColorSameAsPositive") == true) null else b.child("negativeFillColor")?.let { styles.colour(it::get, true) }
+            val colour = b.child("fillColor")?.let { styles.colour(it::get, true) }?.let(::listOf) ?: r.colours
+            return Rule(r.areas, r.type, r.rank, limits = limits, colours = colour, alone = r.alone || b.flag("showValue") == false, bar = Rule.Bar(b.int("minLength") ?: 10, b.int("maxLength") ?: 90, b.flag("gradient") != false, negative, b["axisPosition"] ?: "automatic", b["direction"] == "rightToLeft"))
+        }
+
+        // ---- Charts in cells ------------------------------------------------------------------
+
+        private fun sparks(groups: List<Node>, references: References): Map<Long, Spark> {
+            val all = HashMap<Long, Spark>()
+            for (g in groups) {
+                fun colour(name: String) = g.child(name)?.let { styles.colour(it::get, true) }
+                fun mark(flag: String, name: String) = if (g.flag(flag) == true) colour(name) else null
+                val places = g.child("sparklines")?.all("sparkline").orEmpty().take(10_000).mapNotNull { s ->
+                    val at = s.child("sqref")?.text?.trim()?.let(Names::parse) ?: return@mapNotNull null
+                    at to s.child("f")?.text?.let(references::values).orEmpty().take(2000).map { it.first as? Double }.let { l -> if (g["displayEmptyCellsAs"] == "zero") l.map { it ?: 0.0 } else if (g["displayEmptyCellsAs"] == "span") l.filterNotNull() else l }
                 }
+                val known = places.flatMap { it.second }.filterNotNull()
+                val least = when (g["minAxisType"]) { "group" -> known.minOrNull(); "custom" -> g["manualMin"]?.toDoubleOrNull(); else -> null }
+                val most = when (g["maxAxisType"]) { "group" -> known.maxOrNull(); "custom" -> g["manualMax"]?.toDoubleOrNull(); else -> null }
+                for ((at, values) in places) all[Sheet.key(at.first, at.second)] = Spark(
+                    when (g["type"]) { "column" -> Spark.Kind.COLUMN; "stacked" -> Spark.Kind.WIN; else -> Spark.Kind.LINE }, values, colour("colorSeries") ?: Styles.BLACK,
+                    mark("negative", "colorNegative"), mark("first", "colorFirst"), mark("last", "colorLast"), mark("high", "colorHigh"), mark("low", "colorLow"), mark("markers", "colorMarkers"), mark("displayXAxis", "colorAxis"), least, most, g.float("lineWeight") ?: 0.75f,
+                )
             }
-        }
-
-        private fun values(areas: List<Area>): List<Any> = rows.flatMap { r ->
-            if (areas.none { r.number in it.top..it.bottom }) emptyList() else r.cells.filterIndexed { i, c -> c.value != null && areas.any { it.has(r.number, r.columns[i]) } }.map { it.value!! }
-        }
-
-        private fun numbers(areas: List<Area>) = values(areas).filterIsInstance<Double>().sorted()
-
-        private fun place(type: String, value: Double?, all: List<Double>): Double = when (type) {
-            "min" -> all.first()
-            "max" -> all.last()
-            "percent" -> all.first() + (all.last() - all.first()) * (value ?: 0.0) / 100
-            "percentile" -> all[((all.size - 1) * (value ?: 0.0).coerceIn(0.0, 100.0) / 100).roundToInt()]
-            else -> value ?: if (type == "autoMin") minOf(all.first(), 0.0) else all.last()
+            return all
         }
     }
 
@@ -398,8 +448,9 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         private const val MOST_CELLS = 1_000_000
         private const val MOST_MERGED = 20_000
         private const val MOST_TABS = 500
+        private const val MOST_NAMES = 20_000
+        private const val MOST_PICTURE = 60 * 1024 * 1024
         private const val PX_PER_POINT = 4f / 3
-        private const val PX_PER_DIGIT = 7f
 
         /** The extensions, with the types that other apps know them by. They differ only in macros, which never run here. */
         val TYPES = mapOf(

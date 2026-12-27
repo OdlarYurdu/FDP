@@ -42,29 +42,3 @@ internal class TableDress(private val area: Area, private val head: Int, private
         )
     }
 }
-
-/** Conditions of which every cell can be asked alone. */
-internal class ConditionDress(override val areas: List<Area>, private val change: Styles.Change, private val holds: (Any?) -> Boolean) : Dress {
-    override fun on(look: Look, cell: Cell?, row: Int, column: Int) = if (holds(cell?.value)) change.on(look) else look
-}
-
-/** A colour between two or three others, by where a number is among all. */
-internal class ScaleDress(override val areas: List<Area>, private val stops: List<Pair<Double, Int>>) : Dress {
-    override fun on(look: Look, cell: Cell?, row: Int, column: Int): Look {
-        val v = cell?.value as? Double ?: return look
-        val after = stops.indexOfFirst { v <= it.first }
-        val colour = if (after == 0) stops.first().second else if (after < 0) stops.last().second else {
-            val (a, b) = stops[after - 1] to stops[after]
-            Styles.mix(b.second, a.second, if (b.first == a.first) 1f else ((v - a.first) / (b.first - a.first)).toFloat())
-        }
-        return look.copy(fill = colour)
-    }
-}
-
-/** A bar behind the number that shows how large it is. */
-internal class BarDress(override val areas: List<Area>, private val least: Double, private val most: Double, private val colour: Int) : Dress {
-    override fun on(look: Look, cell: Cell?, row: Int, column: Int): Look {
-        val v = cell?.value as? Double ?: return look
-        return look.copy(bar = (if (most > least) ((v - least) / (most - least)).toFloat() else 1f).coerceIn(0f, 1f), barColour = colour)
-    }
-}

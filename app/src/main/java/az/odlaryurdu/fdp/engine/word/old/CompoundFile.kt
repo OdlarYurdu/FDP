@@ -131,14 +131,15 @@ internal class CompoundFile(file: File) : Closeable {
         for (name in path) e = children(e)[name.lowercase()] ?: return null
         if (e.type != STREAM) return null
         if (e.size >= limit) return Bytes(chain(e.first, e.size))
-        if (e.size > smallData.size) throw IOException("Damaged document")
+        if (e.size > smallTable.size.toLong() * small) throw IOException("Damaged document")
         val all = ByteArray(e.size.toInt())
         var n = e.first
         var done = 0
         while (done < all.size) {
-            if (n !in smallTable.indices || (n + 1L) * small > smallData.size) throw IOException("Damaged document")
+            if (n !in smallTable.indices || n.toLong() * small >= smallData.size) throw IOException("Damaged document")
             val some = minOf(small, all.size - done)
-            smallData.copyInto(all, done, n * small, n * small + some)
+            // The last piece may be cut off, like the last sector.
+            smallData.copyInto(all, done, n * small, minOf(n * small + some, smallData.size))
             done += some
             n = smallTable[n]
         }

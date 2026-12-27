@@ -260,7 +260,7 @@ private fun TableBar(model: ReaderModel, table: TableModel, low: Boolean, onBack
 private fun Notices(v: SheetView) {
     val text = listOfNotNull(
         stringResource(R.string.table_cut_here).takeIf { v.sheet.cut },
-        stringResource(R.string.table_drawings).takeIf { v.sheet.drawings > 0 },
+        stringResource(R.string.table_drawings).takeIf { v.sheet.lost > 0 },
     ).joinToString(" ")
     var closed by rememberSaveable(v) { mutableStateOf(false) }
     if (text.isEmpty() || closed) return
