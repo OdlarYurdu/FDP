@@ -123,7 +123,7 @@ internal class Styles(private val theme: List<Int>, private val locale: Locale) 
         val own = attr("rgb")?.let { v -> v.takeLast(6).toIntOrNull(16)?.let { it or BLACK } }
         val number = attr("theme")?.toIntOrNull()
         val base = own ?: number?.let { theme.getOrNull(if (it < 4) it xor 1 else it) } ?: attr("indexed")?.toIntOrNull()?.let { indexed.getOrNull(it) } ?: return null
-        val tint = attr("tint")?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+        val tint = attr("tint")?.realFloat() ?: 0f
         // What is written black is written in the usual colour, which is another one on a dark ground.
         if (!ground && tint == 0f && base == BLACK) return null
         return tinted(base, tint)
@@ -199,6 +199,7 @@ internal class Styles(private val theme: List<Int>, private val locale: Locale) 
         }
 
         fun mix(a: Int, b: Int, part: Float): Int {
+            if (part.isNaN()) return b or BLACK
             fun one(shift: Int) = ((a ushr shift and 0xFF) * part + (b ushr shift and 0xFF) * (1 - part)).roundToInt() shl shift
             return BLACK or one(16) or one(8) or one(0)
         }

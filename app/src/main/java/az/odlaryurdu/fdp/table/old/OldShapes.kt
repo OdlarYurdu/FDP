@@ -15,11 +15,13 @@ import az.odlaryurdu.fdp.table.Lines
 import az.odlaryurdu.fdp.table.Look
 import az.odlaryurdu.fdp.table.Outline
 import az.odlaryurdu.fdp.table.Picture
+import az.odlaryurdu.fdp.table.Pixels
 import az.odlaryurdu.fdp.table.Rich
 import az.odlaryurdu.fdp.table.Side
 import az.odlaryurdu.fdp.table.Spot
 import az.odlaryurdu.fdp.table.Stroke
 import az.odlaryurdu.fdp.table.Styles
+import java.io.IOException
 
 /** Puts together what lies over the cells of an old workbook: shapes say where it is, and records of their own what it is. */
 internal class OldShapes(private val all: OldGlobals, private val picture: (Int) -> OldPicture?) {
@@ -32,7 +34,7 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
     private class Frame(val x: Float, val y: Float, val w: Float, val h: Float, val area: IntArray)
 
     fun read(drawing: Bytes, things: List<OldThing>): List<Drawing> {
-        this.things = ArrayDeque(things)
+        this.things = ArrayDeque(things.filter { all.isNew != it.isOld })
         val out = ArrayList<Drawing>()
         if (all.isNew) Drawings.records(drawing) { type, _, body ->
             if (type == WHOLE) Drawings.records(body) { inner, _, group -> if (inner == GROUP) {
@@ -42,7 +44,9 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
                     if (first && kind == SHAPE) first = false else if (kind == SHAPE || kind == GROUP) top(kind, one)?.let(out::add)
                 }
             } }
-        } else for (t in things) old(t)?.let(out::add)
+        }
+        // Some programs write these into new workbooks, too.
+        for (t in things) if (t.isOld) try { old(t)?.let(out::add) } catch (_: RuntimeException) { lost++ } catch (_: IOException) { lost++ }
         return out
     }
 
@@ -180,7 +184,7 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
         fun fill(at: Int) = if (b.u8(at + 3) and 1 != 0) Ground(Styles.WHITE) else all.ground(b.u8(at + 2), b.u8(at + 1), b.u8(at))?.let(::Ground)
         val content: Drawing.Content = when (t.kind) {
             CHART -> t.chart ?: run { lost++; return null }
-            OldSheet.PICTURE -> t.image?.let { i -> bitmap(i)?.let { bytes -> Picture("bmp") { bytes } } } ?: run { lost++; return null }
+            OldSheet.PICTURE -> t.image?.let { i -> Picture("png") { bitmap(i) } } ?: run { lost++; return null }
             1 -> if (b.size < at + 8) return null else Figure("line", null, line(at).let { l -> if (l == null) null else Stroke(l.colour, l.width, l.dash, false, b.u16(at + 4) and 0xF != 0) })
             2, 3 -> if (b.size < at + 8) return null else Figure(if (t.kind == 3) "ellipse" else "rect", fill(at), line(at + 4))
             6 -> {
@@ -202,20 +206,11 @@ internal class OldShapes(private val all: OldGlobals, private val picture: (Int)
     }
 
     /** A picture of Windows without the head that its file would have. */
-    private fun bitmap(b: Bytes): ByteArray? {
-        if (b.size < 20 || b.u16(0) != 9) return null
-        val body = b.from(8)
-        val head = body.i32(0)
-        val depth = if (head == 12) body.u16(10) else body.u16(14)
-        val colours = if (head == 12) (if (depth <= 8) (1 shl depth) * 3 else 0) else body.i32(32).let { if (it == 0 && depth <= 8) 1 shl depth else it.coerceIn(0, 256) } * 4
-        val size = 14 + body.size
-        val from = 14 + head + colours
-        fun number(n: Int) = ByteArray(4) { (n shr 8 * it).toByte() }
-        return byteArrayOf('B'.code.toByte(), 'M'.code.toByte()) + number(size) + number(0) + number(from) + body.copy()
-    }
+    private fun bitmap(b: Bytes): ByteArray? = if (b.size < 20 || b.u16(0) != 9) null else Pixels.read(b.from(8).copy(), 0, -1, false, null, MOST_PIXELS)?.png()
 
     companion object {
         const val CHART = 5
+        private const val MOST_PIXELS = 16_000_000L
         private const val BUTTON = 7
         private const val WHOLE = 0xF002
         private const val GROUP = 0xF003

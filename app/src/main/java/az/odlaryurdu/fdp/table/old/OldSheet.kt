@@ -27,6 +27,9 @@ internal class OldThing(val number: Int, val kind: Int, val body: Bytes) {
     /** A picture that stands right behind it, in books before Excel 97. */
     var image: Bytes? = null
 
+    /** Whether it is described as before Excel 97. */
+    val isOld = body.size >= 4 && (body.u16(0) != 0x15 || body.u16(2) == 0)
+
     /** Whether somebody has set the tick, for a box or a button to choose with. */
     val isChecked: Boolean get() {
         var at = 0
@@ -190,7 +193,7 @@ internal class OldSheet(private val all: OldGlobals, private val b: Bytes, priva
 
     /** Numbers that fit are packed into four bytes. */
     private fun short(v: Int): Double {
-        val n = if (v and 2 != 0) (v shr 2).toDouble() else Double.fromBits(v.toLong() and 0xFFFFFFFCL shl 32)
+        val n = if (v and 2 != 0) (v shr 2).toDouble() else Double.fromBits(v.toLong() and 0xFFFFFFFCL shl 32).let { if (it.isFinite()) it else 0.0 }
         return if (v and 1 != 0) n / 100 else n
     }
 
@@ -219,10 +222,10 @@ internal class OldSheet(private val all: OldGlobals, private val b: Bytes, priva
 
     private fun thing(r: Record, records: Records) {
         val x = r.body
-        val t = if (all.isNew) OldThing(if (x.size >= 8) x.u16(6) else 0, if (x.size >= 8) x.u16(4) else 0, x) else OldThing(x.u16(6), x.u16(4), x)
+        val t = OldThing(if (x.size >= 8) x.u16(6) else 0, if (x.size >= 8) x.u16(4) else 0, x)
         if (things.size < 5000) things += t
         for (extra in r.parts.drop(1)) drawing.write(extra.data, extra.start, extra.size)
-        if (!all.isNew && t.kind == PICTURE && records.peek()?.id == 0x7F) records.next()?.let { i ->
+        if (t.isOld && t.kind == PICTURE && records.peek()?.id == 0x7F) records.next()?.let { i ->
             val out = java.io.ByteArrayOutputStream()
             i.parts.forEach { out.write(it.data, it.start, it.size) }
             t.image = Bytes(out.toByteArray())

@@ -80,7 +80,7 @@ internal class OldRules(private val all: OldGlobals) {
             return Rule.Limit(type, own)
         }
         fun colour(): Int? {
-            val tint = b.f64(at + 8).toFloat().takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+            val tint = b.f64(at + 8).toFloat().coerceIn(-1f, 1f)
             val c = when (b.i32(at)) {
                 1 -> all.colour(b.i32(at + 4) and 0x7F)
                 2 -> Styles.BLACK or (b.u8(at + 4) shl 16) or (b.u8(at + 5) shl 8) or b.u8(at + 6)

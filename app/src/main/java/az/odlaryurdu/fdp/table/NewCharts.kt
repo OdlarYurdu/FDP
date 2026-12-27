@@ -54,7 +54,7 @@ internal class NewCharts(private val theme: List<Int>, private val refer: Refer)
         val values = nodes.firstOrNull { it.child("valScaling") != null }
         fun hidden(n: Node?) = n == null || n.flag("hidden") == true
         fun title(n: Node?) = n?.child("title")?.let { t -> words(t, base)?.let { Title(it) } }
-        fun number(n: Node?, name: String) = n?.child("valScaling")?.get(name)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        fun number(n: Node?, name: String) = n?.child("valScaling")?.get(name)?.real()
         val axes = if (round || made.isEmpty()) emptyList() else listOf(
             Ruler(X, Ruler.Kind.PLACES, 'b', hidden(places), Y, reversed = lying, line = Stroke(soft), letters = inks.letters(places?.at("txPr", "p", "pPr", "defRPr"), base), ticks = "none", title = title(places)),
             Ruler(Y, Ruler.Kind.VALUES, 'l', hidden(values), X, number(values, "min"), number(values, "max"), number(values, "majorUnit"), grid = values?.child("majorGridlines")?.let { inks.line(it.child("spPr"), Stroke(Styles.mix(dark, pale, 0.15f))) }, line = null, letters = inks.letters(values?.at("txPr", "p", "pPr", "defRPr"), base), ticks = "none", title = title(values)),
@@ -73,7 +73,7 @@ internal class NewCharts(private val theme: List<Int>, private val refer: Refer)
         }
         val names = of.all("strDim").firstOrNull { it["type"] == "cat" } ?: of.child("strDim")
         val numbers = of.children.filter { it.name == "numDim" }.let { all -> all.firstOrNull { it["type"] in setOf("val", "size", "colorVal") } ?: all.firstOrNull() }
-        val values = kept(numbers).firstOrNull()?.map { it?.trim()?.toDoubleOrNull()?.takeIf(Double::isFinite) }?.takeIf { l -> l.any { it != null } }
+        val values = kept(numbers).firstOrNull()?.map { it?.trim()?.real() }?.takeIf { l -> l.any { it != null } }
         val found = if (values == null) numbers?.child("f")?.text?.let(refer).orEmpty().take(MOST) else emptyList()
         val levels = kept(names).takeIf { l -> l.any { x -> x.any { it != null } } } ?: names?.child("f")?.text?.let(refer)?.map { it.first?.toString() }?.let { listOf(it) }.orEmpty()
         return Data(levels, values ?: found.map { it.first as? Double }, numbers?.child("lvl")?.get("formatCode") ?: found.firstOrNull()?.second ?: NumberFormats.GENERAL)
@@ -159,7 +159,7 @@ internal class NewCharts(private val theme: List<Int>, private val refer: Refer)
             val mean = known.average()
             val spread = sqrt(known.sumOf { (it - mean) * (it - mean) } / (known.size - 1).coerceAtLeast(1))
             // The usual width is that of Scott's rule.
-            val width = (bins.value("binSize")?.toDoubleOrNull() ?: bins.value("binCount")?.toDoubleOrNull()?.let { (high - low) / it } ?: (3.5 * spread / cbrt(known.size.toDouble()))).takeIf { it > 0 && it.isFinite() } ?: 1.0
+            val width = (bins.value("binSize")?.real() ?: bins.value("binCount")?.real()?.let { (high - low) / it } ?: (3.5 * spread / cbrt(known.size.toDouble()))).takeIf { it > 0 && it.isFinite() } ?: 1.0
             val n = ceil((high - low) / width - 1e-9).toInt().coerceIn(1, 200)
             val counts = DoubleArray(n)
             for (v in known) counts[(ceil((v - low) / width - 1e-9).toInt() - 1).coerceIn(0, n - 1)]++

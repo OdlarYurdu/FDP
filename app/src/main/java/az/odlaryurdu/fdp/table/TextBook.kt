@@ -39,7 +39,7 @@ class TextBook(private val file: File, name: String, val isTabbed: Boolean, priv
         val t = text.trim()
         if (t.length !in 1..15 || t.none { it in '0'..'9' }) return text
         if (!NUMBER.matches(t) || t.trimStart('-').let { it.length > 1 && it[0] == '0' && it[1].isDigit() }) return text
-        val number = t.replace(',', '.').toDoubleOrNull() ?: return text
+        val number = t.replace(',', '.').real() ?: return text
         // Only if it is shown as it was written.
         return if (NumberFormats(locale).general(number).replace(DecimalFormatSymbols.getInstance(locale).decimalSeparator, '.') == t.replace(',', '.')) number else Written(text, number)
     }

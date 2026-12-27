@@ -298,7 +298,7 @@ internal class OldChart(private val all: OldGlobals, private val references: Ref
         val start = b.f64(2).takeIf { it.isFinite() }
         return Chart.Trend(
             when (b.u8(0)) { 0 -> if (order <= 1) "linear" else "poly"; 1 -> "exp"; 2 -> "log"; 3 -> "power"; else -> "movingAvg" }, order.coerceIn(2, 6), order.coerceIn(2, 255),
-            b.f64(12).takeIf { it.isFinite() } ?: 0.0, b.f64(20).takeIf { it.isFinite() } ?: 0.0, start, stroke(s.child(DATA_FORMAT)?.child(LINE_FORMAT)?.b, Stroke(Styles.BLACK, 2f)) ?: Stroke(c, 1f), b.u8(10) != 0, b.u8(11) != 0, name(s).ifEmpty { null }, usual,
+            b.f64(12), b.f64(20), start, stroke(s.child(DATA_FORMAT)?.child(LINE_FORMAT)?.b, Stroke(Styles.BLACK, 2f)) ?: Stroke(c, 1f), b.u8(10) != 0, b.u8(11) != 0, name(s).ifEmpty { null }, usual,
         )
     }
 

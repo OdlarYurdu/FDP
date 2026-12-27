@@ -155,7 +155,7 @@ class NumberFormats(private val locale: Locale, private val since1904: Boolean =
                     val sum = Regex("(<=|>=|<>|<|>|=)\\s*(-?[\\d.]+)").matchEntire(inner)
                     when {
                         inner.startsWith("$") -> plain.append(inner.drop(1).substringBefore('-'))
-                        sum != null -> limit = sum.groupValues[2].toDoubleOrNull()?.let { Limit(sum.groupValues[1], it) }
+                        sum != null -> limit = sum.groupValues[2].real()?.let { Limit(sum.groupValues[1], it) }
                         low.isNotEmpty() && low.all { it == low[0] } && low[0] in "hms" -> add(Part.Time(low[0], low.length, elapsed = true))
                         else -> (COLOURS[low] ?: if (low.startsWith("color")) INDEXED.getOrNull((low.drop(5).trim().toIntOrNull() ?: -9) + 7) else null)?.let { colour = it }
                     }

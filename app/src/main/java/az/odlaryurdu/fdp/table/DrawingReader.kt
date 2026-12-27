@@ -60,7 +60,7 @@ internal class DrawingReader(theme: List<Int>, private val target: (String) -> S
     private fun part(n: Node, f: Frame, to: MutableList<Drawing.Part>, depth: Int) {
         if (to.size > 500 || depth > 10) return
         val own = when (n.name) { "graphicFrame" -> n.child("xfrm"); "grpSp" -> n.at("grpSpPr", "xfrm"); else -> n.at("spPr", "xfrm") }
-        fun num(tag: String, key: String) = own?.child(tag)?.get(key)?.toDoubleOrNull() ?: 0.0
+        fun num(tag: String, key: String) = own?.child(tag)?.get(key)?.real() ?: 0.0
         // The anchor says where the outermost one is; only those in groups have places of their own.
         val inside = f !== Frame.WHOLE && own != null
         val x = if (inside) f.x(num("off", "x")) else 0f
@@ -121,7 +121,7 @@ internal class DrawingReader(theme: List<Int>, private val target: (String) -> S
         return Figure(
             if (outline.isNotEmpty()) "" else sp?.child("prstGeom")?.get("prst") ?: if (n.name == "cxnSp") "line" else "rect", fill, line, words,
             when (pr?.get("anchor")) { "ctr" -> Level.MIDDLE; "b" -> Level.BOTTOM; else -> Level.TOP }, floatArrayOf(pad("lIns", 9.6f), pad("tIns", 4.8f), pad("rIns", 9.6f), pad("bIns", 4.8f)), outline,
-            sp?.at("prstGeom", "avLst")?.all("gd").orEmpty().mapNotNull { g -> g["fmla"]?.removePrefix("val ")?.toFloatOrNull()?.let { g["name"].orEmpty() to it / 100_000 } }.toMap(), pr?.get("wrap") != "none",
+            sp?.at("prstGeom", "avLst")?.all("gd").orEmpty().mapNotNull { g -> g["fmla"]?.removePrefix("val ")?.realFloat()?.let { g["name"].orEmpty() to it / 100_000 } }.toMap(), pr?.get("wrap") != "none",
         )
     }
 

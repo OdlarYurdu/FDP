@@ -231,6 +231,11 @@ class GridPainter(private val fonts: GridFonts, scope: CoroutineScope? = null) {
                         var to = column
                         if (d.side != Side.RIGHT) while (sx(to + 1) - box.left < need && to + 1 < v.columns.count && isFree(v, joined, row, to + 1)) to++
                         if (d.side != Side.LEFT) while (box.right - sx(from) < need && from > 0 && isFree(v, joined, row, from - 1)) from--
+                        if (sheet.grid) open(canvas, v, c, row, from, to, when (d.side) {
+                            Side.RIGHT -> box.right - need..box.right
+                            Side.CENTRE -> box.centerX() - need / 2..box.centerX() + need / 2
+                            else -> box.left..box.left + need
+                        }, ::sx)
                         words(canvas, d, v, sx(from), sx(to + 1))
                     } else words(canvas, d, v, box.left, box.right)
                 }
@@ -305,6 +310,17 @@ class GridPainter(private val fonts: GridFonts, scope: CoroutineScope? = null) {
             canvas.drawRect(box, line)
         }
         canvas.restore()
+    }
+
+    /** Takes away the thin lines of the sheet between the places [from] and [to] where [words] go through them. */
+    private fun open(canvas: Canvas, v: SheetView, c: GridColours, row: Int, from: Int, to: Int, words: ClosedFloatingPointRange<Float>, x: (Int) -> Float) {
+        val thin = max(1f, v.density * 0.75f)
+        fill.color = c.paper
+        for (column in from until to) {
+            val at = x(column + 1)
+            if (at !in words || v.sheet.look(v.sheet.cell(row, column), row, column).fill != null) continue
+            canvas.drawRect(at - thin, box.top, at, box.bottom - thin, fill)
+        }
     }
 
     /** Whether a place without a cell can have a look all the same. */

@@ -63,6 +63,8 @@ class Chart(
         val apart: Map<Int, Int> = emptyMap(), val apartAll: Int = 0,
         val negative: Ground? = null,
     ) {
+        /** Whether the places are numbers. */
+        val isNumbered = places.firstOrNull()?.any { it is Double } == true
         /** One without a name gets the one that Excel gives it. */
         val shownName get() = name.ifEmpty { "Series${number + 1}" }
     }

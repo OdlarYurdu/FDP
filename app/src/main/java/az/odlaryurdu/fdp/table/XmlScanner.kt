@@ -5,6 +5,10 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.PushbackInputStream
 
+/** The number that is written here. "NaN" and what is beyond all measure are none. */
+internal fun String.real(): Double? = toDoubleOrNull()?.takeIf { it.isFinite() }
+internal fun String.realFloat(): Float? = toFloatOrNull()?.takeIf { it.isFinite() }
+
 /**
  * Goes through XML piece by piece. It knows no entities but the five of the language itself, so there is nothing a file could
  * have expanded or fetched. Names come without their prefixes.
@@ -42,7 +46,7 @@ internal class XmlScanner(input: InputStream) : AutoCloseable {
 
     fun flag(key: String): Boolean? = attr(key)?.let { it == "1" || it == "true" || it == "on" }
     fun int(key: String): Int? = attr(key)?.toIntOrNull()
-    fun float(key: String): Float? = attr(key)?.toFloatOrNull()?.takeIf { it.isFinite() }
+    fun float(key: String): Float? = attr(key)?.realFloat()
 
     private fun read(): Int {
         if (at == end) {
@@ -261,7 +265,7 @@ internal class XmlScanner(input: InputStream) : AutoCloseable {
     class Node(val name: String, private val keys: Array<String>, private val values: Array<String>, val children: List<Node>, val text: String) {
         operator fun get(key: String): String? = keys.indexOf(key).let { if (it < 0) null else values[it] }
         fun int(key: String) = get(key)?.toIntOrNull()
-        fun float(key: String) = get(key)?.toFloatOrNull()?.takeIf { it.isFinite() }
+        fun float(key: String) = get(key)?.realFloat()
         fun flag(key: String) = get(key)?.let { it == "1" || it == "true" }
 
         fun child(name: String): Node? = children.firstOrNull { it.name == name }

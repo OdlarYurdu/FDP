@@ -175,7 +175,7 @@ internal class Conditions(private val sheet: Sheet, private val compute: Compute
 
     /** The number that a limit stands for. Those of a formula count from the first cell. */
     private fun place(r: Rule, l: Rule.Limit, all: List<Double>): Double? {
-        val own by lazy { l.value?.let { t -> t.toDoubleOrNull() ?: r.areas[0].let { compute.value(t, here(r, it.top, it.left)) as? Double } } }
+        val own by lazy { l.value?.let { t -> t.real() ?: r.areas[0].let { compute.value(t, here(r, it.top, it.left)) as? Double } } }
         return when (l.type) {
             "min", "autoMin" -> all.first()
             "max", "autoMax" -> all.last()

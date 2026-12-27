@@ -232,9 +232,9 @@ internal class Compute(private val names: Map<String, String>, private val since
     /** A number, a share or a date that is written as words. */
     fun parse(s: String): Double? {
         val t = s.replace('\u00a0', ' ').trim()
-        if (NUMBER.matches(t)) return t.toDoubleOrNull()?.takeIf { it.isFinite() }
+        if (NUMBER.matches(t)) return t.real()
         if (t.endsWith("%")) return parse(t.dropLast(1))?.div(100)
-        if (GROUPED.matches(t)) return t.replace(",", "").toDoubleOrNull()
+        if (GROUPED.matches(t)) return t.replace(",", "").real()
         if (t.startsWith("$") || t.startsWith("-$")) return parse(t.replaceFirst("$", ""))
         if (t.length > 40 || t.none { it.isDigit() }) return null
         TIME.matchEntire(t)?.let { return time(it) }

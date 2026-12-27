@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
 
@@ -70,8 +71,18 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
 
     private class Link(val type: String, val path: String, val outside: Boolean)
 
+    /** Some programs write the names of the parts as on Windows, or in small letters only. */
+    @Volatile private var plain: Map<String, String>? = null
+
+    private fun entry(zip: ZipFile, path: String): ZipEntry? {
+        zip.getEntry(path)?.let { return it }
+        fun plain(name: String) = name.replace('\\', '/').trimStart('/').lowercase()
+        val all = plain ?: zip.entries().asSequence().take(MOST_PARTS).associate { plain(it.name) to it.name }.also { plain = it }
+        return all[plain(path)]?.let(zip::getEntry)
+    }
+
     private fun open(zip: ZipFile, path: String?): XmlScanner? {
-        val entry = zip.getEntry(path ?: return null) ?: return null
+        val entry = entry(zip, path ?: return null) ?: return null
         return XmlScanner(object : FilterInputStream(zip.getInputStream(entry)) {
             override fun read(): Int = super.read().also { if (it >= 0) used(1) }
             override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) used(it) }
@@ -193,7 +204,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
     /** Of a picture, whenever it is looked at. */
     private fun bytes(path: String): ByteArray? = try {
         ZipFile(file).use { zip ->
-            val entry = zip.getEntry(path)
+            val entry = entry(zip, path)
             if (entry == null || entry.size > MOST_PICTURE) null else zip.getInputStream(entry).use { it.upTo(MOST_PICTURE) }
         }
     } catch (_: IOException) {
@@ -351,7 +362,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
                     type == "e" -> Failure(v.toString())
                     type == "inlineStr" -> v
                     type == "str" || type == "d" -> plain(v.toString())
-                    else -> v.toString().trim().toDoubleOrNull() ?: v.ifBlank { null }
+                    else -> v.toString().trim().real() ?: v.ifBlank { null }
                 }.let { if (it is CharSequence && it.isEmpty()) null else it },
                 look, formula,
             )
@@ -431,8 +442,8 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
                     at to s.child("f")?.text?.let(references::values).orEmpty().take(2000).map { it.first as? Double }.let { l -> if (g["displayEmptyCellsAs"] == "zero") l.map { it ?: 0.0 } else if (g["displayEmptyCellsAs"] == "span") l.filterNotNull() else l }
                 }
                 val known = places.flatMap { it.second }.filterNotNull()
-                val least = when (g["minAxisType"]) { "group" -> known.minOrNull(); "custom" -> g["manualMin"]?.toDoubleOrNull(); else -> null }
-                val most = when (g["maxAxisType"]) { "group" -> known.maxOrNull(); "custom" -> g["manualMax"]?.toDoubleOrNull(); else -> null }
+                val least = when (g["minAxisType"]) { "group" -> known.minOrNull(); "custom" -> g["manualMin"]?.real(); else -> null }
+                val most = when (g["maxAxisType"]) { "group" -> known.maxOrNull(); "custom" -> g["manualMax"]?.real(); else -> null }
                 for ((at, values) in places) all[Sheet.key(at.first, at.second)] = Spark(
                     when (g["type"]) { "column" -> Spark.Kind.COLUMN; "stacked" -> Spark.Kind.WIN; else -> Spark.Kind.LINE }, values, colour("colorSeries") ?: Styles.BLACK,
                     mark("negative", "colorNegative"), mark("first", "colorFirst"), mark("last", "colorLast"), mark("high", "colorHigh"), mark("low", "colorLow"), mark("markers", "colorMarkers"), mark("displayXAxis", "colorAxis"), least, most, g.float("lineWeight") ?: 0.75f,
@@ -447,6 +458,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         private const val MOST_CELLS = 1_000_000
         private const val MOST_MERGED = 20_000
         private const val MOST_TABS = 500
+        private const val MOST_PARTS = 20_000
         private const val MOST_NAMES = 20_000
         private const val MOST_PICTURE = 60 * 1024 * 1024
         private const val PX_PER_POINT = 4f / 3

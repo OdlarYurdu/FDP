@@ -53,7 +53,7 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
 
     private fun place(of: Node?, whole: Boolean = false): FloatArray? {
         val l = of?.at("layout", "manualLayout") ?: return null
-        fun one(name: String) = l.value(name)?.toFloatOrNull()?.takeIf { it.isFinite() }
+        fun one(name: String) = l.value(name)?.realFloat()
         val x = one("x") ?: return null
         val y = one("y") ?: return null
         val w = one("w") ?: 0f
@@ -101,7 +101,7 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
         for (p in kept.all("pt")) {
             val v = p.child("v")?.text ?: continue
             val i = p.int("idx") ?: continue
-            if (i in list.indices) list[i] = if (words) v else v.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: if (numbers) null else v
+            if (i in list.indices) list[i] = if (words) v else v.trim().real() ?: if (numbers) null else v
         }
         return Values(list.toList(), kept.child("formatCode")?.text?.ifEmpty { null } ?: NumberFormats.GENERAL)
     }
@@ -176,7 +176,7 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
             val auto = before?.takeIf { sign == null || sign == "auto" }
             val spot = n?.child("spPr")
             return Marker(
-                if (sign == null || sign == "auto") auto?.sign ?: SIGNS[number % SIGNS.size] else sign, ((n?.value("size")?.toFloatOrNull() ?: auto?.size ?: if (sign == null || sign == "auto") 7f else 5f)).coerceIn(2f, 72f) * Pen.PX,
+                if (sign == null || sign == "auto") auto?.sign ?: SIGNS[number % SIGNS.size] else sign, ((n?.value("size")?.realFloat() ?: auto?.size ?: if (sign == null || sign == "auto") 7f else 5f)).coerceIn(2f, 72f) * Pen.PX,
                 inks.fill(spot, auto?.fill ?: Ground(line)), inks.line(spot, auto?.line ?: Stroke(line)),
             )
         }
@@ -216,7 +216,7 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
                 n.value("dLblPos") ?: usual?.where, n.child("separator")?.text ?: usual?.between ?: ", ",
                 n.child("numFmt")?.let { f -> f["formatCode"].takeIf { f.flag("sourceLinked") != true } } ?: usual?.format ?: format.takeIf { it != NumberFormats.GENERAL },
                 letters, inks.lines(n.at("tx", "rich"), letters, Side.CENTRE), inks.fill(n.child("spPr"), usual?.ground), inks.line(n.child("spPr"), usual?.edge), turn(n.child("txPr") ?: n.at("tx", "rich")) ?: usual?.turn ?: 0,
-                n.at("layout", "manualLayout")?.let { l -> floatArrayOf(l.value("x")?.toFloatOrNull() ?: 0f, l.value("y")?.toFloatOrNull() ?: 0f) }?.takeIf { m -> m.all { it.isFinite() } },
+                n.at("layout", "manualLayout")?.let { l -> floatArrayOf(l.value("x")?.realFloat() ?: 0f, l.value("y")?.realFloat() ?: 0f) }?.takeIf { m -> m.all { it.isFinite() } },
             )
             return tag.takeIf { it.value || it.place || it.series || it.percent || it.size || it.words?.isEmpty == false }
         }
@@ -227,13 +227,13 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
 
     private fun trend(of: Node, base: Letters, colour: Int) = Chart.Trend(
         of.value("trendlineType") ?: "linear", (of.value("order")?.toIntOrNull() ?: 2).coerceIn(2, 6), (of.value("period")?.toIntOrNull() ?: 2).coerceIn(2, 255),
-        of.value("forward")?.toDoubleOrNull() ?: 0.0, of.value("backward")?.toDoubleOrNull() ?: 0.0, of.value("intercept")?.toDoubleOrNull(),
+        of.value("forward")?.real() ?: 0.0, of.value("backward")?.real() ?: 0.0, of.value("intercept")?.real(),
         inks.line(of.child("spPr"), Stroke(if (of.child("spPr") == null) dark else colour, 1f)) ?: Stroke(0, 0f), of.yes("dispEq") == true, of.yes("dispRSqr") == true, of.child("name")?.text, inks.letters(of.at("trendlineLbl", "txPr", "p", "pPr", "defRPr"), base),
     )
 
     private fun errors(of: Node, values: List<Double?>, kind: Kind): Chart.Errors {
         val known = values.filterNotNull()
-        val v = of.value("val")?.toDoubleOrNull() ?: 0.0
+        val v = of.value("val")?.real() ?: 0.0
         val mean = if (known.isEmpty()) 0.0 else known.average()
         val spread = if (known.size < 2) 0.0 else sqrt(known.sumOf { (it - mean) * (it - mean) } / (known.size - 1))
         val by = of.value("errValType") ?: "fixedVal"
@@ -255,7 +255,7 @@ internal class ChartReader(private val theme: List<Int>, private val refer: Refe
         val line = Styles.mix(pale, dark, 0.52f)
         val letters = inks.letters(of.at("txPr", "p", "pPr", "defRPr"), base)
         fun id(name: String) = of.value(name)?.toLongOrNull()?.toInt() ?: 0
-        fun number(n: Node?, name: String) = n?.value(name)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        fun number(n: Node?, name: String) = n?.value(name)?.real()
         val unit = of.child("dispUnits")
         return Ruler(
             id("axId"), when (of.name) { "valAx" -> Ruler.Kind.VALUES; "dateAx" -> Ruler.Kind.DATES; else -> Ruler.Kind.PLACES }, of.value("axPos")?.firstOrNull() ?: 'b', of.yes("delete") == true, id("crossAx"),

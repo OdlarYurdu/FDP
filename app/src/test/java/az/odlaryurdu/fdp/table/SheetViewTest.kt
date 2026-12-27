@@ -8,6 +8,9 @@ import org.junit.Test
 import java.io.File
 import java.util.Base64
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 class SheetViewTest {
     private val book = XlsxBook(File("src/androidTest/assets/cedvel.xlsx"), Locale.US)
@@ -124,5 +127,45 @@ class SheetViewTest {
         val html = TablePages.sheet(sheet(listOf("<b>&", 1e-7), merged = listOf(Area(0, 0, 5, 0))), formats, null, font) { _, _ -> "" }!!.html
         assertTrue(html, "&lt;b&gt;&amp;" in html && "<b>" !in html && "<thead>" !in html)
         assertNull(TablePages.sheet(sheet(listOf(null, " ")), formats, "x", font) { _, _ -> "" })
+    }
+
+    @Test fun printsWordsThatAreLongerThanTheirPlace() {
+        val long = "Words that are much longer than one place"
+        fun html(side: Side, vararg row: Any?) = TablePages.sheet(sheet(row.toList(), looks = listOf(Look(side = side))), formats, null, { "" }) { _, _ -> "" }!!.html
+        fun places(html: String) = Regex("<col ").findAll(html).count()
+        fun left(html: String) = Regex("margin-left:(-?\\d+)px").find(html)!!.groupValues[1].toInt()
+        // The paper goes on as far as the words do.
+        val alone = html(Side.LEFT, long)
+        assertTrue(alone, places(alone) in 4..8)
+        assertEquals(0, left(alone))
+        // They begin in the places before them when they stand at the right or in the middle.
+        assertTrue(left(html(Side.RIGHT, null, null, null, null, null, long)) < -128)
+        assertTrue(left(html(Side.CENTRE, null, null, null, null, null, long)) < -64)
+        assertEquals(1, places(html(Side.RIGHT, long)))
+        // What is beside them stops them, and thin lines are taken away only below them.
+        val stopped = html(Side.LEFT, long, 5.0)
+        assertTrue(places(stopped) == 2 && "<i style" !in stopped)
+        assertTrue("<i style" in alone)
+        // However long they are, everything else can still be read.
+        assertTrue(places(html(Side.LEFT, long.repeat(50))) < 20)
+    }
+
+    @Test fun readsPartsWithNamesAsOnWindows() {
+        val file = File.createTempFile("names", ".xlsx")
+        try {
+            ZipFile(File("src/androidTest/assets/cedvel.xlsx")).use { from ->
+                ZipOutputStream(file.outputStream()).use { to ->
+                    for (e in from.entries()) {
+                        to.putNextEntry(ZipEntry(e.name.lowercase().replace('/', '\\')))
+                        from.getInputStream(e).use { it.copyTo(to) }
+                    }
+                }
+            }
+            val other = XlsxBook(file, Locale.US)
+            assertEquals(book.tabs.map { it.name }, other.tabs.map { it.name })
+            for (i in book.tabs.indices) assertEquals(book.load(i).rows.map { r -> r.cells.map { it.value.toString() } }, other.load(i).rows.map { r -> r.cells.map { it.value.toString() } })
+        } finally {
+            file.delete()
+        }
     }
 }

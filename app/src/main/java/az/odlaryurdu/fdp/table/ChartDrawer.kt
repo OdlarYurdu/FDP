@@ -383,7 +383,7 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
             var low = Double.MAX_VALUE
             var high = -Double.MAX_VALUE
             fun see(v: Double?) { if (v != null && (line.r?.log == null || v > 0)) { low = min(low, v); high = max(high, v) } }
-            for (g in gs) if (x) g.series.forEach { s -> if (numbers(s)) s.places[0].forEach { see(it as? Double) } else { see(1.0); see(s.values.size.toDouble()) } }
+            for (g in gs) if (x) g.series.forEach { s -> if (s.isNumbered) s.places[0].forEach { see(it as? Double) } else { see(1.0); see(s.values.size.toDouble()) } }
             else if (g.stacking == Stacking.NONE) g.series.forEach { s -> s.values.forEach(::see); for (e in s.errors) if (e.upright) s.values.forEachIndexed { i, v -> if (v != null) { e.plus.getOrNull(i)?.let { see(v + it) }; e.minus.getOrNull(i)?.let { see(v - it) } } } }
             else stacks(g, count(g.series)).forEach { s -> s.forEach { see(it?.first); see(it?.second) } }
             if (gs.any { it.kind == Kind.BUBBLE } && high > low) { val by = (high - low) * 0.12; if (low < 0 || low - by > 0) low -= by; high += by }
@@ -581,7 +581,7 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
                 val ys = s.y.scale!!
                 fun y(v: Double) = if (s.lying) plot.l + ys.at(v) * plot.width else plot.b - ys.at(v) * plot.height
                 fun x(series: Series, i: Int): Float? = when {
-                    xs.scale != null -> (if (numbers(series)) series.places.getOrNull(0)?.getOrNull(i) as? Double else i + 1.0)?.let { v -> plot.l + xs.scale!!.at(v) * plot.width }
+                    xs.scale != null -> (if (series.isNumbered) series.places.getOrNull(0)?.getOrNull(i) as? Double else i + 1.0)?.let { v -> plot.l + xs.scale!!.at(v) * plot.width }
                     xs.days != null -> (day(series, i) ?: day(s.groups.flatMap { it.series }.firstOrNull { it.places.isNotEmpty() }, i))?.let { px(xs, xs.at(it)) }
                     else -> px(xs, xs.at(i.toDouble()))
                 }
@@ -631,7 +631,6 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
         }
     }
 
-    private fun numbers(s: Series) = s.places.firstOrNull()?.any { it is Double } == true
 
     /** Between which parts of an axis with places the marks are. */
     private fun places(line: Line): List<Float> {
@@ -865,7 +864,7 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
                     val at = if (bar != null && g.kind != Kind.BUBBLE) (if (lying) (bar[1] + bar[3]) / 2 else (bar[0] + bar[2]) / 2) else px
                     if (lying) { straight(a, at, b, at, e.line); straight(b, at - caps, b, at + caps, e.line) } else { straight(at, a, at, b, e.line); straight(at - caps, b, at + caps, b, e.line) }
                 } else {
-                    val own = (if (numbers(s)) s.places[0].getOrNull(i) as? Double else i + 1.0) ?: continue
+                    val own = (if (s.isNumbered) s.places[0].getOrNull(i) as? Double else i + 1.0) ?: continue
                     val b = plot.l + xs.scale!!.at(own + sign * by) * plot.width
                     straight(px, y(v), b, y(v), e.line); straight(b, y(v) - caps, b, y(v) + caps, e.line)
                 }
@@ -875,7 +874,7 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
 
     private fun trends(s: Series, xs: Line, plot: Rect, x: (Series, Int) -> Float?, y: (Double) -> Float, lying: Boolean, tags: MutableList<() -> Unit>) {
         for (t in s.trends) {
-            val known = s.values.indices.mapNotNull { i -> s.values[i]?.let { v -> (if (xs.scale != null && numbers(s)) s.places[0].getOrNull(i) as? Double else if (xs.days != null) day(s, i) else i + 1.0)?.let { it to v } } }
+            val known = s.values.indices.mapNotNull { i -> s.values[i]?.let { v -> (if (xs.scale != null && s.isNumbered) s.places[0].getOrNull(i) as? Double else if (xs.days != null) day(s, i) else i + 1.0)?.let { it to v } } }
             if (known.size < 2) continue
             fun px(v: Double): Float = xs.scale?.let { plot.l + it.at(v) * plot.width } ?: xs.at(if (xs.days != null) v else v - 1).let { if (lying) plot.b - it * plot.height else plot.l + it * plot.width }
             val at = ArrayList<Pair<Float, Float>>()
@@ -904,19 +903,23 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
 
     private fun own(t: Tag) = t.words?.lines?.firstNotNullOfOrNull { it.pieces.firstOrNull() }?.second ?: t.letters
 
-    private fun words(t: Tag, s: Series, i: Int, value: Double?, share: Double?): List<String>? {
+    private fun words(t: Tag, s: Series, i: Int, value: Double?, share: Double?, room: Float = w * 0.3f): List<String>? {
         val format = t.format ?: s.format
         val text = t.words?.text ?: listOfNotNull(
             s.shownName.takeIf { t.series }, (place(s, i).ifEmpty { (i + 1).toString() }).takeIf { t.place }, value?.let { shown(it, format) }?.takeIf { t.value },
             s.sizes.getOrNull(i)?.takeIf { t.size }?.let { shown(it, NumberFormats.GENERAL) }, share?.takeIf { t.percent }?.let { shown(it, if (t.format != null && '%' in t.format) t.format else "0%") },
         ).joinToString(t.between)
-        return if (text.isBlank() || value == null) null else text.split('\n').flatMap { wrap(it, own(t), w * 0.3f) }
+        return if (text.isBlank() || value == null) null else text.split('\n').flatMap { wrap(it, own(t), room) }
     }
 
+    private var tagged = 0
+
     /** What stands beside a point. [where] finds the middle and the upper edge for its size, and what is below it. */
-    private fun tag(t: Tag, s: Series, i: Int, value: Double?, share: Double?, where: (Float, Float) -> Triple<Float, Float, Ground?>) {
+    private fun tag(t: Tag, s: Series, i: Int, value: Double?, share: Double?, room: Float = w * 0.3f, where: (Float, Float) -> Triple<Float, Float, Ground?>) {
+        // So many could not be read anyway.
+        if (tagged++ >= MOST_TAGS) return
         val own = own(t)
-        val lines = words(t, s, i, value, share) ?: return
+        val lines = words(t, s, i, value, share, room) ?: return
         val key = if (t.key) own.size else 0f
         val wide = lines.maxOf { pen.width(it, own) } + key * 1.4f
         val high = lines.size * pen.line(own)
@@ -940,12 +943,14 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
         val rings = if (g.kind == Kind.PIE) g.series.take(1) else g.series
         if (rings.isEmpty()) return
         val outside = g.kind == Kind.PIE && rings[0].tags?.let { t -> (listOf(t.all) + t.own.values).any { it != null && it.where in setOf(null, "bestFit", "outEnd") } } == true
-        fun share(s: Series, i: Int) = s.values.sumOf { abs(it ?: 0.0) }.let { if (it > 0) abs(s.values[i] ?: 0.0) / it else 0.0 }
+        val sums = rings.associateWith { s -> s.values.sumOf { abs(it ?: 0.0) } }
+        fun share(s: Series, i: Int) = sums.getValue(s).let { if (it > 0) abs(s.values[i] ?: 0.0) / it else 0.0 }
         // Words beside the slices need room around them.
         val beside = if (!outside) 0f to 0f else rings[0].let { s -> s.values.indices.mapNotNull { i -> s.tags?.at(i)?.let { t -> words(t, s, i, s.values[i], share(s, i))?.let { lines -> lines.maxOf { pen.width(it, t.letters) } to lines.size * pen.line(t.letters) } } }.let { l -> (l.maxOfOrNull { it.first } ?: 0f) to (l.maxOfOrNull { it.second } ?: 0f) } }
         val apart = rings.maxOf { s -> max(s.apartAll, s.apart.values.maxOrNull() ?: 0) } / 100f
         val half = min(plot.width, plot.height) / 2
-        val most = if (outside) min(plot.width / 2 - beside.first - 8, plot.height / 2 - beside.second - 6).coerceIn(half * 0.5f, half * 0.96f) else half * 0.96f
+        // Whoever has given the pie a place wants it as large as that place.
+        val most = if (outside && chart.plotPlace == null) min(plot.width / 2 - beside.first - 8, plot.height / 2 - beside.second - 6).coerceIn(half * 0.5f, half * 0.96f) else half * 0.96f
         val radius = most / (1 + apart)
         val inner = if (g.kind == Kind.PIE) 0f else radius * g.hole / 100
         val thick = (radius - inner) / rings.size
@@ -976,7 +981,9 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
                     marks += Mark(all.indexOf(s), i, cx + cos(mid) * (a + b) / 2, cy + sin(mid) * (a + b) / 2, floatArrayOf(angle, sweep, a, b, cx, cy))
                 }
                 s.tags?.at(i)?.let { t ->
-                    later += { tag(t, s, i, s.values[i], v / sum) { tw, th ->
+                    // Of a ring, words may be as wide as the piece they stand in.
+                    val own = if (g.kind == Kind.RING) max(24f, max(thick, (a + b) / 2 * sweep * PI.toFloat() / 180 * abs(sin(mid))) * 0.95f).coerceAtMost(w * 0.3f) else w * 0.3f
+                    later += { tag(t, s, i, s.values[i], v / sum, own) { tw, th ->
                         val room = b * sweep * PI.toFloat() / 180 * 0.7f
                         val where = if (g.kind == Kind.RING) "ctr" else (t.where ?: "bestFit").let { if (it == "bestFit") (if (min(room, b * 0.8f) >= tw && b * 0.35f > th && sweep > 20) "inEnd" else "outEnd") else it }
                         val at = when (where) { "ctr" -> (a + b) / 2; "inEnd" -> b - hypot(tw * cos(mid), th * sin(mid)) / 2 - 5; "inBase" -> b * 0.35f; else -> b + 5 + hypot(tw * cos(mid), th * sin(mid)) / 2 }
@@ -1012,9 +1019,10 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
         }
         for (side in all.groupBy { it.right }.values) {
             val down = side.sortedBy { it.y }
-            var top = plot.t
+            // A place that somebody has chosen is only that of the pie.
+            var top = if (chart.plotPlace != null) min(plot.t, h * 0.15f) else plot.t
             for (o in down) { o.y = max(o.y, top + o.high / 2); top = o.y + o.high / 2 }
-            var bottom = plot.b
+            var bottom = if (chart.plotPlace != null) h - 4 else plot.b
             for (o in down.asReversed()) { o.y = min(o.y, bottom - o.high / 2); bottom = o.y - o.high / 2 }
         }
         return all.associate { o ->
@@ -1179,6 +1187,7 @@ class ChartDrawer(private val pen: Pen, private val chart: Chart, private val w:
     }
 
     companion object {
+        private const val MOST_TAGS = 3000
         /** The point that a touch at a place means, no further away than [reach]. */
         fun touched(marks: List<Mark>, x: Float, y: Float, reach: Float): Mark? {
             marks.lastOrNull { m ->

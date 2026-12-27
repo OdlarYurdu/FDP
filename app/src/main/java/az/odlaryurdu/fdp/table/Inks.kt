@@ -25,7 +25,7 @@ internal class Inks(private val theme: List<Int>) {
         return changed(base, c.children.map { it.name to share(it["val"]) })
     }
 
-    private fun share(v: String?): Float = v?.let { if (it.endsWith("%")) it.dropLast(1).toFloatOrNull()?.div(100) else it.toFloatOrNull()?.div(100_000) }?.takeIf { it.isFinite() } ?: 0f
+    private fun share(v: String?): Float = v?.let { if (it.endsWith("%")) it.dropLast(1).realFloat()?.div(100) else it.realFloat()?.div(100_000) }?.takeIf { it.isFinite() } ?: 0f
 
     /** The fill in [of], [usual] when it says nothing, and null when there shall be none. */
     fun fill(of: Node?, usual: Ground? = null): Ground? {

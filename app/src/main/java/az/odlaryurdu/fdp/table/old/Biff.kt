@@ -13,7 +13,8 @@ class OldBookLocked : IOException("The workbook is protected with a password")
 class OldBookTooOld : IOException("The workbook is too old")
 
 internal fun Bytes.u32(i: Int) = i32(i).toLong() and 0xFFFFFFFFL
-internal fun Bytes.f64(i: Int) = Double.fromBits(u32(i) or (u32(i + 4) shl 32))
+/** What is no number or beyond all measure can only be damage. */
+internal fun Bytes.f64(i: Int) = Double.fromBits(u32(i) or (u32(i + 4) shl 32)).let { if (it.isFinite()) it else 0.0 }
 
 /** One record of a workbook, with those that only go on where it was full. */
 internal class Record(val id: Int, val place: Int, val parts: List<Bytes>) {
