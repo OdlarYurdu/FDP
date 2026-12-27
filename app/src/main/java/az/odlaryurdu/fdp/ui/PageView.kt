@@ -508,12 +508,17 @@ private class PageGestures(
 
     /** Waits until it is known what the finger that came [down] does. */
     private suspend fun AwaitPointerEventScope.touch(down: PointerInputChange): Touch {
-        val deadline = currentTime() + viewConfiguration.longPressTimeoutMillis + BUSY
+        var deadline = currentTime() + viewConfiguration.longPressTimeoutMillis
+        var waited = false
         while (true) {
             val e = try {
                 withTimeout((deadline - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
             } catch (_: PointerEventTimeoutCancellationException) {
-                return Touch.HELD
+                if (waited) return Touch.HELD
+                // See panOrTap.
+                waited = true
+                deadline = currentTime() + BUSY
+                continue
             }
             if (e.changes.count { it.pressed } > 1) return Touch.MOVED
             val c = e.changes.firstOrNull { it.id == down.id }
@@ -766,12 +771,19 @@ private class PageGestures(
         // The way the finger went unnoticed is left out, or the page would start with a jump.
         pan(moved * (1 - room / moved.getDistance()), down.position.y)
         var rest = down.position + moved
-        var since = currentTime()
+        var deadline = currentTime() + viewConfiguration.longPressTimeoutMillis
+        var waited = false
         var slips = maySelect
         while (true) {
             val e = if (!slips) awaitPointerEvent() else try {
-                withTimeout((since + viewConfiguration.longPressTimeoutMillis + BUSY - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
+                withTimeout((deadline - currentTime()).coerceAtLeast(1)) { awaitPointerEvent() }
             } catch (_: PointerEventTimeoutCancellationException) {
+                if (!waited) {
+                    // Drawing the next page can keep a slow phone busy for longer than that, while the finger went on.
+                    waited = true
+                    deadline = currentTime() + BUSY
+                    continue
+                }
                 slips = false
                 vp.swipe = 0f
                 if (longPress(down, rest)) return
@@ -791,7 +803,8 @@ private class PageGestures(
             if ((c.position - down.position).getDistance() > SLIP.toPx()) slips = false
             if ((c.position - rest).getDistance() > viewConfiguration.touchSlop / 2) {
                 rest = c.position
-                since = currentTime()
+                deadline = currentTime() + viewConfiguration.longPressTimeoutMillis
+                waited = false
             }
             pan(c.positionChange(), c.position.y)
             c.consume()

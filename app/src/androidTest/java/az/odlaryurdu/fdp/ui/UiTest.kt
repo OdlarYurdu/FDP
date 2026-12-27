@@ -578,6 +578,22 @@ class UiTest {
             until("turned again") { model.viewport.swipe == 0f && model.currentPage == 4 }
             assertNull(onMain { model.selection })
 
+            // The page follows the finger already when the app gets busy, as with drawing the next one.
+            start = SystemClock.uptimeMillis()
+            send(MotionEvent.ACTION_DOWN, 0f, wait = true)
+            for (i in 1..2) {
+                SystemClock.sleep(10)
+                send(MotionEvent.ACTION_MOVE, i / 20f, wait = true)
+            }
+            Handler(Looper.getMainLooper()).post { SystemClock.sleep(900) }
+            for (i in 3..20) {
+                SystemClock.sleep(10)
+                send(MotionEvent.ACTION_MOVE, i / 20f, wait = false)
+            }
+            send(MotionEvent.ACTION_UP, 1f, wait = true)
+            until("turned once more") { model.viewport.swipe == 0f && model.currentPage == 5 }
+            assertNull(onMain { model.selection })
+
             // Below the page there is nothing to select, however long the finger rests there before it moves.
             onMain { model.viewport.applyFit(FitMode.PAGE) }
             y = onMain { val vp = model.viewport; val box = vp.visibleBoxes().single(); vp.toScreen(box, box.crop).y1 + 12 }
@@ -589,7 +605,7 @@ class UiTest {
                 send(MotionEvent.ACTION_MOVE, i / 20f, wait = true)
             }
             send(MotionEvent.ACTION_UP, 1f, wait = true)
-            until("turned from below") { model.viewport.swipe == 0f && model.currentPage == 5 }
+            until("turned from below") { model.viewport.swipe == 0f && model.currentPage == 6 }
         } finally {
             onMain {
                 app.settings.continuous = true
