@@ -114,6 +114,8 @@ fun readingScheme(settings: Settings): ColorScheme {
 class PageColors(
     val mode: ColorMode, val paper: Color, val filter: ColorFilter?, val desk: Color, val shadow: Color, val accent: Color,
     val selection: Color, val hit: Color, val currentHit: Color, val field: Color,
+    /** What is read aloud, and the word in it. */
+    val sentence: Color, val word: Color,
 )
 
 @Composable
@@ -131,6 +133,8 @@ fun pageColors(mode: ColorMode, comfort: Float): PageColors {
             hit = Color(0x66FFD600),
             currentHit = Color(0x99FF8F00),
             field = Color(0x226E4DFF),
+            sentence = if (mode.isDark) Color(0x666E4DFF) else Color(0x336E4DFF),
+            word = if (mode.isDark) Color(0x998F75FF) else Color(0x666E4DFF),
         )
     }
 }

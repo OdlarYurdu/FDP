@@ -47,6 +47,7 @@ import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.Note
 import az.odlaryurdu.fdp.engine.PageLink
+import az.odlaryurdu.fdp.engine.PageText
 import az.odlaryurdu.fdp.engine.word.NotesDocument
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.engine.PdfSession
@@ -100,7 +101,23 @@ class Message(@param:StringRes val text: Int, vararg val args: Any) {
     }
 }
 
-data class Selection(val page: Int, val from: PPoint, val to: PPoint, val quads: List<PQuad>, val text: String)
+/** Selected letters: [range] are their numbers on the page, [place] is where they are in its whole text. */
+class Selection(val page: Int, val range: IntRange, val place: IntRange, val quads: List<PQuad>, val text: String)
+
+/** What is being read aloud: the sentence, and the word if the voice tells which one it says. */
+class Spoken(val page: Int, val revision: Int, val sentence: List<PQuad>, val word: List<PQuad>)
+
+/**
+ * A finger that went from [from] to [to] over text. It may begin up to [reach] beside it and then stray from its line by [stray].
+ * It takes whole words, unless the letters are at least [exact] high: then it can hit each of them.
+ */
+class TextTouch(val from: PPoint, val to: PPoint, private val reach: Float, private val stray: Float, private val exact: Float) {
+    fun find(text: PageText): IntRange? {
+        val letter = text.wordAt(from, reach, whole = false) ?: return null
+        val words = text.heightOf(letter.first) < exact
+        return text.between(if (words) text.wordAt(from, reach) ?: letter else letter, to, stray, words)
+    }
+}
 
 /** Interactive things on a page, read after it has been drawn. */
 class PageInfo(val links: List<PageLink>, val fields: List<FormField>)
@@ -544,6 +561,7 @@ class ReaderModel(
     fun goTo(page: Int, target: PRect? = null, jump: Boolean = true) {
         if (page !in 0 until pageCount) return
         if (jump) {
+            looksElsewhere = true
             backStack.addLast(viewport.position())
             if (backStack.size > 50) backStack.removeFirst()
             canGoBack = true
@@ -749,23 +767,39 @@ class ReaderModel(
         pending = pending + PendingMark(page, next, tool, points, quads, style)
     }
 
-    /** Marks the text between two points with [with]. */
-    fun markText(page: Int, from: PPoint, to: PPoint, with: Tool = tool) {
+    private fun markText(page: Int, quads: List<PQuad>, with: Tool) {
         val s = settings.style(with)
-        scope.launch {
-            val quads = engine { selectionQuads(page, from, to) }.orEmpty()
-            if (quads.isEmpty()) return@launch say(R.string.msg_no_text_here)
-            pend(page, with, emptyList(), s, quads)
-            edit(page) { annotations.addMarkup(page, with.kind!!, quads, s) }
-        }
+        pend(page, with, emptyList(), s, quads)
+        edit(page) { annotations.addMarkup(page, with.kind!!, quads, s) }
+    }
+
+    /** Marks what a finger went over. Where no text is, an area can be blacked out. */
+    fun markText(page: Int, touch: TextTouch) {
+        val with = tool
         clearSelection()
+        scope.launch {
+            val quads = engine { pageText(page).run { touch.find(this)?.let(::areas) } }.orEmpty()
+            when {
+                quads.isNotEmpty() -> markText(page, quads, with)
+                with == Tool.REDACT -> redactArea(page, PRect.of(touch.from, touch.to))
+                else -> say(R.string.msg_no_text_here)
+            }
+        }
     }
 
-    fun markWord(page: Int, at: PPoint) {
-        scope.launch { engine { wordAt(page, at) }?.let { markText(page, it.first, it.second) } ?: say(R.string.msg_no_text_here) }
+    fun markWord(page: Int, at: PPoint, reach: Float) {
+        val with = tool
+        scope.launch {
+            val quads = engine { pageText(page).run { wordAt(at, reach)?.let(::areas) } }.orEmpty()
+            if (quads.isEmpty()) say(R.string.msg_no_text_here) else markText(page, quads, with)
+        }
     }
 
-    fun markSelection(with: Tool) = selection?.let { markText(it.page, it.from, it.to, with) }
+    fun markSelection(with: Tool) {
+        val s = selection ?: return
+        clearSelection()
+        markText(s.page, s.quads, with)
+    }
 
     fun redactArea(page: Int, rect: PRect) = edit(page) {
         val q = PQuad(PPoint(rect.x0, rect.y0), PPoint(rect.x1, rect.y0), PPoint(rect.x0, rect.y1), PPoint(rect.x1, rect.y1))
@@ -992,28 +1026,41 @@ class ReaderModel(
 
     // ---- Text selection -----------------------------------------------------------------------
 
-    fun selectWord(page: Int, at: PPoint) {
-        scope.launch {
-            selectedAnnot = null
-            val word = engine { wordAt(page, at) }
-            if (word != null) setSelection(page, word.first, word.second)
-        }
-    }
-
     private var selecting: Job? = null
+    /** The word that a finger is held on, from which it can go on selecting. */
+    private var heldWord: IntRange? = null
 
-    fun setSelection(page: Int, from: PPoint, to: PPoint) {
+    private fun select(page: Int, find: PageText.() -> IntRange?, then: (Selection) -> Unit = {}) {
         selecting?.cancel()
         selecting = scope.launch {
-            engine { Selection(page, from, to, selectionQuads(page, from, to), selectionText(page, from, to)) }
-                ?.takeIf { it.quads.isNotEmpty() }?.let { selection = it }
+            val found = engine { pageText(page).run { find()?.let { Selection(page, it, placesOf(it), areas(it), copy(it)) } } }?.takeIf { it.quads.isNotEmpty() } ?: return@launch
+            selection = found
+            then(found)
         }
     }
 
-    fun selectPage(page: Int) {
-        val size = pageSizes.getOrNull(page) ?: return
-        setSelection(page, PPoint(size.x0, size.y0), PPoint(size.x1, size.y1))
+    /** Selects the word nearest to a finger, if one is within [reach], and then calls [onFound]. */
+    fun selectWord(page: Int, at: PPoint, reach: Float, onFound: () -> Unit) {
+        selectedAnnot = null
+        heldWord = null
+        select(page, { wordAt(at, reach) }) {
+            heldWord = it.range
+            onFound()
+        }
     }
+
+    /** Goes on selecting from the word that [selectWord] has found. */
+    fun extendSelection(page: Int, to: PPoint, stray: Float) {
+        val from = heldWord ?: return
+        select(page, { between(from, to, stray, words = true) })
+    }
+
+    /** Moves one end of the selection to [to], while the letter [fixed] at the other end stays. */
+    fun moveSelection(page: Int, fixed: Int, to: PPoint) = select(page, { upTo(fixed, to) })
+
+    fun selectAlong(page: Int, touch: TextTouch) = select(page, { touch.find(this) })
+
+    fun selectPage(page: Int) = select(page, { if (size > 0) 0..<size else null })
 
     fun clearSelection() {
         selecting?.cancel()
@@ -1717,6 +1764,66 @@ class ReaderModel(
     suspend fun info(): DocumentInfo? = attempt { engine { info() } }
     fun setInfo(title: String, author: String, subject: String, keywords: String) = edit(currentPage) { setInfo(title, author, subject, keywords) }
     suspend fun plainText(page: Int): String = attempt { engine { plainText(page) } }.orEmpty()
+
+    // ---- Reading aloud ------------------------------------------------------------------------
+
+    var spoken by mutableStateOf<Spoken?>(null)
+        private set
+    /** Whoever moves the page while it is read aloud is not taken back, until what is read can be seen again. */
+    var looksElsewhere = false
+    private var marking: Job? = null
+
+    /** For [Speech]: reads this document and shows on the page what it says. */
+    val aloud = object : Speech.Source {
+        /** The page that is read, as it was when its text was taken. */
+        private var taken = -1
+
+        override suspend fun textOf(page: Int): String {
+            taken = revision(page)
+            return attempt { engine { pageText(page).text } }.orEmpty()
+        }
+
+        override suspend fun beginOf(page: Int): Int {
+            looksElsewhere = false
+            val box = viewport.visibleBoxes().firstOrNull { it.page == page } ?: return 0
+            val top = viewport.toPage(box, viewport.width / 2f, viewport.upper).y
+            return if (top <= box.crop.y0) 0 else engine { pageText(page).placeBelow(top) } ?: 0
+        }
+
+        override fun show(said: Speech.Said?) {
+            marking?.cancel()
+            if (said == null) {
+                spoken = null
+                return
+            }
+            marking = scope.launch {
+                val now = taken
+                val next = engine { pageText(said.page).run { Spoken(said.page, now, areasOfText(said.sentence), said.word?.let(::areasOfText).orEmpty()) } }
+                // After a change on the page the places are others.
+                spoken = next?.takeIf { it.sentence.isNotEmpty() && revision(it.page) == now }
+                spoken?.let(::follow)
+            }
+        }
+
+        override fun fail() = say(R.string.msg_no_speech)
+    }
+
+    /** Keeps what is read in sight. */
+    private fun follow(s: Spoken) {
+        val area = s.sentence.map { it.bounds }.reduce(PRect::union)
+        val first = (s.word.firstOrNull() ?: s.sentence.first()).bounds
+        val px = viewport.scale * (viewport.visibleBoxes().firstOrNull { it.page == s.page } ?: return goToSpoken(s.page, first)).factor
+        // Of a line that is wider than the screen only its beginning has to be seen.
+        val start = PRect(first.x0, first.y0, minOf(first.x1, first.x0 + viewport.width / px / 3), first.y1)
+        // A sentence comes into view as a whole, unless it is very long.
+        val isShort = s.word.isEmpty() && area.height * px < (viewport.lower - viewport.upper) * 0.6f
+        val target = if (isShort) PRect(start.x0, area.y0, start.x1, area.y1) else start
+        if (viewport.isVisible(s.page, target)) looksElsewhere = false else goToSpoken(s.page, target)
+    }
+
+    private fun goToSpoken(page: Int, target: PRect) {
+        if (!looksElsewhere) goTo(page, target, jump = false)
+    }
     suspend fun contentOf(a: AttachmentInfo): ByteArray? = attempt { engine { attachmentBytes(a.key) } }
 
     fun setLayer(layer: LayerInfo, visible: Boolean) {

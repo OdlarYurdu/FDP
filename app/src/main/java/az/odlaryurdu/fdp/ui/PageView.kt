@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -86,6 +87,7 @@ import az.odlaryurdu.fdp.reader.PageBitmap
 import az.odlaryurdu.fdp.reader.PageBox
 import az.odlaryurdu.fdp.reader.PageRenderer
 import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.reader.TextTouch
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.reader.Viewport
 import kotlin.math.abs
@@ -190,7 +192,7 @@ fun PageView(
             .onGloballyPositioned { marker.page = it.positionInRoot() }
             .onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }
             .pointerInput(model) { awaitEachGesture { with(gestures) { run() } } }
-            .pointerInput(model) { scrollWheel(vp) },
+            .pointerInput(model) { scrollWheel(vp) { model.looksElsewhere = true } },
     ) {
         drawRect(colors.desk)
         if (!vp.isReady) return@Canvas
@@ -395,7 +397,7 @@ private class Motion(
     }
 }
 
-private suspend fun PointerInputScope.scrollWheel(vp: Viewport) = awaitPointerEventScope {
+private suspend fun PointerInputScope.scrollWheel(vp: Viewport, moved: () -> Unit) = awaitPointerEventScope {
     while (true) {
         val e = awaitPointerEvent()
         if (e.type != PointerEventType.Scroll) continue
@@ -403,6 +405,7 @@ private suspend fun PointerInputScope.scrollWheel(vp: Viewport) = awaitPointerEv
         val step = 64.dp.toPx()
         if (e.keyboardModifiers.isCtrlPressed) vp.zoomBy(if (c.scrollDelta.y < 0) 1.15f else 1 / 1.15f, c.position.x, c.position.y)
         else vp.panBy(-c.scrollDelta.x * step, -c.scrollDelta.y * step)
+        moved()
         c.consume()
     }
 }
@@ -468,6 +471,7 @@ private class PageGestures(
             }
             if (drags && marker.track > 0) {
                 val page = ((start + moved.y) / marker.track * last).roundToInt().coerceIn(0, last)
+                model.looksElsewhere = true
                 if (page != model.currentPage) vp.restore(vp.position().copy(page = page, fraction = 0f))
             }
         }
@@ -478,17 +482,16 @@ private class PageGestures(
         val s = model.selection ?: return false
         val box = vp.visibleBoxes().firstOrNull { it.page == s.page } ?: return false
         val (startAt, endAt) = handlePoints(vp, box, s.quads)
-        val reach = HANDLE_REACH.toPx()
-        val dStart = down.position.distanceTo(startAt)
-        val dEnd = down.position.distanceTo(endAt)
-        if (minOf(dStart, dEnd) > reach) return false
+        val knob = HANDLE.toPx()
+        val dStart = down.position.distanceTo(startAt + Offset(-knob * 0.7f, knob))
+        val dEnd = down.position.distanceTo(endAt + Offset(knob * 0.7f, knob))
+        if (minOf(dStart, dEnd) > HANDLE_REACH.toPx()) return false
         val movesEnd = dEnd <= dStart
-        val grip = (if (movesEnd) endAt else startAt) - down.position
-        val lift = Offset(0f, -LIFT.toPx())
+        // What is moved is the middle of the letter above the handle, as far from the finger as it was.
+        val letter = if (movesEnd) s.quads.last().let { vp.toScreen(box, middle(it.ur, it.lr)) } else s.quads.first().let { vp.toScreen(box, middle(it.ul, it.ll)) }
+        val grip = Offset(letter.x, letter.y) - down.position
         drag(down) { c ->
-            val p = vp.toPage(box, c.position.x + grip.x, c.position.y + grip.y + lift.y)
-            val fixed = model.selection ?: return@drag
-            if (movesEnd) model.setSelection(s.page, fixed.from, p) else model.setSelection(s.page, p, fixed.to)
+            model.moveSelection(s.page, if (movesEnd) s.range.first else s.range.last, vp.toPage(box, c.position.x + grip.x, c.position.y + grip.y))
         }
         zoom()
         return true
@@ -623,6 +626,13 @@ private class PageGestures(
         var erased = 0
         val slop = viewConfiguration.touchSlop
         var far = false
+        fun touch() = TextTouch(
+            start, points.last(),
+            // Further away from any text an area is blacked out. The other tools have nothing else to do than to look for text.
+            if (tool == Tool.REDACT) BESIDE.toPx() / (vp.scale * box.factor) else Float.MAX_VALUE, STRAY.toPx() / (vp.scale * box.factor),
+            // A pen is exact enough for a part of a word, and so is a finger when the page is enlarged.
+            if (down.type == PointerType.Stylus) 0f else EXACT.toPx() / (vp.scale * box.factor),
+        )
 
         while (true) {
             val e = awaitPointerEvent()
@@ -652,7 +662,7 @@ private class PageGestures(
             c.historical.forEach { add(it.position) }
             add(c.position)
             c.consume()
-            if (tool.marksText && far) model.setSelection(page, start, points.last())
+            if (tool.marksText && far) model.selectAlong(page, touch())
             // Two fingers that are about to zoom rub nothing out.
             if (eraser != null && (far || !c.pressed) && erased < points.size) {
                 eraser.along(points.drop(erased))
@@ -666,11 +676,7 @@ private class PageGestures(
         when {
             tool == Tool.INK -> model.addInk(page, if (points.size == 1) listOf(start, PPoint(start.x + 0.1f, start.y)) else points)
             tool == Tool.ERASER -> Unit
-            tool.marksText -> when {
-                !far -> model.markWord(page, start)
-                model.selection != null || tool != Tool.REDACT -> model.markText(page, start, points.last())
-                else -> model.redactArea(page, PRect.of(start, points.last()))
-            }
+            tool.marksText -> if (far) model.markText(page, touch()) else model.markWord(page, start, WORD_REACH.toPx() / (vp.scale * box.factor))
             far -> model.addShape(page, start, points.last())
         }
         onLive(null)
@@ -682,9 +688,11 @@ private class PageGestures(
         val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         var moved = Offset.Zero
         // Counted from when the touch is heard of: on a busy phone that can be late, and a swipe would be over before it began.
-        var deadline = currentTime() + viewConfiguration.longPressTimeoutMillis
+        val since = currentTime()
+        var deadline = since + viewConfiguration.longPressTimeoutMillis
         var waited = false
         var held = false
+        var room = slop
         // Until the finger moves it may still become a tap or a long press.
         while (true) {
             val e = if (held) awaitPointerEvent() else try {
@@ -695,7 +703,7 @@ private class PageGestures(
                     waited = true
                     deadline = currentTime() + BUSY
                 } else {
-                    if (longPress(down)) return
+                    if (longPress(down, down.position + moved)) return
                     // With nothing to select there, the finger can still move the page.
                     held = true
                 }
@@ -704,21 +712,24 @@ private class PageGestures(
             if (e.changes.count { it.pressed } > 1) return transform(e)
             val c = e.changes.firstOrNull { it.id == down.id } ?: return
             tracker.addPointerInputChange(c)
+            // A finger that has rested is about to select something. Pressing down it always moves a little, and that must not end it.
+            val rests = !held && c.uptimeMillis - down.uptimeMillis > RESTS && currentTime() - since > RESTS
+            room = if (rests && tracker.calculateVelocity().let { hypot(it.x, it.y) } < MIN_FLICK.toPx()) slop * 2 else slop
             moved = c.position - down.position
             if (!c.pressed) {
                 // A touch that stops the scrolling is not meant as a tap.
                 if (!wasMoving && !held && !c.isTakenAway) tapped(down)
                 return
             }
-            if (moved.getDistance() > slop) break
+            if (moved.getDistance() > room) break
         }
-        move(down, tracker, moved, speed)
+        move(down, tracker, moved, speed, room)
     }
 
     /** Follows a finger that has begun to move the page. */
-    private suspend fun AwaitPointerEventScope.move(down: PointerInputChange, tracker: VelocityTracker, moved: Offset, speed: Float) {
+    private suspend fun AwaitPointerEventScope.move(down: PointerInputChange, tracker: VelocityTracker, moved: Offset, speed: Float, room: Float = viewConfiguration.touchSlop) {
         // The way the finger went unnoticed is left out, or the page would start with a jump.
-        pan(moved * (1 - viewConfiguration.touchSlop / moved.getDistance()), down.position.y)
+        pan(moved * (1 - room / moved.getDistance()), down.position.y)
         while (true) {
             val e = awaitPointerEvent()
             if (e.changes.count { it.pressed } > 1) {
@@ -746,6 +757,7 @@ private class PageGestures(
     /** @param y height of the finger on the screen */
     private fun pan(d: Offset, y: Float) {
         motion.heading(d.y)
+        model.looksElsewhere = true
         if (vp.continuous) {
             vp.panBy(d.x, d.y)
             return
@@ -764,6 +776,7 @@ private class PageGestures(
 
     private suspend fun AwaitPointerEventScope.transform(first: PointerEvent) {
         var e = first
+        model.looksElsewhere = true
         while (e.changes.any { it.pressed }) {
             val zoom = e.calculateZoom()
             val pan = e.calculatePan()
@@ -777,21 +790,18 @@ private class PageGestures(
         }
     }
 
-    /** Returns false when there is nothing to select; the touch then goes on. */
-    private suspend fun AwaitPointerEventScope.longPress(down: PointerInputChange): Boolean {
+    /** Returns false when there is nothing to select; the touch then goes on. The finger is at [now], not far from where it came [down]. */
+    private suspend fun AwaitPointerEventScope.longPress(down: PointerInputChange, now: Offset): Boolean {
         val (box, at) = vp.pageAt(down.position.x, down.position.y) ?: return false
         if (!model.canCopy && !model.canAnnotate) return false
-        onLongPress()
-        model.selectWord(box.page, at)
+        val px = vp.scale * box.factor
+        model.selectWord(box.page, at, WORD_REACH.toPx() / px, onLongPress)
         // Moving on without lifting extends the selection.
-        var from: PPoint? = null
+        var extends = false
         drag(down) { c ->
-            if ((c.position - down.position).getDistance() < viewConfiguration.touchSlop) return@drag
-            val s = model.selection ?: return@drag
-            val p = vp.toPage(box, c.position.x, c.position.y)
-            val forward = p.y > at.y + 6f || p.x >= at.x && p.y > at.y - 6f
-            val start = from ?: (if (forward) s.from else s.to).also { from = it }
-            if (forward) model.setSelection(box.page, start, p) else model.setSelection(box.page, p, start)
+            if (!extends && (c.position - now).getDistance() < viewConfiguration.touchSlop) return@drag
+            extends = true
+            model.extendSelection(box.page, vp.toPage(box, c.position.x, c.position.y), STRAY.toPx() / px)
         }
         zoom()
         return true
@@ -857,7 +867,16 @@ private class PageGestures(
         const val BUSY = 64L
         val MARKER_REACH = 6.dp
         val HANDLE_REACH = 26.dp
-        val LIFT = 14.dp
+        /** How far from a finger a word may be that it means. */
+        val WORD_REACH = 20.dp
+        /** How far beside text a finger may begin to black it out. */
+        val BESIDE = 12.dp
+        /** How far a finger may leave its line of text without selecting others. */
+        val STRAY = 6.dp
+        /** Height of letters that a finger can hit one by one. */
+        val EXACT = 28.dp
+        /** After this time without moving a finger is taken for one that rests (ms). */
+        const val RESTS = 150L
         val TAP_REACH = 10.dp
         val ERASER_RADIUS = 10.dp
         /** Per second. */
@@ -877,6 +896,10 @@ private val PointerInputChange.isTakenAway get() = !pressed && isConsumed
 private fun Offset.distanceTo(o: Offset) = hypot(x - o.x, y - o.y)
 
 private fun corners(r: PRect) = listOf(Offset(r.x0, r.y0), Offset(r.x1, r.y0), Offset(r.x1, r.y1), Offset(r.x0, r.y1))
+
+private fun middle(a: PPoint, b: PPoint) = PPoint((a.x + b.x) / 2, (a.y + b.y) / 2)
+
+private val HANDLE = 9.dp
 
 /** Below the first and the last selected letter. */
 private fun handlePoints(vp: Viewport, box: PageBox, quads: List<PQuad>): Pair<Offset, Offset> {
@@ -965,6 +988,14 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
         model.search.let { s ->
             if (s.hits.isNotEmpty()) for ((i, hit) in s.on(page)) hit.quads.forEach { fill(it, if (i == s.current) colors.currentHit else colors.hit, BlendMode.SrcOver) }
         }
+        model.spoken?.takeIf { it.page == page && it.revision == model.revision(page) }?.let { s ->
+            /** One shape for all lines, or they would be darker where they touch. */
+            fun shape(quads: List<PQuad>) = Path().apply {
+                for (q in quads) vp.toScreen(box, q.bounds.inset(-1.5f)).let { addRoundRect(RoundRect(it.x0, it.y0, it.x1, it.y1, CornerRadius(3.dp.toPx()))) }
+            }
+            drawPath(shape(s.sentence), colors.sentence)
+            if (s.word.isNotEmpty()) drawPath(shape(s.word), colors.word)
+        }
         for (m in model.pending) if (m.page == page) drawMark(m.tool, m.style, m.points, m.quads, px, colors, ::at, ::fill)
         if (live != null && live.page == page) drawMark(live.tool, live.style, live.points, emptyList(), px, colors, ::at, ::fill)
         model.polygon?.takeIf { it.first == page }?.second?.let { points ->
@@ -998,7 +1029,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
 }
 
 private fun DrawScope.drawHandle(tip: Offset, side: Int, color: Color) {
-    val r = 9.dp.toPx()
+    val r = HANDLE.toPx()
     drawCircle(color, r, Offset(tip.x + side * r * 0.7f, tip.y + r))
     drawRect(color, Offset(if (side > 0) tip.x else tip.x - r * 0.7f, tip.y), Size(r * 0.7f, r))
 }

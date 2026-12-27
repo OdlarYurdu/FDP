@@ -23,7 +23,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Bütün sənəddə axtarış: “Hər yerdə” (sözün içində də) və ya “Tək söz”; istəyə görə böyük/kiçik hərf və diakritiksiz
 - Vurğulanan yerlərin və qeydlərin bir siyahısı; Word və ya mətn faylı kimi çıxarılır
 - 4 rəng rejimi: adi, mavi işığı kəsən göz qoruma, OLED (tam qara kağız, ağ hərflər, şəkillər öz rəngində) və kontrast; tətbiqin özü üçün açıq, tünd və OLED mövzu; kənarların kəsilməsi
-- Səsli oxu, təqdimat rejimi (ekranda çəkməklə), çap
+- Səsli oxu (oxunan cümlə və söz səhifədə işarələnir), təqdimat rejimi (ekranda çəkməklə), çap
 - PDF ilə yanaşı EPUB, XPS, CBZ, FB2 və MOBI (yalnız oxumaq)
 
 **Word (DOCX, DOC)**

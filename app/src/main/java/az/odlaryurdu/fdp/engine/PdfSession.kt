@@ -12,7 +12,6 @@ import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Page
-import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.StructuredText
 import java.io.Closeable
 import java.io.File
@@ -59,6 +58,10 @@ class PdfSession private constructor(
             eldest.value.destroy()
             return true
         }
+    }
+
+    private val letterCache = object : LinkedHashMap<Int, PageText>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, PageText>) = size > PAGE_CACHE
     }
 
     /** A step of the history: [id] keeps "has unsaved changes" right after undo followed by new edits. */
@@ -199,7 +202,7 @@ class PdfSession private constructor(
         touched.add(index)
         onlyAnnotations = true
         oledCache.remove(index)
-        textCache.remove(index)?.destroy()
+        forgetText(index)
     }
 
     /** Call after changing page contents or resources directly: MuPDF has to read the page again. */
@@ -207,7 +210,12 @@ class PdfSession private constructor(
         touched.add(index)
         pageCache.remove(index)?.destroy()
         oledCache.remove(index)
+        forgetText(index)
+    }
+
+    private fun forgetText(index: Int) {
         textCache.remove(index)?.destroy()
+        letterCache.remove(index)
     }
 
     internal fun dropCaches() {
@@ -216,6 +224,7 @@ class PdfSession private constructor(
         oledCache.clear()
         textCache.values.forEach { it.destroy() }
         textCache.clear()
+        letterCache.clear()
     }
 
     /** Page sizes in points. For PDF this reads only the page dictionaries, so it is fast on huge files. */
@@ -322,6 +331,9 @@ class PdfSession private constructor(
 
     fun plainText(index: Int): String = TextFormula.without(structuredText(index).asText())
 
+    /** The letters of the page, to be selected and read aloud. */
+    fun pageText(index: Int): PageText = letterCache[index] ?: PageText(structuredText(index)).also { letterCache[index] = it }
+
     fun hasText(index: Int): Boolean = plainText(index).isNotBlank()
 
     fun search(index: Int, query: String, options: SearchOptions): List<SearchHit> {
@@ -371,26 +383,6 @@ class PdfSession private constructor(
         val b = snapped.toPQuad().bounds
         return st.copy(PPoint(b.x0, b.centerY).toFitz(), PPoint(b.x1, b.centerY).toFitz()).orEmpty().trim()
     }
-
-    /** The word under [at], or null when there is no text close to it. */
-    fun wordAt(index: Int, at: PPoint): Pair<PPoint, PPoint>? {
-        val st = structuredText(index)
-        // Snapping always finds something, however far away, so first check that a letter is under the finger.
-        val letter = st.blocks.orEmpty().filter { it.bbox.toPRect().inset(-6f).contains(at) }
-            .flatMap { it.lines.asList() }.flatMap { it.chars.asList() }
-            .firstOrNull { !it.isWhitespace && it.quad.toPQuad().bounds.inset(-4f).contains(at) } ?: return null
-        val b = letter.quad.toPQuad().bounds
-        val from = Point(b.centerX, b.centerY)
-        val to = Point(b.centerX, b.centerY)
-        val word = st.snapSelection(from, to, StructuredText.SELECT_WORDS)?.toPQuad()?.bounds ?: return null
-        return PPoint(word.x0, word.centerY) to PPoint(word.x1, word.centerY)
-    }
-
-    fun selectionQuads(index: Int, from: PPoint, to: PPoint): List<PQuad> =
-        structuredText(index).highlight(from.toFitz(), to.toFitz()).orEmpty().map { it.toPQuad() }
-
-    fun selectionText(index: Int, from: PPoint, to: PPoint): String =
-        TextFormula.without(structuredText(index).copy(from.toFitz(), to.toFitz()).orEmpty())
 
     // ---- Document data ------------------------------------------------------------------------
 

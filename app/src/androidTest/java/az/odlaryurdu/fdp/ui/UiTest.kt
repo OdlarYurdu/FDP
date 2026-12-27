@@ -62,6 +62,7 @@ import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.reader.FitMode
 import az.odlaryurdu.fdp.reader.PageFlow
 import az.odlaryurdu.fdp.reader.ReaderModel
+import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.word.DOCX_TYPE
 import az.odlaryurdu.fdp.word.OLD_WORD_TYPE
@@ -747,6 +748,97 @@ class UiTest {
         for (i in 1..steps) send(MotionEvent.ACTION_MOVE, i)
         send(MotionEvent.ACTION_UP, steps)
         SystemClock.sleep(250)
+    }
+
+    /** A finger that is at each place of [path] at its time (ms). Between two of them it moves evenly. */
+    private fun touch(vararg path: Triple<Int, Float, Float>) {
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int, after: Long, x: Float, y: Float) {
+            SystemClock.sleep((start + after - SystemClock.uptimeMillis()).coerceAtLeast(0))
+            val event = MotionEvent.obtain(start, start + after, action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.uiAutomation.injectInputEvent(event, action != MotionEvent.ACTION_MOVE)
+            event.recycle()
+        }
+        path.first().let { (time, x, y) -> send(MotionEvent.ACTION_DOWN, time.toLong(), x, y) }
+        for ((a, b) in path.toList().zipWithNext()) {
+            val steps = ((b.first - a.first) / 16).coerceAtLeast(1)
+            for (i in 1..steps) {
+                val k = i / steps.toFloat()
+                send(MotionEvent.ACTION_MOVE, a.first + ((b.first - a.first) * k).toLong(), a.second + (b.second - a.second) * k, a.third + (b.third - a.third) * k)
+            }
+        }
+        path.last().let { (time, x, y) -> send(MotionEvent.ACTION_UP, time + 16L, x, y) }
+        SystemClock.sleep(300)
+    }
+
+    /** Fingers are thick and never quite still. */
+    @Test fun selectsWithAnUnsteadyFinger() {
+        open(demoFile())
+        goTo(1)
+        val dp = target.resources.displayMetrics.density
+        val word = at("qüvvə", 1)
+        val x = word.x.toFloat()
+        val y = word.y.toFloat()
+        // Pressed down it rolls a little, further than what counts as moving otherwise. It also may miss the letters.
+        for ((dx, dy) in listOf(0f to 0f, 12f to 0f, 0f to 11f, -8f to -8f)) {
+            touch(Triple(0, x, y), Triple(200, x, y), Triple(380, x + dx * dp, y + dy * dp), Triple(900, x + dx * dp, y + dy * dp))
+            until("selected in spite of $dx, $dy") { model.selection?.text == "qüvvə" }
+            onMain { model.clearSelection() }
+        }
+        // A finger that moves at once still moves the page.
+        val before = onMain { model.viewport.oy }
+        touch(Triple(0, x, y), Triple(160, x, y - 120 * dp), Triple(900, x, y - 120 * dp))
+        assertTrue(onMain { model.selection == null && model.viewport.oy < before - 60 * dp })
+
+        // Along a line, a little below its middle: nothing was marked this way.
+        goTo(1)
+        val place = at("qüvvə", 1)
+        val line = onMain { model.viewport.scale * 5 }
+        for (tool in listOf(Tool.HIGHLIGHT, Tool.REDACT)) {
+            val count = annotations(1).size
+            onMain { model.choose(tool) }
+            touch(Triple(0, place.x.toFloat(), place.y + line), Triple(300, place.x + 60 * dp, place.y + line))
+            until("$tool") { annotations(1).size == count + 1 }
+            assertTrue(annotations(1).last().rect.let { it.width > it.height })
+        }
+        onMain { model.choose(Tool.VIEW) }
+        shot("16-unsteady")
+    }
+
+    /** The voice of the emulator may be missing, so what it would say is told here. */
+    @Test fun showsWhatIsReadAloud() {
+        open(demoFile())
+        val text = runBlocking { model.aloud.textOf(1) }
+        val sentence = onMain { Speech.sentences(text) }.first { "qüvvə" in it.text }
+        val word = sentence.text.indexOf("qüvvə").let { sentence.placeOf(it, it + 5) }
+        onMain { model.aloud.show(Speech.Said(1, sentence.whole, word)) }
+        until("the page turns to it") { model.spoken?.word?.size == 1 && model.viewport.isVisible(1, model.spoken!!.word.single().bounds) }
+        val at = at("qüvvə", 1)
+        shot("17-read-aloud")
+        assertTrue(onMain { model.viewport.run { toScreen(visibleBoxes().first { it.page == 1 }, model.spoken!!.word.single().bounds) } }.inset(-4f).contains(PPoint(at.x.toFloat(), at.y.toFloat())))
+
+        // Whoever looks at something else is left alone, until they are back.
+        goTo(4)
+        onMain { model.aloud.show(Speech.Said(1, sentence.whole, null)) }
+        until("shown") { model.spoken?.word?.isEmpty() == true }
+        Thread.sleep(1_000)
+        assertEquals(4, onMain { model.currentPage })
+        goTo(1)
+        onMain { model.aloud.show(Speech.Said(1, sentence.whole, word)) }
+        until("in sight again") { !model.looksElsewhere }
+        onMain { model.aloud.show(null) }
+        until("the end") { model.spoken == null }
+
+        // With a voice or without one: it says something or tells that it cannot.
+        onMain { app.speech.read(1..1, 1f, model.aloud) }
+        until("a voice or a message", SLOW) { model.spoken != null || app.speech.state == Speech.State.OFF }
+        speed("reading aloud: ${onMain { app.speech.state }}")
+        if (onMain { app.speech.state != Speech.State.OFF }) {
+            shot("18-voice")
+            onMain { app.speech.stop() }
+        }
+        until("silence") { model.spoken == null && app.speech.state == Speech.State.OFF }
     }
 
     /** The first page must not wait for all others, and pages of another size must find their place afterwards. */

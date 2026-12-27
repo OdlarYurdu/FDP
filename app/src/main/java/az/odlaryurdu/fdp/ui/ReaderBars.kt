@@ -161,7 +161,8 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
                 model.clearSelection()
             }
             IconAction(Icons.AutoMirrored.Rounded.VolumeUp, R.string.read_aloud) {
-                speech.readText(s.text, model.settings.speechRate) { model.say(R.string.msg_no_speech) }
+                speech.read(s.page..s.page, model.settings.speechRate, model.aloud, s.place)
+                model.clearSelection()
             }
             if (model.canCopy) IconAction(Icons.Rounded.Share, R.string.share) { shareText(context, s.text) }
         }
@@ -354,16 +355,15 @@ fun SpeechBar(speech: Speech, model: ReaderModel) {
     AnimatedVisibility(speech.state != Speech.State.OFF) {
         Surface(Modifier.covering(model.viewport).padding(12.dp).widthIn(max = 520.dp).fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer, shadowElevation = 4.dp) {
             Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp)) {
-                Text(speech.sentence, Modifier.padding(top = 8.dp, end = 12.dp), maxLines = 2, style = MaterialTheme.typography.bodySmall)
                 ValueSlider(R.string.speed, model.settings.speechRate, 0.5f..2.5f, { "%.1f×".format(it) }, Modifier.padding(end = 12.dp)) {
                     model.settings.speechRate = it
                     speech.changeRate(it)
                 }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-                    IconAction(Icons.Rounded.FastRewind, R.string.previous) { speech.skip(-1) }
+                    IconAction(Icons.Rounded.FastRewind, R.string.previous) { model.looksElsewhere = false; speech.skip(-1) }
                     val paused = speech.state == Speech.State.PAUSED
                     IconAction(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (paused) R.string.play else R.string.pause) { speech.togglePause() }
-                    IconAction(Icons.Rounded.FastForward, R.string.next) { speech.skip(1) }
+                    IconAction(Icons.Rounded.FastForward, R.string.next) { model.looksElsewhere = false; speech.skip(1) }
                     IconAction(Icons.Rounded.Stop, R.string.stop) { speech.stop() }
                 }
             }

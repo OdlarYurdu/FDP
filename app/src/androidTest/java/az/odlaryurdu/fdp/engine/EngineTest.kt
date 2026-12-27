@@ -135,10 +135,11 @@ class EngineTest {
     @Test fun selectsWordAndRange() {
         val s = session(textPdf(listOf("Salam dunya necesen")))
         val hit = s.search(0, "dunya", SearchOptions()).single().quads.single().bounds
-        val (a, b) = s.wordAt(0, PPoint(hit.centerX, hit.centerY))!!
-        assertEquals("dunya", s.selectionText(0, a, b).trim())
-        assertEquals(1, s.selectionQuads(0, a, b).size)
-        assertNull(s.wordAt(0, PPoint(400f, 600f)))
+        val letters = s.pageText(0)
+        val word = letters.wordAt(PPoint(hit.centerX, hit.centerY), 4f)!!
+        assertEquals("dunya", letters.copy(word))
+        assertEquals(1, letters.areas(word).size)
+        assertNull(letters.wordAt(PPoint(400f, 600f), 20f))
     }
 
     @Test fun trimsMargins() {

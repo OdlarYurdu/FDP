@@ -755,8 +755,4 @@ fun share(context: Context, files: List<Pair<Uri, String>>) {
 fun shareText(context: Context, text: String) =
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
 
-private fun readAloud(speech: Speech, model: ReaderModel) = speech.readDocument(
-    model.currentPage, model.pageCount, model.settings.speechRate, model::plainText,
-    onPage = { if (it != model.currentPage) model.goTo(it, jump = false) },
-    onFailure = { model.say(R.string.msg_no_speech) },
-)
+private fun readAloud(speech: Speech, model: ReaderModel) = speech.read(model.currentPage..<model.pageCount, model.settings.speechRate, model.aloud)
