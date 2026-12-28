@@ -1755,6 +1755,11 @@ class UiTest {
         press(R.string.presentation)
         fun isWide() = device.displayWidth > device.displayHeight
         until("the phone held sideways") { isWide() }
+        // Older Androids explain once how to leave a full screen, and that covers it until one has agreed.
+        device.wait(Until.findObject(By.res("android", "ok")), 2000)?.let {
+            it.click()
+            device.wait(Until.gone(By.res("android", "ok")), TIMEOUT)
+        }
         find(By.desc(s(R.string.page_of, 1, 6)))
         shot("72-slides-begin")
         fun on() { device.click(device.displayWidth * 85 / 100, device.displayHeight / 2); Thread.sleep(400) }
@@ -1787,6 +1792,8 @@ class UiTest {
         repeat(40) { if (!onMain { app.settings.darkSide }) device.click(name.x, name.y) }
         assertTrue(onMain { app.settings.darkSide })
         find(By.desc(s(R.string.dark_side)))
+        // The letters come one after the other.
+        Thread.sleep(1500)
         shot("73-dark-side")
         assertTrue(device.wait(Until.gone(By.desc(s(R.string.dark_side))), TIMEOUT))
         open(demoFile("teqdimat.pptx"), "Yoxla.pptx", SLIDES_TYPES.getValue("pptx"))
