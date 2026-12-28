@@ -14,8 +14,8 @@ android {
         applicationId = "az.odlaryurdu.fdp"
         minSdk = 31
         targetSdk = 37
-        versionCode = 27
-        versionName = "2.7.0"
+        versionCode = 28
+        versionName = "2.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

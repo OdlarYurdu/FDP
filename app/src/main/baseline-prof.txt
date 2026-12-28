@@ -1,3 +1,6 @@
 # The app's own code is compiled when it is installed or soon after, so that the first scroll is smooth already.
 HSPLaz/odlaryurdu/fdp/**->**(**)**
 Laz/odlaryurdu/fdp/**;
+# So is what it is built on: Compose brings its own list, these do not.
+HSPLkotlin/**->**(**)**
+HSPLcom/artifex/mupdf/fitz/**->**(**)**

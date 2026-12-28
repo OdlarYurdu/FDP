@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -81,6 +82,8 @@ class MainActivity : ComponentActivity() {
         val patience = SystemClock.uptimeMillis() + 900
         splash.setKeepOnScreenCondition { (app.opening && app.preview?.page == null || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
         setContent {
+            // Android writes the time until then to its log ("Fully drawn"), where speed.sh and everyone else can read it.
+            ReportDrawnWhen { app.isSeen }
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) {

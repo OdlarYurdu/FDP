@@ -142,6 +142,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The document that is being opened, while its pages are still being made. */
     var preview by mutableStateOf<Preview?>(null)
         private set
+    /** Whether the first screen shows what it is there for: the list, or a page of the document that FDP was started with. */
+    val isSeen get() = preview?.page != null || !opening && (screen != Screen.READER || reader?.let { it.phase != ReaderModel.Phase.Loading && (it.phase != ReaderModel.Phase.Ready || it.isTable || it.renderer.base.isNotEmpty()) } == true)
     private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
     /** What was found is being opened: the next one has to wait, or it would come between. */
     private var restoring by mutableStateOf(false)

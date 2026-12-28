@@ -3,11 +3,10 @@ A free reader and editor of PDF, Word and PowerPoint documents, and a reader of 
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-FDP is faster, most of all with Word and PowerPoint.
-- **Word documents and presentations** no longer wait for the large editor to load. FDP now lays them out itself, with their tables, lists, charts, pictures, shapes and notes, and shows them much sooner.
-- Documents with something unusual in them, such as equations, tracked changes or bent words, still take the longer way, so that nothing is shown wrongly. Their first page is there while the rest is being made, and Back stops it.
-- All 187 shapes of Office are drawn by their exact outlines, in Excel and Word too.
-- Links, headings and photos in their full quality stay in the pages.
+FDP starts faster.
+- **After an update** FDP is as fast as it can be from the start. Until now Android prepared its code only when the phone had been idle at the charger. This helps from the next update on, because the FDP that you have now still installs this one.
+
+New in 2.7.0: Word documents and presentations no longer wait for the large editor to load. FDP lays them out itself and shows them much sooner.
 
 New in 2.6.0: Excel sheets show their charts, pictures and shapes, and old .xls files open directly.
 
@@ -28,3 +27,4 @@ New in 2.3.0: a much smaller app, blacking out that takes everything out of the 
 ## Which file?
 - **FDP-VERSION-arm64-v8a.apk** fits almost every phone
 - FDP-VERSION-universal.apk fits all devices but is larger
+- FDP-VERSION.dm is not for you: FDP fetches it when it updates itself

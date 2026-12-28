@@ -86,7 +86,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
-          path: app/build/outputs/apk/release/*.apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/baselineProfiles/0/app-universal-release.dm
           compression-level: 0
           if-no-files-found: error
 
@@ -117,9 +119,12 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64 universal; do
             cp "$RUNNER_TEMP/built/app-$abi-release.apk" "$RUNNER_TEMP/apk/FDP-$VERSION-$abi.apk"
           done
+          cp "$RUNNER_TEMP/built/baselineProfiles/0/app-universal-release.dm" "$RUNNER_TEMP/apk/FDP-$VERSION.dm"
 
       - name: Look at what was built
-        run: .github/inspect.sh "$VERSION" "$RUNNER_TEMP"/apk/*.apk
+        run: |
+          .github/inspect.sh "$VERSION" "$RUNNER_TEMP"/apk/*.apk
+          .github/profile.sh "$RUNNER_TEMP/apk/FDP-$VERSION.dm" "$RUNNER_TEMP"/apk/*.apk
 
       - name: Get the signing key
         env:
@@ -147,4 +152,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "v$VERSION" "$RUNNER_TEMP"/apk/*.apk --target "$GITHUB_SHA" --title "FDP $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
+        run: gh release create "v$VERSION" "$RUNNER_TEMP"/apk/*.apk "$RUNNER_TEMP/apk/FDP-$VERSION.dm" --target "$GITHUB_SHA" --title "FDP $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest

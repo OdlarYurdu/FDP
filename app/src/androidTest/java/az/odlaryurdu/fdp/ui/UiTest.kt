@@ -72,9 +72,12 @@ import az.odlaryurdu.fdp.word.SLIDES_TYPES
 import az.odlaryurdu.fdp.word.SlidesModel
 import az.odlaryurdu.fdp.word.WordFile
 import az.odlaryurdu.fdp.word.WordModel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
@@ -101,6 +104,7 @@ import org.junit.runner.RunWith
 import org.w3c.dom.Node
 import org.w3c.dom.Text
 import android.Manifest
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import az.odlaryurdu.fdp.engine.PictureLayout
 import az.odlaryurdu.fdp.engine.PicturePdf
@@ -2602,9 +2606,15 @@ class UiTest {
     @Test fun offersAnUpdate() {
         device.executeShellCommand("appops set ${target.packageName} REQUEST_INSTALL_PACKAGES allow")
         val apk = File(target.packageCodePath)
+        val profile = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { it.putNextEntry(ZipEntry("primary.prof")); it.write("pro\u0000015\u0000".toByteArray()) }
+        }.toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(profile).joinToString("") { "%02x".format(it) }
+        val asked = Collections.synchronizedList(ArrayList<String>())
         ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
             val here = "http://127.0.0.1:${server.localPort}"
             val json = """{"tag_name":"v99.0.0","body":"- **Faster** scrolling\n- OLED theme","assets":[""" +
+                """{"name":"FDP-99.0.0.dm","size":${profile.size},"digest":"sha256:$hash","browser_download_url":"$here/profile"},""" +
                 """{"name":"FDP-99.0.0-universal.apk","size":${apk.length()},"browser_download_url":"$here/apk"}]}"""
             thread(isDaemon = true) {
                 while (true) runCatching {
@@ -2615,9 +2625,11 @@ class UiTest {
                         val path = asks.readLine()
                         while (!asks.readLine().isNullOrEmpty()) Unit
                         val out = s.getOutputStream()
-                        val length = if ("/apk" in path) apk.length() else json.toByteArray().size.toLong()
+                        asked += path.split(' ')[1]
+                        val answer = if ("/profile" in path) profile else json.toByteArray()
+                        val length = if ("/apk" in path) apk.length() else answer.size.toLong()
                         out.write("HTTP/1.1 200 OK\r\nContent-Length: $length\r\nConnection: close\r\n\r\n".toByteArray())
-                        if ("/apk" in path) apk.inputStream().use { it.copyTo(out) } else out.write(json.toByteArray())
+                        if ("/apk" in path) apk.inputStream().use { it.copyTo(out) } else out.write(answer)
                         out.flush()
                     } } }
                 }.onFailure { if (server.isClosed) return@thread }
@@ -2639,6 +2651,7 @@ class UiTest {
             tap(R.string.update_now)
             assertNotNull("Android does not ask", device.wait(Until.findObject(By.pkg(Pattern.compile(".*packageinstaller"))), 60_000))
             shot("91-update-android")
+            assertEquals(listOf("/profile", "/apk"), asked.takeLast(2))
             // Left with the home button, that question gets no answer. Who asks again is not kept waiting for one.
             onMain { app.updates.check(asked = true) }
             until("offered again") { app.updates.state is Updates.State.Offered }
@@ -2661,6 +2674,21 @@ class UiTest {
             target.startActivity(Intent(target, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             find(By.text(s(R.string.update_stopped)))
             tap(R.string.close)
+            // An Android that does not like the profile gets the update without it, and the user hears nothing of that.
+            tap(R.string.update_check)
+            tap(R.string.update_now)
+            assertNotNull("Android does not ask a fourth time", device.wait(Until.findObject(By.pkg(Pattern.compile(".*packageinstaller"))), 60_000))
+            assertEquals(listOf("/profile", "/apk"), asked.takeLast(2))
+            val installer = target.packageManager.packageInstaller
+            target.sendBroadcast(
+                Intent("az.odlaryurdu.fdp.UPDATE_RESULT").setPackage(target.packageName).putExtra(PackageInstaller.EXTRA_SESSION_ID, installer.mySessions.maxOf { it.sessionId })
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_INVALID).putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "INSTALL_FAILED_BAD_DEX_METADATA"),
+            )
+            until("the app alone", SLOW) { asked.takeLast(2) == listOf("/apk", "/apk") }
+            until("Android's work", SLOW) { app.updates.state == Updates.State.Installing }
+            assertTrue(onMain { app.told.isEmpty() })
+            onMain { app.updates.cancel() }
+            repeat(3) { if (device.hasObject(By.pkg(Pattern.compile(".*packageinstaller")))) { device.pressBack(); Thread.sleep(700) } }
             find(By.text(s(R.string.update_check)))
         }
     }

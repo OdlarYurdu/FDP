@@ -25,13 +25,23 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.DataInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.time.LocalDate
 
-/** A published version with the APK that suits this device. */
-data class Release(val version: String, val notes: String, val url: String, val size: Long) {
+/**
+ * A published version with the APK that suits this device.
+ * @property profile tells Android which code to compile while it installs the APK; without it that waits for a night at the charger
+ */
+data class Release(val version: String, val notes: String, val url: String, val size: Long, val profile: Profile? = null) {
+    /** @property hash the SHA-256 of the file */
+    data class Profile(val url: String, val size: Int, val hash: String)
+
     companion object {
         /** Reads GitHub's description of a release. Null when it has no APK for any of [abis]. */
         fun parse(json: String, abis: List<String>): Release? {
@@ -41,8 +51,36 @@ data class Release(val version: String, val notes: String, val url: String, val 
             val apk = (abis + "universal").firstNotNullOfOrNull { abi -> apks.firstOrNull { it.getString("name").endsWith("-$abi.apk") } } ?: return null
             val size = apk.getLong("size")
             if (size !in 1..LARGEST) throw IOException("An app of $size bytes")
-            return Release(o.getString("tag_name").removePrefix("v"), plain(o.optString("body")), apk.getString("browser_download_url"), size)
+            // All APKs of a release have the same code, and so the same profile.
+            val profile = (0 until assets.length()).map(assets::getJSONObject).singleOrNull { it.getString("name").endsWith(".dm") }?.let { a ->
+                val hash = a.optString("digest").removePrefix("sha256:").lowercase()
+                if (a.optLong("size") in 1..LARGEST_PROFILE && hash.matches(Regex("[0-9a-f]{64}"))) Profile(a.getString("browser_download_url"), a.getInt("size"), hash) else null
+            }
+            return Release(o.getString("tag_name").removePrefix("v"), plain(o.optString("body")), apk.getString("browser_download_url"), size, profile)
         }
+
+        /**
+         * Whether [file] is what [profile] says and nothing but a list of code to compile. Such a file has no signature, and
+         * Android would also take other things from it.
+         */
+        fun isProfile(file: ByteArray, profile: Profile): Boolean {
+            if (file.size != profile.size || MessageDigest.getInstance("SHA-256").digest(file).joinToString("") { "%02x".format(it) } != profile.hash) return false
+            return runCatching {
+                // Read like Android does it: by the list at the end, and nothing may lie between that and the end.
+                val zip = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN)
+                val end = file.size - 22
+                var at = zip.getInt(end + 16)
+                val names = List(zip.getShort(end + 10).toInt()) {
+                    if (zip.getInt(at) != 0x02014b50 || zip.getInt(at + 24) !in 0..LARGEST_PROFILE) return false
+                    val name = zip.getShort(at + 28).toInt()
+                    String(file, at + 46, name).also { at += 46 + name + zip.getShort(at + 30) + zip.getShort(at + 32) }
+                }
+                zip.getInt(end) == 0x06054b50 && at == end && PARTS.first() in names && PARTS.containsAll(names) && names.distinct().size == names.size
+            }.getOrDefault(false)
+        }
+
+        private val PARTS = listOf("primary.prof", "primary.profm")
+        private const val LARGEST_PROFILE = 1 shl 20
 
         /** Several times what FDP has, in bytes. */
         private const val LARGEST = 500L shl 20
@@ -98,6 +136,11 @@ class Updates(
     /** The installation that the answers of Android have to be about; those about an earlier one do not matter any more. */
     private var session = -1
 
+    /** What is being installed together with its profile. */
+    private var profiled: Release? = null
+    /** An installation with a profile has failed, so the next one does without. */
+    private var isPlain = false
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != session) return
@@ -110,7 +153,16 @@ class Updates(
                 PackageInstaller.STATUS_SUCCESS -> state = State.None
                 // The same answer comes when the user says no and when something like Samsung's Auto Blocker does.
                 PackageInstaller.STATUS_FAILURE_ABORTED, PackageInstaller.STATUS_FAILURE_BLOCKED -> state = State.Stopped
-                else -> failed(IOException(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Status $status"))
+                else -> {
+                    val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Status $status"
+                    val again = profiled
+                    failed(IOException(why), isTold = again == null || "DEX_METADATA" !in why)
+                    // The profile only makes the app faster. It must never be the reason for having no update.
+                    if (again != null && "DEX_METADATA" in why) {
+                        state = State.Offered(again)
+                        install()
+                    }
+                }
             }
         }
     }
@@ -196,6 +248,7 @@ class Updates(
     fun install() {
         val release = (state as? State.Offered)?.release ?: return
         state = State.Loading(release, 0f)
+        profiled = null
         job = scope.launch {
             val installer = context.packageManager.packageInstaller
             var id = -1
@@ -207,9 +260,15 @@ class Updates(
                     installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
                     val wanted = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                     wanted.setAppPackageName(context.packageName)
-                    wanted.setSize(release.size)
+                    val profile = if (isPlain) null else release.profile?.let(::load)
+                    wanted.setSize(release.size + (profile?.size ?: 0))
                     id = installer.createSession(wanted)
-                    installer.openSession(id).use { session -> load(release, session) }
+                    installer.openSession(id).use { session ->
+                        load(release, session)
+                        // Android finds it by its name, which is that of the APK.
+                        if (profile != null) session.openWrite("FDP.dm", 0, profile.size.toLong()).use { it.write(profile); session.fsync(it) }
+                    }
+                    if (profile != null) profiled = release
                 }
                 if (!beforeInstall()) throw IOException(context.getString(R.string.update_save_first))
                 state = State.Installing
@@ -226,6 +285,18 @@ class Updates(
             }
         }
     }
+
+    /** Null when it cannot be had or is not what it should be: the update does without it. */
+    private fun load(profile: Release.Profile): ByteArray? = runCatching {
+        val c = connect(profile.url)
+        try {
+            val file = ByteArray(profile.size)
+            c.inputStream.use { DataInputStream(it).readFully(file) }
+            file.takeIf { Release.isProfile(it, profile) }
+        } finally {
+            c.disconnect()
+        }
+    }.getOrNull()
 
     private suspend fun load(release: Release, session: PackageInstaller.Session) = withContext(Dispatchers.IO) {
         val c = connect(release.url)
@@ -270,9 +341,11 @@ class Updates(
         state = State.None
     }
 
-    private fun failed(e: Throwable) {
+    private fun failed(e: Throwable, isTold: Boolean = true) {
         state = State.None
-        messages.trySend(Message(R.string.msg_update_failed, e.message ?: e.javaClass.simpleName))
+        if (profiled != null) isPlain = true
+        profiled = null
+        if (isTold) messages.trySend(Message(R.string.msg_update_failed, e.message ?: e.javaClass.simpleName))
     }
 
     private fun connect(url: String): HttpURLConnection {
