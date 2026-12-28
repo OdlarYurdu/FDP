@@ -31,6 +31,7 @@ import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.word.WordPasswordException
 import az.odlaryurdu.fdp.table.Book
+import az.odlaryurdu.fdp.table.TableModel
 import az.odlaryurdu.fdp.table.TextBook
 import az.odlaryurdu.fdp.table.XlsxBook
 import az.odlaryurdu.fdp.table.old.OldBook
@@ -144,7 +145,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var preview by mutableStateOf<Preview?>(null)
         private set
     /** Whether the first screen shows what it is there for: the list, or a page of the document that FDP was started with. */
-    val isSeen get() = preview?.page != null || !opening && (screen != Screen.READER || reader?.let { it.phase != ReaderModel.Phase.Loading && (it.phase != ReaderModel.Phase.Ready || it.isTable || it.renderer.base.isNotEmpty()) } == true)
+    val isSeen get() = preview?.isSeen == true || !opening && (screen != Screen.READER || reader?.let { it.phase != ReaderModel.Phase.Loading && (it.phase != ReaderModel.Phase.Ready || it.renderer.base.isNotEmpty()) && it.table?.page != TableModel.Page.Loading } == true)
     private val found = mutableStateListOf<Recovery.Found>().apply { addAll(recovery.find()) }
     /** What was found is being opened: the next one has to wait, or it would come between. */
     private var restoring by mutableStateOf(false)
@@ -156,18 +157,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     init {
         scope.launch { for (m in messages) if (m !in told) told += m }
+        if (library.isDamaged) scope.launch { library.find(withContext(Dispatchers.IO) { files.own().map { LibraryEntry(it.toUri().toString(), it.name, it.lastModified()) } }) }
+        az.odlaryurdu.fdp.Steps.at("model ready")
+    }
+
+    /** Loads the engine for pages, once. */
+    private val engine by lazy { scope.launch(Engine.dispatcher) { PdfSession.warmUp() } }
+
+    private var isSettled = false
+
+    /** Does what can wait until there is something on the screen, so that nothing keeps that waiting. */
+    fun settle() {
+        if (isSettled) return
+        isSettled = true
+        engine
         // Development builds are signed differently and could not be replaced anyway.
         if (settings.checkUpdates && !BuildConfig.DEBUG) updates.check(asked = false)
-        scope.launch {
-            val own = withContext(Dispatchers.IO) {
-                files.cleanUp()
-                if (library.isDamaged) files.own().map { LibraryEntry(it.toUri().toString(), it.name, it.lastModified()) } else emptyList()
-            }
-            library.find(own)
-        }
-        // The first document need not wait for the engine then.
-        scope.launch(Engine.dispatcher) { az.odlaryurdu.fdp.Steps.at("engine begins"); PdfSession.warmUp(); az.odlaryurdu.fdp.Steps.at("engine") }
-        az.odlaryurdu.fdp.Steps.at("model ready")
+        scope.launch(Dispatchers.IO) { files.cleanUp() }
     }
 
     // ---- Documents ----------------------------------------------------------------------------
@@ -223,6 +229,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         opening = true
+        // While the file is still being fetched.
+        engine
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var made: Uri? = null
             try {
@@ -279,7 +287,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             reader?.let { new ->
                                 withTimeoutOrNull(3000) { snapshotFlow { new.phase }.first { it != ReaderModel.Phase.Loading } }
                                 // Until its first page is drawn as well.
-                                if (preview?.page != null) delay(250)
+                                if (preview?.isSeen == true) withTimeoutOrNull(1500) { snapshotFlow { new.phase != ReaderModel.Phase.Ready || new.renderer.base.isNotEmpty() }.first { it } }
                             }
                         }
                     }

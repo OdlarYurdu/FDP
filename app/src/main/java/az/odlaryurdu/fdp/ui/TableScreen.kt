@@ -175,7 +175,7 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
                     )
                 }
                 if (several && !(low && searching)) DocumentTabs(app, model, { app.close(model) }) { opening = true }
-                if (app.opening) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (app.opening || view?.isWhole == false) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
             view?.let { Notices(it) }
@@ -199,7 +199,7 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
             }
             HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
             Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().animateContentSize()) {
-                view?.area?.takeUnless { typing }?.let { area ->
+                view?.area?.takeUnless { typing || !view.isWhole }?.let { area ->
                     if (area.isOne || view.sheet.mergedAt(area.top, area.left) == area) CellCard(view, area, low, { going = true }, { openLink = it }) { copy(view, Area(area.top, area.left, area.top, area.left)) }
                     else RangeCard(view, area, { going = true }, ::copy, { table.painter.run { for (c in area.left..area.right.coerceAtMost(area.left + 100)) if (!view.columns.isHidden(c)) view.widen(c, widthFor(view, c)) } }) { copy(view, area) }
                 }
@@ -248,7 +248,7 @@ private fun TableBar(model: ReaderModel, table: TableModel, low: Boolean, onBack
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            if (sheet != null && !low) Text(
+            if (sheet != null && !low && table.view?.isWhole == true) Text(
                 if (sheet.isChart) stringResource(R.string.chart) else pluralStringResource(R.plurals.table_rows, sheet.rowCount, sheet.rowCount) + " × " + pluralStringResource(R.plurals.table_columns, sheet.columnCount, sheet.columnCount),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -1814,7 +1814,7 @@ class UiTest {
         }
         // Only a document with something unusual in it takes the longer way.
         val text = changed("hesabat.docx") { part, x ->
-            if (part == "word/document.xml") x.replaceFirst("<w:body>", """<w:body><w:p><w:ins w:id="901" w:author="A"><w:r><w:t>Yeni</w:t></w:r></w:ins></w:p>""") else null
+            if (part == "word/document.xml") x.replaceFirst("<w:body>", """<w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>אב</w:t></w:r></w:p>""") else null
         }
         // Bent words, and so many slides that the first one is seen for a while. FDP knows a document again by what is in it, so each is another one.
         fun slides(times: Int) = changed("teqdimat.pptx") { part, x ->

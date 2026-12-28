@@ -106,6 +106,31 @@ class TableTest {
         }
     }
 
+    @Test fun showsTheFirstRowsOfLargeSheetsEarly() {
+        assertNull(XlsxBook(demo, Locale.US).glance(0))
+        // The words of the first rows come first, except for one that is among the last.
+        val words = (0 until 30_000).joinToString("", "<sst>", "</sst>") { "<si><t>w$it</t></si>" }
+        val rows = (0 until 30_000).joinToString("", """<worksheet><sheetViews><sheetView><pane ySplit="1" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="30"/></cols><sheetData>""", "</sheetData></worksheet>") {
+            """<row r="${it + 1}"><c r="A${it + 1}" t="s"><v>$it</v></c><c r="B${it + 1}"><f>1+1</f></c><c r="C${it + 1}" t="s"><v>${29_999 - it}</v></c></row>"""
+        }
+        val book = XlsxBook(book(rows, mapOf("xl/w.xml" to words)), Locale.US)
+        val early = book.glance(0)!!
+        assertEquals(200, early.rowCount)
+        assertEquals("w199" to "…", early.cell(199, 0)!!.value to early.cell(199, 2)!!.value)
+        assertNull(early.cell(5, 1)!!.value)
+        val whole = book.load(0)
+        assertEquals(30_000, whole.rowCount)
+        assertEquals("w29999" to "w29800", whole.cell(29_999, 0)!!.value to whole.cell(199, 2)!!.value)
+        assertEquals(2.0, whole.cell(5, 1)!!.value)
+        assertEquals(early.widths, whole.widths)
+        // Where one has gone meanwhile stays.
+        val formats = NumberFormats(Locale.US)
+        val before = SheetView(early, formats, 2f, isWhole = false).apply { resize(800f, 1200f); zoomBy(1.5f, 0f, 0f); scrollBy(0f, 900f); choose(7, 0) }
+        val after = SheetView(whole, formats, 2f).apply { follow(before) }
+        assertEquals(listOf(before.y, before.zoom, before.choice), listOf(after.y, after.zoom, after.choice))
+        assertTrue(after.isWhole && after.y > 0)
+    }
+
     @Test fun readsWhatOtherProgramsWrite() {
         val s = XlsxBook(book("""<!DOCTYPE w [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><!-- x > y --><worksheet><sheetData><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c><v>2.5</v></c></row>
             <row r="5"><c r="C5" t="inlineStr"><is><t>i&lt;j &b;</t></is></c><c r="B5"><v>9</v></c><c r="D5"><f>1+1</f></c></row><row r="3"><c r="A3" t="b"><v>1</v></c></row></sheetData></worksheet>""")).load(0)

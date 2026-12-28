@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -81,10 +82,15 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         // Started with a document, FDP shows that at once and not its list first, unless it takes too long.
         val patience = SystemClock.uptimeMillis() + 900
-        splash.setKeepOnScreenCondition { (app.opening && app.preview?.page == null || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
+        splash.setKeepOnScreenCondition { (app.opening && app.preview?.isSeen != true || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
         setContent {
             // Android writes the time until then to its log ("Fully drawn"), where speed.sh and everyone else can read it.
             ReportDrawnWhen { app.isSeen }
+            LaunchedEffect(Unit) {
+                snapshotFlow { app.isSeen }.first { it }
+                withFrameNanos { }
+                app.settle()
+            }
             LaunchedEffect(Unit) { az.odlaryurdu.fdp.Steps.at("composed"); androidx.compose.runtime.withFrameNanos { }; az.odlaryurdu.fdp.Steps.at("frame"); snapshotFlow { app.isSeen }.first { it }; az.odlaryurdu.fdp.Steps.at("seen") }
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }
@@ -121,7 +127,7 @@ class MainActivity : ComponentActivity() {
                             Screen.PICTURES -> PicturesScreen(app)
                             Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }
                         }
-                        app.preview?.let { p -> p.page?.let { PreviewScreen(app, p, it) } }
+                        app.preview?.let { if (it.isSeen) PreviewScreen(app, it) }
                         if (app.recovered != null) RecoveryDialog(app) else UpdateDialog(app.updates)
                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = BAR_HEIGHT + 8.dp))
                     }

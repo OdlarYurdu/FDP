@@ -19,7 +19,7 @@ import kotlin.math.min
  * @param goOn is called again and again and may throw something to end it
  */
 internal class WordLayout(file: File, private val pen: Pen, private val goOn: () -> Unit = {}) {
-    private val reader = WordReader(file, ::written)
+    private val reader = WordReader(file, pen::width, ::written)
     private val setter = Setter(pen, reader.tabs, NumberFormats(Locale.getDefault()))
     val leaves = ArrayList<Leaf>()
 

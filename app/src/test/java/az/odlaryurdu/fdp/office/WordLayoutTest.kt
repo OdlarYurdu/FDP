@@ -7,6 +7,7 @@ import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -126,10 +127,60 @@ class WordLayoutTest {
         assertEquals(listOf("Chapter" to 0, "end" to null), leaves[1].names.map { it.text to it.level })
     }
 
+    @Test fun showsWhatHasBeenChangedAsItIsNow() {
+        val body = """<w:p>${r("Kept ")}<w:ins w:id="1">${r("new ")}</w:ins><w:del w:id="2"><w:r><w:delText>old</w:delText></w:r></w:del><w:moveFrom w:id="3">${r("gone")}</w:moveFrom><w:moveTo w:id="4">${r("here")}</w:moveTo></w:p>""" +
+            """<w:p><w:pPr><w:rPr><w:del w:id="5"/></w:rPr></w:pPr>${r("First ")}</w:p>""" + p("second") +
+            """<w:p><w:pPr><w:rPr><w:del w:id="6"/></w:rPr></w:pPr><w:del w:id="7"><w:r><w:delText>all of it</w:delText></w:r></w:del></w:p>""" +
+            """<w:tbl><w:tr><w:trPr><w:del w:id="8"/></w:trPr><w:tc>${p("row gone")}</w:tc></w:tr><w:tr><w:trPr><w:ins w:id="9"/></w:trPr><w:tc>${p("row new")}</w:tc></w:tr></w:tbl>""" +
+            """<w:p><w:pPr><w:rPr><w:del w:id="10"/></w:rPr></w:pPr>${r("Last")}</w:p>"""
+        assertEquals(listOf("Kept new here", "First second", "row new", "Last"), text(pages(docx(body + paper())).single()))
+    }
+
+    private fun r(text: String) = """<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">$text</w:t></w:r>"""
+    private fun m(tag: String, vararg inside: String) = "<m:$tag>${inside.joinToString("")}</m:$tag>"
+    private fun mr(text: String) = "<m:r><w:rPr><w:sz w:val=\"24\"/></w:rPr><m:t>$text</m:t></m:r>"
+    private fun mp(vararg inside: String) = """<w:p><m:oMathPara xmlns:m="m"><m:oMath>${inside.joinToString("")}</m:oMath></m:oMathPara></w:p>"""
+
+    @Test fun setsEquations() {
+        // An equation is drawn from its own corner on.
+        fun places(eq: String): List<Triple<String, Float, Float>> {
+            val out = StringBuilder().also { WordLayout(docx(eq + paper()), pen()).leaves.single().draw(pen(it)) }
+            val at = ArrayDeque(listOf(0f to 0f))
+            val found = ArrayList<Triple<String, Float, Float>>()
+            for (m in Regex("""<g([^>]*)>|(</g>)|<text x="([-\d.]+)" y="([-\d.]+)"[^>]*>([^<]*)<""").findAll(out)) {
+                val (g, end, x, y, text) = m.destructured
+                when {
+                    end.isNotEmpty() -> at.removeLast()
+                    x.isNotEmpty() -> found += Triple(text, at.last().first + x.toFloat(), at.last().second + y.toFloat())
+                    else -> at += Regex("""translate\(([-\d.]+)[ ,]([-\d.]+)\)""").find(g)?.let { at.last().first + it.groupValues[1].toFloat() to at.last().second + it.groupValues[2].toFloat() } ?: at.last()
+                }
+            }
+            return found
+        }
+        val x = "\uD835\uDC65"
+        val y = "\uD835\uDC66"
+        // A fraction has its parts above each other, and it stands in the middle of the line.
+        val f = places(mp(m("f", m("num", mr("x")), m("den", mr("y")))))
+        val (a, b) = listOf(x, y).map { s -> f.single { it.first == s } }
+        assertTrue(a.third < b.third && a.second in 270f..310f && b.second in 270f..310f)
+        // A power is above what it belongs to and an index below, and both are smaller.
+        val s = places(mp(m("sSubSup", m("e", mr("x")), m("sub", mr("1")), m("sup", mr("2")))))
+        val line = s.single { it.first == x }.third
+        assertTrue(s.single { it.first == "2" }.third < line && s.single { it.first == "1" }.third > line)
+        // Words go on beside an equation, and a long one goes on in the next line.
+        assertEquals(1, places("""<w:p>${r("so ")}<m:oMath xmlns:m="m">${mr("x=1")}</m:oMath>${r(" is")}</w:p>""").map { it.third.roundToInt() }.distinct().size)
+        val long = places("""<w:p><m:oMath xmlns:m="m">${List(60) { mr("x+") }.joinToString("")}${mr("1")}</m:oMath></w:p>""")
+        assertTrue(long.map { it.third.roundToInt() }.distinct().size > 2 && long.all { it.second in 99f..500f })
+        // What nobody knows is left out, and one within the other without end is refused.
+        assertEquals(2, places(mp(mr("x"), m("odd", mr("z")), mr("y"))).size)
+        val deep = "<m:e>".let { "<m:box>$it".repeat(100) + mr("x") + "</m:e></m:box>".repeat(100) }
+        assertThrows(NotSimpleException::class.java) { WordLayout(docx(mp(deep) + paper()), pen()) }
+    }
+
     /** What this cannot show as Word does is left to the longer way, and never shown wrongly. */
     @Test fun leavesTheRestToSuperDoc() {
         for (body in listOf(
-            "<w:p><w:ins w:id=\"1\"><w:r><w:t>new</w:t></w:r></w:ins></w:p>", "<w:p><m:oMath xmlns:m=\"m\"><m:r><m:t>x</m:t></m:r></m:oMath></w:p>", "<w:altChunk r:id=\"r0\"/>",
+            "<w:altChunk r:id=\"r0\"/>",
             "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>\u05d0\u05d1</w:t></w:r></w:p>",
         )) assertThrows(NotSimpleException::class.java) { WordLayout(docx(body + paper()), pen()) }
     }

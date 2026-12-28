@@ -9,12 +9,15 @@ interface Book {
     /** Blocking. */
     fun load(tab: Int): Sheet
 
+    /** The first rows of a sheet that takes long to read, without what lies on it. Null for any other. Blocking. */
+    fun glance(tab: Int): Sheet? = null
+
     class Tab(val name: String, val colour: Int?)
 }
 
 enum class Side { USUAL, LEFT, CENTRE, RIGHT }
 enum class Level { TOP, MIDDLE, BOTTOM }
-enum class FontKind { SANS, SERIF, MONO, ARIAL, CAMBRIA }
+enum class FontKind { SANS, SERIF, MONO, ARIAL, CAMBRIA, MATH }
 
 /** @property width 1 for a thin line, 2 and 3 for thicker ones */
 data class Edge(val width: Int, val colour: Int?, val dashed: Boolean = false, val double: Boolean = false)
@@ -44,8 +47,8 @@ data class Look(
     val mark: Mark? = null,
 ) {
     /** The letters that come with the app and are as wide as those that are asked for. */
-    val face get() = when (font) { FontKind.SANS -> "Carlito"; FontKind.SERIF -> "LiberationSerif"; FontKind.MONO -> "LiberationMono"; FontKind.ARIAL -> "LiberationSans"; FontKind.CAMBRIA -> "Caladea" } +
-        if (bold && italic) "-BoldItalic" else if (bold) "-Bold" else if (italic) "-Italic" else "-Regular"
+    val face get() = when (font) { FontKind.SANS -> "Carlito"; FontKind.SERIF -> "LiberationSerif"; FontKind.MONO -> "LiberationMono"; FontKind.ARIAL -> "LiberationSans"; FontKind.CAMBRIA -> "Caladea"; FontKind.MATH -> "STIXTwoMath" } +
+        if (font == FontKind.MATH) "-Regular" else if (bold && italic) "-BoldItalic" else if (bold) "-Bold" else if (italic) "-Italic" else "-Regular"
 
     companion object {
         /** One letter below the other. */

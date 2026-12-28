@@ -47,4 +47,28 @@ class PaperTest {
             file.delete()
         }
     }
+
+    /** Several threads draw one page together, and nobody may see where their parts meet. */
+    @Test fun partsMakeTheSamePage() {
+        InstrumentationRegistry.getInstrumentation().context.assets.open("latex.pdf").use { from -> file.outputStream().use { from.copyTo(it) } }
+        try {
+            PdfSession.open(file, null, TestEnv.fonts).use { s ->
+                val size = s.pageSize(0)
+                val scale = 2.3f
+                val list = checkNotNull(s.sheet(0, null) { false })
+                try {
+                    val whole = PageRenderer.draw(s, 0, size, scale)
+                    for (parts in 1..4) {
+                        val made = Bitmap.createBitmap(whole.width, whole.height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+                        PageRenderer.drawInParts(made, list, size, scale, null, parts)
+                        assertTrue("$parts parts", made.sameAs(whole))
+                    }
+                } finally {
+                    list.destroy()
+                }
+            }
+        } finally {
+            file.delete()
+        }
+    }
 }

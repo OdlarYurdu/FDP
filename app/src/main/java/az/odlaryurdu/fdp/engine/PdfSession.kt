@@ -4,6 +4,8 @@ import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Context
 import com.artifex.mupdf.fitz.Cookie
 import com.artifex.mupdf.fitz.Device
+import com.artifex.mupdf.fitz.DisplayList
+import com.artifex.mupdf.fitz.DisplayListDevice
 import com.artifex.mupdf.fitz.Document
 import com.artifex.mupdf.fitz.Link
 import com.artifex.mupdf.fitz.Matrix
@@ -262,6 +264,45 @@ class PdfSession private constructor(
     }
 
     /**
+     * Everything that is drawn on a page, read once. It does not need the document any more, so that several threads can draw
+     * from it at the same time. Null when that was aborted. The caller destroys it.
+     */
+    fun sheet(index: Int, cookie: Cookie?, aborted: () -> Boolean): DisplayList? {
+        val list = DisplayList(page(index).bounds)
+        try {
+            quietly(DisplayListDevice(list)) {
+                // A damaged page still shows whatever could be read.
+                runCatching { page(index).run(it, Matrix(), cookie) }
+                it.close()
+            }
+            if (!aborted()) return list
+        } catch (e: Throwable) {
+            list.destroy()
+            throw e
+        }
+        list.destroy()
+        return null
+    }
+
+    /** Whether a page has a picture that takes long to unpack. Each thread that draws a part of it would do that by itself. */
+    fun hasLargePicture(index: Int): Boolean {
+        if (pdf == null) return true
+        var left = 200
+        fun look(resources: PDFObject?, depth: Int): Boolean {
+            val all = resources?.get("XObject")?.takeIf { it.isDictionary } ?: return false
+            for (key in all.keys()) {
+                if (left-- <= 0) return true
+                val x = all.get(key)
+                if (x.get("Subtype").asName() == "Image") {
+                    if (x.get("Width").asInteger().toLong() * x.get("Height").asInteger() > LARGE_PICTURE) return true
+                } else if (depth < 4 && look(x.get("Resources"), depth + 1)) return true
+            }
+            return false
+        }
+        return runCatching { look(pdfPage(index).`object`.getInheritable("Resources"), 0) }.getOrDefault(true)
+    }
+
+    /**
      * Lets [draw] use colours for black paper on [device].
      * @param whole whether the page is drawn, and not something of it whose pictures have other numbers
      */
@@ -458,6 +499,8 @@ class PdfSession private constructor(
     companion object {
         private const val TRIM_SCALE = 0.5f
         private const val PAGE_CACHE = 6
+        /** Dots of a picture. */
+        private const val LARGE_PICTURE = 700_000L
 
         /**
          * A thread fit for engine work. MuPDF follows object references recursively when it saves, and

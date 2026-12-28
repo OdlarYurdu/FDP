@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.view.doOnAttach
 import androidx.core.view.doOnNextLayout
 import az.odlaryurdu.fdp.web.OfflinePage
@@ -17,7 +18,13 @@ import org.json.JSONObject
  * as there is something on it.
  */
 @Stable
-class Preview(val title: String, private val isDark: Boolean, val cancel: () -> Unit) {
+class Preview(val title: String, val isDark: Boolean, val cancel: () -> Unit) {
+    /** Only its first page, as a picture, from a document that needs no such page to be laid out. On black paper there is none. */
+    var first by mutableStateOf<ImageBitmap?>(null)
+        internal set
+
+    val isSeen get() = page != null || first != null
+
     /** What to show, or null while there is nothing to see. */
     var page by mutableStateOf<OfflinePage?>(null)
         private set
@@ -49,5 +56,6 @@ class Preview(val title: String, private val isDark: Boolean, val cancel: () -> 
     fun close() {
         page?.close()
         page = null
+        first = null
     }
 }

@@ -13,6 +13,8 @@ import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.PdfSession
 import com.artifex.mupdf.fitz.Cookie
 import com.artifex.mupdf.fitz.Device
+import com.artifex.mupdf.fitz.DisplayList
+import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.CompletableFuture
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -163,6 +166,7 @@ class PageRenderer(
         detail.clear()
         thumbs.evictAll()
         failed.clear()
+        tidy()
     }
 
     /** Another document is on the screen. Only what is needed to show this one again at once stays in the memory. */
@@ -174,7 +178,7 @@ class PageRenderer(
         detail.clear()
         thumbs.evictAll()
         failed.clear()
-        scope.launch(Engine.dispatcher) { scratch = null }
+        tidy()
     }
 
     /** The phone is short of memory. Only the pages on the screen stay; [refresh] brings back the rest. */
@@ -182,7 +186,7 @@ class PageRenderer(
         val visible = plan.visible.mapTo(HashSet()) { it.page }
         base.keys.filter { it !in visible }.forEach(base::remove)
         thumbs.evictAll()
-        scope.launch(Engine.dispatcher) { scratch = null }
+        tidy()
     }
 
     suspend fun thumbnail(page: Int, width: Int, oled: Boolean = isOled()): ImageBitmap? {
@@ -243,13 +247,25 @@ class PageRenderer(
     /** Several in one go: every return to the main thread may have to wait for a frame that is being drawn. */
     private suspend fun previews(pages: List<Int>, width: Int = PREVIEW_WIDTH, oled: Boolean = isOled()): Boolean {
         val keys = pages.map { thumbKey(it, oled) }
+        val revisions = pages.map(revision)
         val made = working(isPreview = true) { s, job, cookie ->
-            pages.map { page ->
-                val size = runCatching { s.pageSize(page) }.getOrNull() ?: return@map null
+            // While one page is read, the ones before it are drawn already.
+            pages.mapIndexed { i, page ->
+                val size = runCatching { s.pageSize(page) }.getOrNull() ?: return@mapIndexed null
                 // Very long pages get a coarser preview.
                 val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
-                if (job.aborted) null else picture(s, job, page, size, scale, cookie, oled)
-            }
+                if (job.aborted) return@mapIndexed null
+                if (oled) return@mapIndexed CompletableFuture.completedFuture(picture(s, job, page, revisions[i], size, scale, cookie, true))
+                val list = runCatching { sheet(s, job, page, revisions[i], cookie) }.getOrNull()?.list ?: return@mapIndexed null
+                Engine.beside {
+                    runCatching {
+                        val bitmap = blank(size, scale, null, false)
+                        paint(bitmap, size, scale) { list.run(it, Matrix(scale, scale), cookie) }
+                        if (job.aborted) null else runCatching { bitmap.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: bitmap
+                    }.getOrNull()
+                }
+                // The pages may be forgotten and the cookie is gone after this.
+            }.map { it?.join() }
         } ?: return true
         keys.forEachIndexed { i, key ->
             val image = made[i]
@@ -288,10 +304,36 @@ class PageRenderer(
         if (base.isEmpty()) az.odlaryurdu.fdp.Steps.at("sharp begins ${want.scale}")
         val rev = revision(want.page)
         val oled = isOled()
-        val bitmap = working(want.page, detail = want.takeIf { it.isDetail }) { s, job, cookie -> picture(s, job, want.page, want.area, want.scale, cookie, oled) }
+        val bitmap = working(want.page, detail = want.takeIf { it.isDetail }) { s, job, cookie -> picture(s, job, want.page, rev, want.area, want.scale, cookie, oled) }
         if (base.isEmpty()) az.odlaryurdu.fdp.Steps.at("sharp")
         if (bitmap != null) want.store(PageBitmap(want.page, rev, oled, want.area, want.scale, bitmap.asImageBitmap()))
         return true
+    }
+
+    /** A page as it was read, for drawing it larger or another part of it. */
+    private class Sheet(val revision: Int, val list: DisplayList, val inParts: Boolean)
+
+    /** The last few pages that were drawn. Belongs to the engine thread. */
+    private val sheets = LinkedHashMap<Int, Sheet>()
+
+    private fun sheet(s: PdfSession, job: Job, page: Int, revision: Int, cookie: Cookie): Sheet? {
+        sheets.remove(page)?.let { if (it.revision == revision) return it.also { sheets[page] = it } else it.list.destroy() }
+        val list = s.sheet(page, cookie) { job.aborted } ?: return null
+        while (sheets.size >= SHEETS) sheets.remove(sheets.keys.first())?.list?.destroy()
+        return Sheet(revision, list, !s.hasLargePicture(page)).also { sheets[page] = it }
+    }
+
+    private fun forgetSheets() {
+        sheets.values.forEach { it.list.destroy() }
+        sheets.clear()
+    }
+
+    /** Gives up what only the engine thread may touch. */
+    private fun tidy() {
+        scope.launch(Engine.dispatcher) {
+            scratch = null
+            forgetSheets()
+        }
     }
 
     /** Draws on the engine thread. Null when it was aborted meanwhile or the document is gone. */
@@ -311,8 +353,12 @@ class PageRenderer(
     }
 
     /** Hands the picture to the GPU here and not while the next frame is being drawn. */
-    private fun picture(s: PdfSession, job: Job, page: Int, area: PRect, scale: Float, cookie: Cookie, oled: Boolean): Bitmap? {
-        val drawn = draw(s, page, area, scale, cookie, scratch, oled).also { scratch = it }
+    private fun picture(s: PdfSession, job: Job, page: Int, revision: Int, area: PRect, scale: Float, cookie: Cookie, oled: Boolean): Bitmap? {
+        val drawn = if (oled) draw(s, page, area, scale, cookie, scratch, true) else {
+            val sheet = sheet(s, job, page, revision, cookie) ?: return null
+            blank(area, scale, scratch, false).also { drawInParts(it, sheet.list, area, scale, cookie, if (sheet.inParts) Engine.HANDS else 1) }
+        }
+        scratch = drawn
         if (job.aborted) return null
         return runCatching { drawn.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: drawn.copy(Bitmap.Config.ARGB_8888, false)
     }
@@ -326,6 +372,10 @@ class PageRenderer(
         private const val BASE_BYTES = 110L * 1024 * 1024
         /** Pages passed are kept up to this distance. */
         private const val KEEP = 4
+        /** So many pages are kept as they were read: no fewer than are drawn beside each other, or one would lose what it is drawn from. */
+        private const val SHEETS = 4
+        /** Parts with fewer rows than this are not worth another thread. */
+        private const val LEAST_PART = 200
         private const val PREVIEW_WIDTH = 320
         /** So many pages ahead must have a preview before anything else is drawn during a movement. */
         private const val FAR = 10
@@ -337,13 +387,30 @@ class PageRenderer(
 
         /** Draws [area] of a page on white paper, or on black for [oled]. Call on the engine thread. */
         fun draw(session: PdfSession, page: Int, area: PRect, scale: Float, cookie: Cookie? = null, reuse: Bitmap? = null, oled: Boolean = false): Bitmap {
+            val bitmap = blank(area, scale, reuse, oled)
+            paint(bitmap, area, scale) { session.draw(page, it, scale, cookie, oled) }
+            return bitmap
+        }
+
+        private fun blank(area: PRect, scale: Float, reuse: Bitmap?, oled: Boolean): Bitmap {
             val w = ceil(area.width * scale - 0.01f).toInt().coerceAtLeast(1)
             val h = ceil(area.height * scale - 0.01f).toInt().coerceAtLeast(1)
             val bitmap = reuse?.takeIf { it.allocationByteCount >= w * h * 4 }?.apply { reconfigure(w, h, Bitmap.Config.ARGB_8888) }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(if (oled) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-            paint(bitmap, area, scale) { session.draw(page, it, scale, cookie, oled) }
             return bitmap
+        }
+
+        /** Draws [area] of a page that was read before, in [parts] one above the other, each by another thread. */
+        internal fun drawInParts(bitmap: Bitmap, list: DisplayList, area: PRect, scale: Float, cookie: Cookie?, parts: Int) {
+            val n = minOf(parts, bitmap.height / LEAST_PART).coerceAtLeast(1)
+            fun part(i: Int) = paint(bitmap, area, scale, bitmap.height * i / n, bitmap.height * (i + 1) / n) { list.run(it, Matrix(scale, scale), cookie) }
+            val others = (1 until n).map { i -> Engine.beside { part(i) } }
+            try {
+                part(0)
+            } finally {
+                others.forEach { it.join() }
+            }
         }
 
         /** Draws only an annotation, with nothing around it. Call on the engine thread. */
@@ -353,9 +420,10 @@ class PageRenderer(
             return bitmap
         }
 
-        private fun paint(bitmap: Bitmap, area: PRect, scale: Float, block: (Device) -> Unit) {
+        /** @param from the first row of the picture that is drawn, up to [to] */
+        private fun paint(bitmap: Bitmap, area: PRect, scale: Float, from: Int = 0, to: Int = bitmap.height, block: (Device) -> Unit) {
             // By itself it would begin with white paper.
-            val device = AndroidDrawDevice(bitmap, (area.x0 * scale).roundToInt(), (area.y0 * scale).roundToInt(), false)
+            val device = AndroidDrawDevice(bitmap, (area.x0 * scale).roundToInt(), (area.y0 * scale).roundToInt(), 0, from, bitmap.width, to, false)
             try {
                 // A damaged page still shows whatever could be drawn.
                 runCatching {

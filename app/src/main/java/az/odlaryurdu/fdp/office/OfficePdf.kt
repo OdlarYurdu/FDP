@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.pdf.PdfDocument
 import android.os.SystemClock
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import az.odlaryurdu.fdp.engine.OutlineNode
 import az.odlaryurdu.fdp.engine.Picture
 import az.odlaryurdu.fdp.engine.addContents
@@ -12,6 +14,7 @@ import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.table.Pen
 import az.odlaryurdu.fdp.ui.CanvasPen
 import az.odlaryurdu.fdp.ui.GridFonts
+import az.odlaryurdu.fdp.word.Preview
 import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.LinkDestination
 import com.artifex.mupdf.fitz.PDFDocument
@@ -38,11 +41,11 @@ internal object OfficePdf {
     private const val MOST_WEIGHT = 48_000_000L
 
     /** Like [slides], returns false when the document has something in it that only the page for editing can lay out. */
-    suspend fun word(context: Context, source: File, target: File) = made(context, target) { pen, goOn -> WordLayout(source, pen, goOn).leaves }
+    suspend fun word(context: Context, source: File, target: File, preview: Preview? = null) = made(context, target, preview) { pen, goOn, _ -> WordLayout(source, pen, goOn).leaves }
 
-    suspend fun slides(context: Context, source: File, target: File) = made(context, target) { pen, goOn -> SlidesLayout(source, pen, goOn = goOn).leaves }
+    suspend fun slides(context: Context, source: File, target: File, preview: Preview? = null) = made(context, target, preview) { pen, goOn, begins -> SlidesLayout(source, pen, begins = begins, goOn = goOn).leaves }
 
-    private suspend fun made(context: Context, target: File, lay: (Pen, goOn: () -> Unit) -> List<Leaf>): Boolean = withContext(Dispatchers.Default) {
+    private suspend fun made(context: Context, target: File, preview: Preview?, lay: (Pen, goOn: () -> Unit, begins: (Leaf) -> Unit) -> List<Leaf>): Boolean = withContext(Dispatchers.Default) {
         val began = SystemClock.elapsedRealtime()
         val goOn = {
             ensureActive()
@@ -51,7 +54,10 @@ internal object OfficePdf {
         val fonts = GridFonts(context)
         try {
             az.odlaryurdu.fdp.Steps.at("laying")
-            val all = lay(CanvasPen(Canvas(), fonts, DETAIL, plain = true), goOn)
+            // Nobody has to wait for the other pages.
+            fun begins(first: Leaf) { if (preview != null && !preview.isDark && preview.first == null) preview.first = picture(context, first, fonts) }
+            val all = lay(CanvasPen(Canvas(), fonts, DETAIL, plain = true), goOn, ::begins)
+            begins(all[0])
             az.odlaryurdu.fdp.Steps.at("leaves")
             write(all, fonts, target, goOn)
             true
@@ -64,6 +70,13 @@ internal object OfficePdf {
         } catch (_: OutOfMemoryError) {
             false
         }
+    }
+
+    private fun picture(context: Context, leaf: Leaf, fonts: GridFonts): ImageBitmap {
+        val scale = context.resources.displayMetrics.widthPixels.coerceIn(1, 1600) / leaf.width
+        val bitmap = Bitmap.createBitmap((leaf.width * scale).roundToInt(), (leaf.height * scale).roundToInt().coerceIn(1, 4000), Bitmap.Config.ARGB_8888).apply { eraseColor(-1) }
+        leaf.draw(CanvasPen(Canvas(bitmap).apply { scale(scale, scale) }, fonts, scale, plain = true))
+        return bitmap.asImageBitmap()
     }
 
     private suspend fun write(leaves: List<Leaf>, fonts: GridFonts, target: File, goOn: () -> Unit) {

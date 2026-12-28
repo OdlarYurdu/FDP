@@ -36,13 +36,13 @@ object WordToPdf {
 
     /** @param preview shows the document as soon as something of it is there; whoever gave it closes it, too */
     suspend fun convert(context: Context, source: File, target: File, password: String? = null, preview: Preview? = null) {
-        if (password == null && OfficePdf.word(context, source, target)) return
+        if (password == null && OfficePdf.word(context, source, target, preview)) return
         convert(context, target, preview) { on -> WordPage(context, source, printing = true, author = "", password = password, on = on) }
     }
 
     /** Returns false when a slide could not be drawn and its page is empty. */
     suspend fun convertSlides(context: Context, source: File, target: File, preview: Preview? = null): Boolean {
-        if (OfficePdf.slides(context, source, target)) return true
+        if (OfficePdf.slides(context, source, target, preview)) return true
         var whole = true
         convert(context, target, preview) { on -> SlidesPage(context, source) { event, value -> if (event == "blank") whole = false else on(event, value) } }
         return whole

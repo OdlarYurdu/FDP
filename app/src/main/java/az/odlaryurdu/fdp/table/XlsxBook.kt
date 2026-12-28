@@ -18,7 +18,10 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
     override val tabs: List<Book.Tab>
     override val active: Int
     private val since1904: Boolean
-    private val words: List<CharSequence>
+    /** The words that cells refer to: the first ones, which are those of the first rows, and all as soon as a whole sheet is read. */
+    private val firstWords: List<CharSequence>
+    private val words: List<CharSequence> by lazy { if (firstWords.size < FIRST_WORDS) firstWords else ZipFile(file).use { zip -> open(zip, wordsAt)?.use { words(it, Int.MAX_VALUE) }.orEmpty() } }
+    private val wordsAt: String?
     private val theme: List<Int>
     private val styles: Styles
     /** Names that the author has given to cells. */
@@ -32,7 +35,8 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
             theme = open(zip, one("/theme"))?.use(Styles::theme) ?: Styles.USUAL_THEME
             styles = Styles(theme, locale)
             open(zip, one("/styles"))?.use(styles::read)
-            words = open(zip, one("/sharedStrings"))?.use(::words).orEmpty()
+            wordsAt = one("/sharedStrings")
+            firstWords = open(zip, wordsAt)?.use { words(it, FIRST_WORDS) }.orEmpty()
             val found = ArrayList<Part>()
             var front = 0
             var old = false
@@ -69,10 +73,13 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
     private fun open(zip: ZipFile, path: String?) = files.open(zip, path)
     private fun links(zip: ZipFile, of: String) = files.links(zip, of)
 
-    private fun words(xml: XmlScanner): List<CharSequence> {
+    private fun words(xml: XmlScanner, most: Int): List<CharSequence> {
         val all = ArrayList<CharSequence>()
         xml.begin()
-        xml.inside { if (it == "si") all += rich(xml) }
+        xml.inside {
+            if (it == "si") all += rich(xml)
+            if (all.size >= most) return all
+        }
         return all
     }
 
@@ -122,6 +129,16 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         return ZipFile(file).use { zip -> if (part.isChart) chart(zip, path, part.name) else read(zip, path, part.name, true) }
     }
 
+    override fun glance(tab: Int): Sheet? {
+        val part = parts[tab].takeIf { !it.isChart } ?: return null
+        val path = part.path ?: return null
+        return ZipFile(file).use { zip ->
+            // How large a part claims to be decides only whether it is looked at twice.
+            val isLarge = firstWords.size >= FIRST_WORDS || zip.getEntry(path)?.let { it.size !in 0..LARGE_SHEET } == true
+            if (isLarge) open(zip, path)?.use { SheetReader(zip, path, part.name, it, whole = false, most = FIRST_ROWS).read() } else null
+        }
+    }
+
     /** @param whole or only the cells, for others that name them */
     private fun read(zip: ZipFile, path: String, name: String, whole: Boolean): Sheet = (open(zip, path) ?: throw IOException("No sheet")).use { SheetReader(zip, path, name, it, whole).read() }
 
@@ -156,7 +173,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
         null
     }
 
-    private inner class SheetReader(private val zip: ZipFile, private val path: String, private val name: String, private val xml: XmlScanner, private val whole: Boolean) {
+    private inner class SheetReader(private val zip: ZipFile, private val path: String, private val name: String, private val xml: XmlScanner, private val whole: Boolean, private val most: Int = Int.MAX_VALUE) {
         private val rows = ArrayList<Row>()
         private val widths = HashMap<Int, Float>()
         private val columnLooks = HashMap<Int, Int>()
@@ -207,7 +224,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
                             for (c in from..minOf(from + 200, to)) widths[c] = w
                         } else for (c in from.coerceAtLeast(0)..minOf(to, Names.MOST_COLUMNS - 1)) widths[c] = w
                     }
-                    "sheetData" -> rows()
+                    "sheetData" -> if (!rows()) return sheet()
                     "mergeCell" -> xml.attr("ref")?.let(Names::area)?.let { a -> if (!a.isOne && merged.size < MOST_MERGED) merged += a }
                     "conditionalFormatting" -> if (whole) conditions(xml.here())
                     "sparklineGroup" -> if (whole && sparks.size < 1000) sparks += xml.here()
@@ -223,8 +240,7 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
             val notes = HashMap<Long, String>()
             others.values.firstOrNull { it.type.endsWith("/comments") }?.let { l -> open(zip, l.path)?.use { notes(it, notes) } }
             val dresses = tables.mapNotNull { p -> open(zip, p)?.use(::table) }
-            fun sheet(dresses: List<Dress>, drawings: List<Drawing>, sparks: Map<Long, Spark>, lost: Int) = Sheet(name, rows, styles.looks, widths, usualWidth, usualHeight, merged, frozenRows, frozenColumns, grid, dresses, notes, links, drawings, sparks, lost, cut, since1904, columnLooks)
-            val plain = sheet(emptyList(), emptyList(), emptyMap(), 0)
+            val plain = sheet(notes)
             if (!whole) return plain
             val sheets = sheets(plain)
             val compute = Compute(names, since1904, sheet = sheets)
@@ -232,13 +248,17 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
             val path = others[drawing]?.path
             val (drawings, lost) = if (path == null) emptyList<Drawing>() to 0 else drawings(zip, path, compute, sheets, controls.mapNotNull { (n, id) -> others[id]?.takeIf { it.type.endsWith("/ctrlProp") }?.let { n to it.path } }.toMap())
             val effects = Conditions(plain, compute).dresses(rules.map { r -> linked[r]?.let(bars::get)?.let { bar(r, it) } ?: r })
-            return sheet(dresses + effects, drawings, sparks(sparks, References(names, compute, sheets)), lost)
+            return sheet(notes, dresses + effects, drawings, sparks(sparks, References(names, compute, sheets)), lost)
         }
+
+        private fun sheet(notes: Map<Long, String> = emptyMap(), dresses: List<Dress> = emptyList(), drawings: List<Drawing> = emptyList(), sparks: Map<Long, Spark> = emptyMap(), lost: Int = 0) =
+            Sheet(name, rows, styles.looks, widths, usualWidth, usualHeight, merged, frozenRows, frozenColumns, grid, dresses, notes, links, drawings, sparks, lost, cut, since1904, columnLooks)
 
         /** Widths are counted in digits of the usual font. */
         private fun width(digits: Float) = (digits.coerceIn(0f, 255f) * styles.digit).roundToInt().toFloat()
 
-        private fun rows() {
+        /** Returns false when it has [most] of them and there may be more. */
+        private fun rows(): Boolean {
             var number = -1
             var inOrder = true
             xml.inside { tag ->
@@ -269,12 +289,14 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
                 cells += list.size
                 if (rows.isNotEmpty() && rows.last().number >= number) inOrder = false
                 if (list.isNotEmpty() || height != null || hidden || look != 0) rows += Row(number, columns.toIntArray(), list.toTypedArray(), height, hidden, look)
+                if (rows.size >= most && inOrder) return false
             }
             if (!inOrder) {
                 val sorted = rows.distinctBy { it.number }.sortedBy { it.number }
                 rows.clear()
                 rows += sorted
             }
+            return true
         }
 
         private fun cell(row: Int, column: Int): Cell {
@@ -300,9 +322,9 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
             return Cell(
                 when {
                     // Programs that cannot compute leave the result out.
-                    formula != null && (v == null || v.isEmpty() && type != "str") -> if (isTable) Cell.OPEN_TABLE else Cell.OPEN
+                    formula != null && (v == null || v.isEmpty() && type != "str") -> if (most < Int.MAX_VALUE) null else if (isTable) Cell.OPEN_TABLE else Cell.OPEN
                     v == null -> null
-                    type == "s" -> v.toString().trim().toIntOrNull()?.let(words::getOrNull) ?: ""
+                    type == "s" -> v.toString().trim().toIntOrNull()?.let { n -> if (most == Int.MAX_VALUE || firstWords.size < FIRST_WORDS) words.getOrNull(n) else firstWords.getOrNull(n) ?: "…" } ?: ""
                     type == "b" -> v.trim() == "1" || v.toString().trim().equals("true", ignoreCase = true)
                     type == "e" -> Failure(v.toString())
                     type == "inlineStr" -> v
@@ -400,6 +422,10 @@ class XlsxBook(private val file: File, private val locale: Locale = Locale.getDe
 
     companion object {
         private const val MOST_CELLS = 1_000_000
+        /** So much is read of a large workbook before it is seen. */
+        private const val FIRST_WORDS = 4000
+        private const val FIRST_ROWS = 200
+        private const val LARGE_SHEET = 1_000_000L
         private const val MOST_MERGED = 20_000
         private const val MOST_TABS = 500
         private const val MOST_NAMES = 20_000

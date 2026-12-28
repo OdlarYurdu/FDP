@@ -60,11 +60,17 @@ class TableModel(val book: Book, val scope: CoroutineScope, val fonts: GridFonts
     private fun load(tab: Int): Deferred<SheetView?> = loading.getOrPut(tab) {
         scope.async {
             try {
-                withContext(Dispatchers.IO) {
-                    val sheet = book.load(tab)
-                    fonts.prepare(sheet.looks)
-                    SheetView(sheet, NumberFormats(Locale.getDefault(), sheet.since1904), density)
-                }.also { pages[tab] = Page.Ready(it) }
+                suspend fun view(isWhole: Boolean, read: () -> Sheet?) = withContext(Dispatchers.IO) {
+                    read()?.let { sheet ->
+                        fonts.prepare(sheet.looks)
+                        SheetView(sheet, NumberFormats(Locale.getDefault(), sheet.since1904), density, isWhole)
+                    }
+                }
+                val early = view(isWhole = false) { book.glance(tab) }?.also { pages[tab] = Page.Ready(it) }
+                view(isWhole = true) { book.load(tab) }!!.also { v ->
+                    early?.let(v::follow)
+                    pages[tab] = Page.Ready(v)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

@@ -52,8 +52,9 @@ internal sealed interface Piece {
     class Tab(override val look: RunLook, val link: String? = null) : Piece
     /** @property kind l for a new line, p for a new page and c for a new column */
     class Break(val kind: Char, override val look: RunLook) : Piece
-    /** A drawing that stands in the line like a letter. */
-    class Picture(val parts: List<Drawing.Part>, val width: Float, val height: Float, override val look: RunLook, val link: String? = null) : Piece
+    /** A drawing that stands in the line like a letter.
+     *  @property joins whether the word right after it stays on its line */
+    class Picture(val parts: List<Drawing.Part>, val width: Float, val height: Float, override val look: RunLook, val link: String? = null, val joins: Boolean = false) : Piece
     class Floating(val thing: Afloat, override val look: RunLook) : Piece
     class Note(val note: Footnote, override val look: RunLook) : Piece
     /** The number of the page or, if [total], of all pages. */

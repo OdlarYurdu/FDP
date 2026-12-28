@@ -163,10 +163,22 @@ class SlidesLayoutTest {
         }
     }
 
+    @Test fun setsEquations() {
+        fun m(inside: String) = """<a:p><a:r><a:t>so </a:t></a:r><a14:m xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="m">$inside</a14:m></a:p>"""
+        val run = """<m:r><a:rPr sz="2800"/><m:t>x=2</m:t></m:r>"""
+        fun drawn(text: String) = StringBuilder().also { SlidesLayout(pptx(shape(text)), pen()).leaves.single().draw(pen(it)) }.toString()
+        val beside = drawn(m("<m:oMath>$run</m:oMath>"))
+        assertTrue(beside, "\uD835\uDC65" in beside && ">=<" in beside)
+        // One with a line for itself stands below the words before it.
+        val below = drawn(m("<m:oMathPara><m:oMath>$run</m:oMath></m:oMathPara>"))
+        fun rows(s: String) = Regex("""<text [^>]* y="([-\d.]+)"""").findAll(s).map { it.groupValues[1] }.distinct().count()
+        assertEquals(rows(beside) + 1, rows(below))
+    }
+
     @Test fun leavesTheRestToTheRenderer() {
         fun warped(t: String) = shape(t).replace("bIns=\"0\" />", "bIns=\"0\"><a:prstTxWarp prst=\"textArchUp\"/></a:bodyPr>").also { assertTrue("textArchUp" in it) }
         for (file in listOf(
-            pptx(warped(p("round"))), pptx(shape(p("\u05d0\u05d1"))), pptx(shape("""<a:p><m:oMath xmlns:m="m"/></a:p>""")), pptx(shape(p("down"), body = """vert="eaVert"""")),
+            pptx(warped(p("round"))), pptx(shape(p("\u05d0\u05d1"))), pptx(shape(p("down"), body = """vert="eaVert"""")),
             pptx(shape(p("a")), more = """<p:embeddedFontLst><p:embeddedFont/></p:embeddedFontLst>"""),
         )) assertThrows(NotSimpleException::class.java) { SlidesLayout(file, pen()).leaves }
     }

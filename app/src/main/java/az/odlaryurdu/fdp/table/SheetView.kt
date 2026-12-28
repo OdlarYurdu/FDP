@@ -16,9 +16,12 @@ data class Choice(val row: Int, val column: Int, val toRow: Int = row, val toCol
 /** @property format how these numbers are written in the sheet, or [NumberFormats.GENERAL] when they are not all of one kind */
 class Totals(val filled: Int, val numbers: Int, val sum: Double, val least: Double, val most: Double, val format: String)
 
-/** Where one is in a sheet. Places in the sheet are in pixels of which 96 make an inch, those on the screen in its own. */
+/**
+ * Where one is in a sheet. Places in the sheet are in pixels of which 96 make an inch, those on the screen in its own.
+ * @property isWhole false while only the first rows have been read
+ */
 @Stable
-class SheetView(val sheet: Sheet, val formats: NumberFormats, val density: Float) {
+class SheetView(val sheet: Sheet, val formats: NumberFormats, val density: Float, val isWhole: Boolean = true) {
     private val ownWidths = HashMap<Int, Float>()
     var columns by mutableStateOf(Axis.columns(sheet))
         private set
@@ -68,6 +71,18 @@ class SheetView(val sheet: Sheet, val formats: NumberFormats, val density: Float
     val progress get() = maxY.let { if (it == 0.0) 0f else (y / it).toFloat() }
     /** How many screens long the sheet is. */
     val screens get() = (maxY * scale / (height - headHeight).coerceAtLeast(1f)).toFloat()
+
+    /** Takes the place of [old], which had only the first rows. */
+    fun follow(old: SheetView) {
+        width = old.width
+        height = old.height
+        zoom = old.zoom
+        choice = old.choice
+        wanted = old.wanted
+        for ((column, w) in old.ownWidths) widen(column, w)
+        x = old.x.coerceIn(0.0, maxX)
+        y = old.y.coerceIn(0.0, maxY)
+    }
 
     fun goTo(progress: Float) { y = maxY * progress.coerceIn(0f, 1f) }
 

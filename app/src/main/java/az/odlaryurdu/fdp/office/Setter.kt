@@ -106,7 +106,7 @@ internal class Setter(val pen: Pen, private val tabs: Float, val formats: Number
             is Piece.Words -> words(n.text, n.look, n.link)
             is Piece.Tab -> add('t', "", n.look, n.link, w = 0f)
             is Piece.Break -> add(n.kind, "", n.look, null, w = 0f)
-            is Piece.Picture -> out += Token('i', "", n.look, letters(n.look), n.width, n.height + n.look.lift, max(0f, -n.look.lift), false, n.link, n, n.look.lift).also { open = false }
+            is Piece.Picture -> out += Token('i', "", n.look, letters(n.look), n.width, n.height + n.look.lift, max(0f, -n.look.lift), false, n.link, n, n.look.lift).also { open = n.joins }
             is Piece.Floating -> Unit
             is Piece.Note -> if (n.note.mark.isEmpty()) add('w', "", n.look, null, piece = n) else words(n.note.mark, n.look, null, n)
             is Piece.Number -> { changes = true; words(if (n.total) WordStyles.number(total, n.format) else WordStyles.number(page, n.format ?: format), n.look, null) }
@@ -299,7 +299,7 @@ internal class Setter(val pen: Pen, private val tabs: Float, val formats: Number
         /** What is left of letters that stand high or low. */
         private const val SMALL = 0.65f
         /** How deep letters go under the line, in parts of their size. */
-        private val DEPTH = mapOf(FontKind.SANS to 0.269f, FontKind.SERIF to 0.216f, FontKind.MONO to 0.3f, FontKind.ARIAL to 0.212f, FontKind.CAMBRIA to 0.222f)
+        private val DEPTH = mapOf(FontKind.SANS to 0.269f, FontKind.SERIF to 0.216f, FontKind.MONO to 0.3f, FontKind.ARIAL to 0.212f, FontKind.CAMBRIA to 0.222f, FontKind.MATH to 0.238f)
         private const val CLOSING = "、。，．）」』】》〉！？：；・ー々’”"
 
         fun block(l: Float, t: Float, r: Float, b: Float, colour: Int) = Mark { pen, x, y -> pen.draw(Route().rect(x + l, y + t, x + r, y + b), Ground(colour), null) }

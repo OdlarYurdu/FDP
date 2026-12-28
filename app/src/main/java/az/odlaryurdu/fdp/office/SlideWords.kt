@@ -130,15 +130,19 @@ internal class SlideWords(private val setter: Setter, private val inks: Inks, pr
                     }
                 }
                 "br" -> pieces += Piece.Break('l', sized(run(own.run, c.child("rPr"))))
+                "m" -> {
+                    val equation = Equation(setter.pen::width) { r -> sized(run(own.run, r.all("rPr").lastOrNull())) }
+                    for (m in c.children) if (m.name == "oMathPara") equation.lines(m, pieces) else if (m.name == "oMath") pieces += equation.pieces(m, wide = false)
+                }
                 "pPr", "endParaRPr" -> Unit
                 else -> throw NotSimpleException(c.name)
             }
             val first = pieces.firstOrNull()?.look
-            val mark = if (pieces.any { it is Piece.Words }) pieces.last().look else first ?: sized(run(own.run, n.child("endParaRPr")))
+            val mark = if (pieces.any { it is Piece.Words || it is Piece.Picture }) pieces.last().look.copy(lift = 0f) else first ?: sized(run(own.run, n.child("endParaRPr")))
             val label = if (pieces.isEmpty()) null else bullet(own, first!!, depth, counts, kinds)
             val line = mark.size * Pen.PX * 1.2f
             fun space(v: Float, lines: Float?) = (if (lines != null) lines * line else v) * (1 - reduced)
-            Para(own.para.copy(before = space(own.para.before, own.before), after = space(own.para.after, own.after)), pieces, mark, label)
+            Para(own.para.copy(side = Equation.side(n) ?: own.para.side, before = space(own.para.before, own.before), after = space(own.para.after, own.after)), pieces, mark, label)
         }
     }
 

@@ -24,9 +24,10 @@ import java.util.zip.ZipFile
  * Lays the slides of a presentation out, each on a page of its own. What it does not know, or knows that it would not come out
  * right, ends in a [NotSimpleException]: then the whole renderer for slides is needed.
  * @param once whether all slides are wanted now; otherwise [shown] gives them one by one until this is closed
+ * @param begins gets the first slide while the others are not there yet
  * @param goOn is called again and again, and throws when nobody waits for the slides any more
  */
-internal class SlidesLayout(file: File, private val pen: Pen, once: Boolean = true, private val goOn: () -> Unit = {}) : Closeable {
+internal class SlidesLayout(file: File, private val pen: Pen, once: Boolean = true, private val begins: (Leaf) -> Unit = {}, private val goOn: () -> Unit = {}) : Closeable {
     val leaves = ArrayList<Leaf>()
 
     private val files = ZipParts(file)
@@ -106,6 +107,7 @@ internal class SlidesLayout(file: File, private val pen: Pen, once: Boolean = tr
                 files.renew()
                 Slide(sheet(path) ?: throw IOException("No slide"), i).read()
                 sheets.remove(path)
+                if (i == 0) begins(leaves[0])
             }
         }
 

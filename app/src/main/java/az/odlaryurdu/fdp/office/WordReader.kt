@@ -6,6 +6,7 @@ import az.odlaryurdu.fdp.table.DrawingReader
 import az.odlaryurdu.fdp.table.Figure
 import az.odlaryurdu.fdp.table.Ground
 import az.odlaryurdu.fdp.table.Inks
+import az.odlaryurdu.fdp.table.Letters
 import az.odlaryurdu.fdp.table.Level
 import az.odlaryurdu.fdp.table.Picture
 import az.odlaryurdu.fdp.table.Styles
@@ -21,7 +22,7 @@ import java.util.zip.ZipFile
  * not come out right, ends in a [NotSimpleException]: then the whole of Word's formatting is needed.
  * @param box draws what is written in a shape: the text, its distance from the edges and whether it is at the top, in the middle or at the bottom
  */
-internal class WordReader(file: File, private val box: (List<Block>, FloatArray, Level) -> Drawing.Content) {
+internal class WordReader(file: File, private val width: (String, Letters) -> Float, private val box: (List<Block>, FloatArray, Level) -> Drawing.Content) {
     private val files = ZipParts(file)
     private lateinit var styles: WordStyles
     private var theme = Styles.USUAL_THEME
@@ -102,6 +103,7 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
         // ---- Paper --------------------------------------------------------------------------------
 
         private fun section(n: Node) {
+            rest(now, emptyList())
             for (r in n.children) {
                 val all = when (r.name) { "headerReference" -> heads; "footerReference" -> feet; else -> continue }
                 val p = links[r["id"]]?.takeIf { !it.outside }?.path ?: continue
@@ -143,7 +145,22 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
         // ---- Blocks -------------------------------------------------------------------------------
 
         /** Everything in a file or in a cell. */
-        fun all(of: Node?, table: List<Node> = emptyList()): List<Block> = ArrayList<Block>().also { to -> of?.children?.forEach { block(it, to, table) } }
+        fun all(of: Node?, table: List<Node> = emptyList()): List<Block> = ArrayList<Block>().also { to ->
+            of?.children?.forEach { block(it, to, table) }
+            rest(to, table)
+        }
+
+        /** What is left of paragraphs whose end somebody has deleted. It belongs to the next one. */
+        private var carried: List<Node> = emptyList()
+
+        private fun rest(to: MutableList<Block>, table: List<Node>) {
+            if (carried.isEmpty()) return
+            val p = made("p", carried)
+            carried = emptyList()
+            Line(table).read(p)?.takeIf { it.pieces.isNotEmpty() }?.let(to::add)
+        }
+
+        private fun made(name: String, of: List<Node>) = Node(name, emptyArray(), emptyArray(), of, "")
 
         private var frame: Node? = null
 
@@ -166,10 +183,15 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
 
         private fun block(n: Node, to: MutableList<Block>, table: List<Node>) {
             if (++blocks > MOST_BLOCKS) throw NotSimpleException("size")
+            if (n.name == "tbl") rest(to, table)
             when (n.name) {
                 "p" -> {
+                    val own = n.children.filter { it.name != "pPr" }
+                    if (n.at("pPr", "rPr")?.children.orEmpty().any { it.name == "del" || it.name == "moveFrom" }) { carried = carried + own; return }
+                    val whole = if (carried.isEmpty()) n else made("p", listOfNotNull(n.child("pPr")) + carried + own)
+                    carried = emptyList()
                     val pr = n.at("pPr", "framePr")
-                    Line(table).read(n)?.let { if (pr != null) framed(pr, it, to) else to += it }
+                    Line(table).read(whole)?.let { if (pr != null) framed(pr, it, to) else to += it }
                 }
                 "tbl" -> table(n)?.let { t ->
                     val at = n.at("tblPr", "tblpPr")
@@ -180,7 +202,10 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
                 }
                 "sdt" -> n.child("sdtContent")?.children?.forEach { block(it, to, table) }
                 "customXml", "smartTag" -> n.children.forEach { block(it, to, table) }
-                "altChunk", "ins", "del", "moveFrom", "moveTo", "oMathPara", "oMath" -> throw NotSimpleException(n.name)
+                // The document is shown as it is with all changes in it.
+                "ins", "moveTo" -> n.children.forEach { block(it, to, table) }
+                "oMathPara", "oMath" -> block(made("p", listOf(n)), to, table)
+                "altChunk" -> throw NotSimpleException(n.name)
             }
         }
 
@@ -212,15 +237,14 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
             val lines = !seen("noHBand", 0x200)
             val stripes = !seen("noVBand", 0x400)
             val rows = ArrayList<Node>()
-            fun rows(of: Node) { for (c in of.children) when (c.name) { "tr" -> rows += c; "sdt" -> c.child("sdtContent")?.let(::rows); "ins", "del" -> throw NotSimpleException(c.name) } }
+            fun rows(of: Node) { for (c in of.children) when (c.name) { "tr" -> if (c.at("trPr", "del") == null) rows += c; "sdt" -> c.child("sdtContent")?.let(::rows); "ins", "moveTo" -> rows(c) } }
             rows(n)
             if (rows.isEmpty()) return null
             val grid = n.child("tblGrid")?.all("gridCol").orEmpty().map { WordStyles.twips(it["w"]).coerceAtLeast(0f) }.take(MOST_CELLS)
             val out = rows.mapIndexed { r, row ->
                 val rp = row.child("trPr")
-                if (rp?.child("ins") != null || rp?.child("del") != null) throw NotSimpleException("changes")
                 val cells = ArrayList<Node>()
-                fun cells(of: Node) { for (c in of.children) when (c.name) { "tc" -> cells += c; "sdt" -> c.child("sdtContent")?.let(::cells) } }
+                fun cells(of: Node) { for (c in of.children) when (c.name) { "tc" -> if (c.child("tcPr")?.children.orEmpty().any { it.name == "cellDel" || it.name == "cellMerge" }) throw NotSimpleException("changes") else cells += c; "sdt" -> c.child("sdtContent")?.let(::cells) } }
                 cells(row)
                 val skip = (rp?.value("gridBefore")?.toIntOrNull() ?: 0).coerceIn(0, MOST_CELLS)
                 var column = skip
@@ -302,18 +326,19 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
 
             private inner class Field { val asks = StringBuilder(); var answers = false; var link: String? = null; var silent = false }
 
+            private val equation = Equation(width) { r -> styles.run(usual, r.all("rPr").lastOrNull()) }
+
             fun read(n: Node): Para? {
                 val pr = n.child("pPr")
                 val (base, letters) = styles.paragraph(pr?.value("pStyle"), table)
                 val look = styles.para(base, pr)
                 usual = letters
                 val end = pr?.child("rPr")
-                if (end?.children.orEmpty().any { it.name in CHANGES }) throw NotSimpleException("changes")
                 val mark = styles.run(letters, end)
                 for (c in n.children) piece(c, null)
                 // A paragraph that is hidden with its end is not there at all.
                 if (mark.hidden && pieces.isEmpty()) return null
-                return Para(look, pieces, mark, styles.label(look, mark), names)
+                return Para(Equation.side(n)?.let { look.copy(side = it, first = 0f) } ?: look, pieces, mark, styles.label(look, mark), names)
             }
 
             private fun piece(n: Node, link: String?) {
@@ -330,7 +355,10 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
                         for (c in n.children) piece(c, link)
                         fields.removeLastOrNull()
                     }
-                    "ins", "del", "moveFrom", "moveTo", "oMath", "oMathPara", "ruby" -> throw NotSimpleException(n.name)
+                    "ins", "moveTo" -> for (c in n.children) piece(c, link)
+                    "oMath" -> pieces += equation.pieces(n, wide = false)
+                    "oMathPara" -> equation.lines(n, pieces)
+                    "ruby" -> throw NotSimpleException(n.name)
                 }
             }
 
@@ -356,7 +384,6 @@ internal class WordReader(file: File, private val box: (List<Block>, FloatArray,
 
             private fun run(n: Node, outer: String?) {
                 val look = styles.run(usual, n.child("rPr"))
-                if (n.child("rPr")?.children.orEmpty().any { it.name in CHANGES }) throw NotSimpleException("changes")
                 for (c in n.children) {
                     if (c.name == "fldChar") {
                         when (c["fldCharType"]) {
