@@ -170,7 +170,7 @@ import kotlinx.coroutines.withContext
 
 /** What a bar takes from the page, with the gap around it. */
 val BAR_HEIGHT = 64.dp
-private val PANEL_HEIGHT = 56.dp
+internal val PANEL_HEIGHT = 56.dp
 
 /** Everything that opens on top of the page. */
 enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT, SPLIT, SHRINK, AI }
@@ -193,12 +193,22 @@ fun ReaderScreen(app: AppModel, model: ReaderModel) {
             Button(app::closeReader) { Text(stringResource(R.string.back)) }
         }
         ReaderModel.Phase.Table -> MaterialTheme(readingScheme(model.settings)) { TableScreen(app, model) }
-        ReaderModel.Phase.Ready -> MaterialTheme(readingScheme(model.settings)) { OpenDocument(app, model) }
+        ReaderModel.Phase.Ready -> MaterialTheme(readingScheme(model.settings)) {
+            var begins by remember(model) { mutableStateOf(model.renderer.base.isEmpty() && !model.isTable && app.readers.size == 1) }
+            if (begins) FirstLook(model, app::closeReader) { begins = false } else OpenDocument(app, model)
+        }
     }
     if (phase(model).let { it != ReaderModel.Phase.Ready && it != ReaderModel.Phase.Table }) BackHandler { app.closeReader() }
 }
 
 private fun phase(model: ReaderModel) = model.phase
+
+/** The clock stays readable whatever the page has below it. */
+@Composable
+internal fun Shade(modifier: Modifier = Modifier) {
+    val shade = MaterialTheme.colorScheme.surface
+    Box(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(shade.copy(alpha = 0.92f), shade.copy(alpha = 0.7f), shade.copy(alpha = 0f)))).statusBarsPadding().height(BAR_HEIGHT / 2))
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -337,11 +347,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 })
                 AnnotationActions(model)
 
-                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) {
-                    // The clock stays readable whatever the page has below it.
-                    val shade = MaterialTheme.colorScheme.surface
-                    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(shade.copy(alpha = 0.92f), shade.copy(alpha = 0.7f), shade.copy(alpha = 0f)))).statusBarsPadding().height(BAR_HEIGHT / 2))
-                }
+                androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) { Shade() }
                 // The bar for searching is higher than the usual one. What is found must not disappear behind it.
                 var above by remember { mutableIntStateOf(0) }
                 LaunchedEffect(model, searching, above) {

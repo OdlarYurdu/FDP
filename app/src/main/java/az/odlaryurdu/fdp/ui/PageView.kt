@@ -208,6 +208,22 @@ fun PageView(
     }
 }
 
+/** The pages as they are seen first. Nothing can be done with them yet. */
+@Composable
+internal fun StillPages(model: ReaderModel, topInset: Float, bottomInset: Float, colors: PageColors) {
+    val vp = model.viewport
+    LaunchedEffect(model) {
+        snapshotFlow {
+            val boxes = vp.visibleBoxes().sortedBy { abs(it.page - model.currentPage) }
+            PageRenderer.Plan(visible = boxes.map { PageRenderer.Want(it.page, model.revision(it.page), it.crop, vp.fitWidthScale * it.factor, vp.scale * it.factor, null) }, settled = true)
+        }.collect(model.renderer::update)
+    }
+    Canvas(Modifier.fillMaxSize().clipToBounds().onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }) {
+        drawRect(colors.desk)
+        for (box in vp.visibleBoxes()) drawPage(model, colors, box, vp.toScreen(box, box.crop), null)
+    }
+}
+
 /** Screen readers get the words of the page, not just its number. */
 @Composable
 private fun pageWords(model: ReaderModel): State<String> {

@@ -27,8 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -58,6 +61,7 @@ import az.odlaryurdu.fdp.ui.WordScreen
 import az.odlaryurdu.fdp.ui.sideInsetsPadding
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     private val app: AppModel by viewModels()
@@ -83,6 +87,8 @@ class MainActivity : ComponentActivity() {
         // Started with a document, FDP shows that at once and not its list first, unless it takes too long.
         val patience = SystemClock.uptimeMillis() + 900
         splash.setKeepOnScreenCondition { (app.opening && app.preview?.isSeen != true || app.reader?.phase == ReaderModel.Phase.Loading) && SystemClock.uptimeMillis() < patience }
+        // Nobody sees the list behind that, and putting it up takes time that the document needs.
+        var isListWanted by mutableStateOf(savedInstanceState != null || !app.opening)
         setContent {
             // Android writes the time until then to its log ("Fully drawn"), where speed.sh and everyone else can read it.
             ReportDrawnWhen { app.isSeen }
@@ -90,6 +96,10 @@ class MainActivity : ComponentActivity() {
                 snapshotFlow { app.isSeen }.first { it }
                 withFrameNanos { }
                 app.settle()
+            }
+            LaunchedEffect(Unit) {
+                withTimeoutOrNull(patience - SystemClock.uptimeMillis()) { snapshotFlow { app.opening }.first { !it } }
+                isListWanted = true
             }
             LaunchedEffect(Unit) { az.odlaryurdu.fdp.Steps.at("composed"); androidx.compose.runtime.withFrameNanos { }; az.odlaryurdu.fdp.Steps.at("frame"); snapshotFlow { app.isSeen }.first { it }; az.odlaryurdu.fdp.Steps.at("seen") }
             FdpTheme(app.settings) {
@@ -118,7 +128,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Box(if (app.screen == Screen.READER) soft else soft.sideInsetsPadding()) {
                         when (app.screen) {
-                            Screen.HOME -> HomeScreen(app)
+                            Screen.HOME -> if (isListWanted) HomeScreen(app)
                             Screen.READER -> app.reader?.let { key(it) { ReaderScreen(app, it) } }
                             Screen.WORD -> app.word?.let { key(it) { WordScreen(app, it) } }
                             Screen.SLIDES -> app.slides?.let { key(it) { SlidesScreen(app, it) } }
