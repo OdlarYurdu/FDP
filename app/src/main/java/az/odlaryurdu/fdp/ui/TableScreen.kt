@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
@@ -240,6 +241,8 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
 @Composable
 private fun TableBar(model: ReaderModel, table: TableModel, low: Boolean, onBack: () -> Unit, onOpen: (() -> Unit)?, onSearch: () -> Unit, onGo: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    var checking by rememberSaveable { mutableStateOf(false) }
+    if (checking) AiCheckSheet(model) { checking = false }
     val sheet = table.view?.sheet
     Row(Modifier.heightIn(min = if (low) 48.dp else 60.dp).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
@@ -264,6 +267,7 @@ private fun TableBar(model: ReaderModel, table: TableModel, low: Boolean, onBack
                 HorizontalDivider()
                 item(R.string.share, Icons.Rounded.Share) { model.send(print = false) }
                 item(R.string.print, Icons.Rounded.Print) { model.showPages { model.send(print = true) } }
+                if (model.settings.darkSide) item(R.string.ai_check, Icons.Rounded.AutoAwesome) { checking = true }
             }
         }
     }

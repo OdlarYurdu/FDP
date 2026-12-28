@@ -1723,6 +1723,85 @@ class UiTest {
         }
     }
 
+    /** One of the documents for tests with other parts in it. */
+    private fun changed(name: String, more: Map<String, ByteArray> = emptyMap(), change: (part: String, text: String) -> String?) = File(target.cacheDir, "changed-$name").also { f ->
+        ZipFile(demoFile(name)).use { from ->
+            ZipOutputStream(f.outputStream()).use { to ->
+                for (e in from.entries()) {
+                    val bytes = from.getInputStream(e).readBytes()
+                    to.putNextEntry(ZipEntry(e.name))
+                    to.write(change(e.name, bytes.decodeToString())?.encodeToByteArray() ?: bytes)
+                }
+                for ((part, bytes) in more) { to.putNextEntry(ZipEntry(part)); to.write(bytes) }
+            }
+        }
+    }
+
+    /** What moves in PowerPoint moves here too: paragraphs come with taps, slides push each other away, and films play. */
+    @Test fun playsPresentations() {
+        fun effect(para: Int) = """<p:par><p:cTn id="${para * 2 + 5}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="${para * 2 + 6}" presetID="2" presetClass="entr" presetSubtype="8" nodeType="clickEffect"><p:childTnLst><p:anim><p:cBhvr><p:cTn dur="600"/>""" +
+            """<p:tgtEl><p:spTgt spid="3"><p:txEl><p:pRg st="$para" end="$para"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:anim></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>"""
+        val timing = """<p:timing><p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst><p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>${effect(0)}${effect(1)}</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"""
+        val film = """<p:pic><p:nvPicPr><p:cNvPr id="40" name="Film"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="film"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="3000000" y="2400000"/><a:ext cx="3144000" cy="2058000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"""
+        val file = changed("teqdimat.pptx", mapOf("ppt/media/film.gif" to android.util.Base64.decode("R0lGODlhCAAIAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAPAAAACwAAAAACAAIAAAIDwABCBxIsKDBgwgTKkwYEAAh+QQBPAABACwAAAAACAAIAIEAAP8AAAAAAAAAAAAIDwABCBxIsKDBgwgTKkwYEAA7", 0))) { part, x ->
+            when (part) {
+                "ppt/slides/slide1.xml" -> x.replace("</p:sld>", "$timing</p:sld>")
+                "ppt/slides/slide2.xml" -> x.replace("</p:spTree>", "$film</p:spTree>").replace("</p:sld>", """<p:transition spd="slow"><p:push dir="l"/></p:transition></p:sld>""")
+                "ppt/slides/_rels/slide2.xml.rels" -> x.replace("</Relationships>", """<Relationship Id="film" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/film.gif"/></Relationships>""")
+                else -> null
+            }
+        }
+        open(file, "Animasiya.pptx", SLIDES_TYPES.getValue("pptx"))
+        press(R.string.presentation)
+        fun isWide() = device.displayWidth > device.displayHeight
+        until("the phone held sideways") { isWide() }
+        find(By.desc(s(R.string.page_of, 1, 6)))
+        shot("72-slides-begin")
+        fun on() { device.click(device.displayWidth * 85 / 100, device.displayHeight / 2); Thread.sleep(400) }
+        on()
+        on()
+        shot("72-slides-came")
+        assertNotNull(device.findObject(By.desc(s(R.string.page_of, 1, 6))))
+        on()
+        find(By.desc(s(R.string.page_of, 2, 6)))
+        var red = false
+        var blue = false
+        val end = SystemClock.uptimeMillis() + TIMEOUT
+        while (!(red && blue) && SystemClock.uptimeMillis() < end) {
+            val c = instrumentation.uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false).run { getPixel(width / 2, height / 2) }
+            if (Color.red(c) > 200 && Color.blue(c) < 60) red = true
+            if (Color.blue(c) > 200 && Color.red(c) < 60) blue = true
+        }
+        shot("72-slides-film")
+        assertTrue("The film does not play: $red $blue", red && blue)
+        device.pressBack()
+        until("the phone upright again") { !isWide() }
+        until("the same slide") { model.currentPage == 1 }
+    }
+
+    /** Ten taps on the name show what is only there for fun. */
+    @Test fun hasADarkSide() {
+        start(Intent(Intent.ACTION_MAIN))
+        until("home") { app.screen == Screen.HOME }
+        val name = find(By.text("FDP")).visibleCenter
+        repeat(40) { if (!onMain { app.settings.darkSide }) device.click(name.x, name.y) }
+        assertTrue(onMain { app.settings.darkSide })
+        find(By.desc(s(R.string.dark_side)))
+        shot("73-dark-side")
+        assertTrue(device.wait(Until.gone(By.desc(s(R.string.dark_side))), TIMEOUT))
+        open(demoFile("teqdimat.pptx"), "Yoxla.pptx", SLIDES_TYPES.getValue("pptx"))
+        press(R.string.more)
+        tap(R.string.ai_check)
+        find(By.text(s(R.string.ai_note)))
+        assertTrue(device.wait(Until.gone(By.text(s(R.string.ai_looking))), SLOW))
+        shot("74-ai-check")
+        device.pressBack()
+        onMain { app.settings.darkSide = false }
+        press(R.string.more)
+        find(By.text(s(R.string.properties)))
+        assertNull(device.findObject(By.text(s(R.string.ai_check))))
+    }
+
     /** The first slide or page is there long before all of them are, and one can go back meanwhile. */
     @Test fun showsDocumentsWhileTheyAreBeingMade() {
         File(target.cacheDir, "word").listFiles()?.forEach { it.delete() }
@@ -1734,17 +1813,6 @@ class UiTest {
             return SystemClock.uptimeMillis() - from
         }
         // Only a document with something unusual in it takes the longer way.
-        fun changed(name: String, change: (part: String, text: String) -> String?) = File(target.cacheDir, "changed-$name").also { f ->
-            ZipFile(demoFile(name)).use { from ->
-                ZipOutputStream(f.outputStream()).use { to ->
-                    for (e in from.entries()) {
-                        val bytes = from.getInputStream(e).readBytes()
-                        to.putNextEntry(ZipEntry(e.name))
-                        to.write(change(e.name, bytes.decodeToString())?.encodeToByteArray() ?: bytes)
-                    }
-                }
-            }
-        }
         val text = changed("hesabat.docx") { part, x ->
             if (part == "word/document.xml") x.replaceFirst("<w:body>", """<w:body><w:p><w:ins w:id="901" w:author="A"><w:r><w:t>Yeni</w:t></w:r></w:ins></w:p>""") else null
         }

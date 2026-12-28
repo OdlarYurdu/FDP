@@ -148,6 +148,8 @@ fun rememberFilePicker(app: AppModel): () -> Unit {
 fun HomeScreen(app: AppModel) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var creating by rememberSaveable { mutableStateOf(false) }
+    /** The side that one has just gone to, while that is being said. */
+    var side by remember { mutableStateOf<Boolean?>(null) }
     var removing by remember { mutableStateOf<LibraryEntry?>(null) }
     /** The address of the file that is getting another name. */
     var naming by rememberSaveable { mutableStateOf<String?>(null) }
@@ -188,7 +190,7 @@ fun HomeScreen(app: AppModel) {
             }, onMerge = { merging = true }, onDelete = { removingMany = true }, onClose = { picked = emptyList() }) else TopAppBar(
                 title = {
                     val q = query
-                    if (q == null) Text("FDP", fontWeight = FontWeight.Bold)
+                    if (q == null) SecretTitle(app.settings) { side = it }
                     else {
                         val field = remember { FocusRequester() }
                         LaunchedEffect(Unit) { if (q.isEmpty()) field.requestFocus() }
@@ -241,6 +243,7 @@ fun HomeScreen(app: AppModel) {
         if (app.opening) Waiting()
     }
 
+    side?.let { dark -> SideChange(dark) { side = null } }
     if (adding) AddPicturesSheet({ adding = false }, pictures)
     if (creating) Sheet({ creating = false }, stringResource(R.string.new_document)) {
         ChoiceCard(Icons.Rounded.PictureAsPdf, stringResource(R.string.new_pdf), stringResource(R.string.new_pdf_hint)) { creating = false; app.createBlank(newTitle) }

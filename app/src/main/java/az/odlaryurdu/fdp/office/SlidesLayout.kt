@@ -8,11 +8,13 @@ import az.odlaryurdu.fdp.table.Ground
 import az.odlaryurdu.fdp.table.Inks
 import az.odlaryurdu.fdp.table.NumberFormats
 import az.odlaryurdu.fdp.table.Pen
+import az.odlaryurdu.fdp.table.Picture
 import az.odlaryurdu.fdp.table.Route
 import az.odlaryurdu.fdp.table.Styles
 import az.odlaryurdu.fdp.table.XmlScanner.Node
 import az.odlaryurdu.fdp.table.ZipParts
 import az.odlaryurdu.fdp.table.draw
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -21,19 +23,42 @@ import java.util.zip.ZipFile
 /**
  * Lays the slides of a presentation out, each on a page of its own. What it does not know, or knows that it would not come out
  * right, ends in a [NotSimpleException]: then the whole renderer for slides is needed.
+ * @param once whether all slides are wanted now; otherwise [shown] gives them one by one until this is closed
  * @param goOn is called again and again, and throws when nobody waits for the slides any more
  */
-internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: () -> Unit = {}) {
+internal class SlidesLayout(file: File, private val pen: Pen, once: Boolean = true, private val goOn: () -> Unit = {}) : Closeable {
     val leaves = ArrayList<Leaf>()
 
     private val files = ZipParts(file)
-    private val formats = NumberFormats(Locale.getDefault())
+    val formats = NumberFormats(Locale.getDefault())
     private val setter = Setter(pen, 96f, formats)
 
+    private val zip = ZipFile(file)
+    private val deck: Deck
+
     init {
-        ZipFile(file).use { Deck(it).read() }
-        if (leaves.isEmpty()) throw IOException("No slides")
+        try {
+            deck = Deck(zip)
+            deck.check()
+            if (once) deck.read()
+        } catch (e: Throwable) {
+            zip.close()
+            throw e
+        }
+        if (once) {
+            zip.close()
+            if (leaves.isEmpty()) throw IOException("No slides")
+        }
     }
+
+    val count get() = deck.order.size
+    val width get() = deck.width
+    val height get() = deck.height
+
+    /** The slide with the number [index] in pieces that can move. */
+    fun shown(index: Int): ShownSlide = deck.shown(index)
+
+    override fun close() = zip.close()
 
     /** A slide, what it is laid out on, or that one's master, each of which has its own pictures. */
     private class Sheet(val path: String, val tree: Node, val links: Map<String, ZipParts.Link>) {
@@ -53,20 +78,29 @@ internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: 
         private val tree = whole(main) ?: throw IOException("No presentation")
         private val wide = tree.child("sldSz")?.let { it.float("cx")?.toDouble() ?: throw IOException("Bad size of slides") } ?: 9_144_000.0
         private val high = tree.child("sldSz")?.let { it.float("cy")?.toDouble() ?: throw IOException("Bad size of slides") } ?: 6_858_000.0
-        private val width = (wide / Inks.EMU).toFloat()
-        private val height = (high / Inks.EMU).toFloat()
-        private val order = tree.child("sldIdLst")?.all("sldId").orEmpty().mapNotNull { links[it["id"]]?.path ?: links[it.values.lastOrNull { v -> v in links }]?.path }
+        val width = (wide / Inks.EMU).toFloat()
+        val height = (high / Inks.EMU).toFloat()
+        val order = tree.child("sldIdLst")?.all("sldId").orEmpty().mapNotNull { links[it["id"]]?.path ?: links[it.values.lastOrNull { v -> v in links }]?.path }
         private val tables by lazy { files.open(zip, links.values.firstOrNull { it.type.endsWith("/tableStyles") }?.path)?.use { it.tree() }?.all("tblStyle").orEmpty().associateBy { it["styleId"].orEmpty() } }
         private val sheets = HashMap<String, Sheet?>()
         private val themes = HashMap<String, Theme>()
         /** What is seen of layouts and masters, which is the same on many slides. */
         private val grounds = HashMap<String, List<Drawing.Part>>()
 
-        fun read() {
+        fun check() {
             if (width !in 1f..10_000f || height !in 1f..10_000f) throw IOException("Bad size of slides")
             // Such fonts are part of the presentation, and letters of another width would not fit.
             if (tree.child("embeddedFontLst")?.children?.isNotEmpty() == true) throw NotSimpleException("fonts")
             if (order.size > MOST) throw NotSimpleException("size")
+        }
+
+        fun shown(index: Int): ShownSlide {
+            files.renew()
+            val path = order[index]
+            return Slide(sheet(path) ?: throw IOException("No slide"), index).shown().also { sheets.remove(path) }
+        }
+
+        fun read() {
             for ((i, path) in order.withIndex()) {
                 goOn()
                 files.renew()
@@ -94,13 +128,46 @@ internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: 
             private val inks = Inks(theme.colours, names?.let { n -> n.keys.zip(n.values).toMap() }.orEmpty())
             private val number = (tree.int("firstSlideNum") ?: 1) + index
 
-            fun read() {
+            /** What lies below the things of the slide itself. */
+            private fun base(): ArrayList<Drawing.Part> {
                 val parts = ArrayList<Drawing.Part>()
                 ground()?.let { parts += Drawing.Part(it) }
                 if (own.tree.flag("showMasterSp") != false) {
                     if (layout?.tree?.flag("showMasterSp") != false) parts += below(master)
                     parts += below(layout)
                 }
+                return parts
+            }
+
+            fun shown(): ShownSlide {
+                val steps = SlideMotion.steps(own.tree.child("timing"))
+                val moves = steps.flatten().groupBy { it.shape }
+                val all = ArrayList<ShownSlide.Piece>()
+                /** What does not move by itself is one piece with what lies directly below it. */
+                var still = base()
+                val whole = ArrayList(still)
+                fun rest() { if (still.isNotEmpty()) all += ShownSlide.Piece(still); still = ArrayList() }
+                for (t in own.things) {
+                    val parts = things(own, listOf(t))
+                    if (parts.isEmpty()) continue
+                    whole += parts
+                    val id = t.children.firstOrNull { it.name.startsWith("nv") }?.child("cNvPr")?.int("id")
+                    val mine = id?.let(moves::get)
+                    val film = (parts.singleOrNull()?.content as? Picture)?.takeIf { it.type in FILMS }
+                    val words = parts.last().content as? Written
+                    if (mine == null && film == null) { still += parts; continue }
+                    rest()
+                    if (mine != null && mine.any { it.first != null } && words != null && words.bands.isNotEmpty() && parts.last().turn == 0f) {
+                        if (parts.size > 1) all += ShownSlide.Piece(parts.dropLast(1), id, -1)
+                        for ((i, band) in words.bands.withIndex()) all += ShownSlide.Piece(listOf(parts.last()), id, i, band)
+                    } else all += ShownSlide.Piece(parts, id, film = film)
+                }
+                rest()
+                return ShownSlide(all, whole, steps, SlideMotion.turn(own.tree.child("transition")))
+            }
+
+            fun read() {
+                val parts = base()
                 parts += things(own, own.things)
                 val leaf = Leaf(width, height)
                 val title = own.holders.firstOrNull { holder(it)?.get("type") in TITLES }?.child("txBody")?.all("p")?.joinToString(" ") { p -> p.children.joinToString("") { it.child("t")?.text.orEmpty() } }?.replace(SPACES, " ")?.trim()?.take(200)
@@ -185,8 +252,8 @@ internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: 
                     val whole = about?.child("cNvPr")?.child("hlinkClick")?.let(::leads)?.let { Way(0f, 0f, pw, ph, it) }
                     val film = n.name == "pic" && about?.child("nvPr")?.children.orEmpty().any { it.name == "videoFile" || it.name == "quickTimeFile" }
                     val text = n.child("txBody")?.let { text(n, it, form, pw, ph) }
-                    if (whole == null) return if (film) Written(emptyList(), ::play) else text
-                    return Written(listOf(whole) + text?.ways.orEmpty()) { pen, a, b -> if (film) play(pen, a, b); text?.draw?.invoke(pen, a, b) }
+                    if (whole == null) return if (film) Written(emptyList(), draw = ::play) else text
+                    return Written(listOf(whole) + text?.ways.orEmpty(), text?.bands.orEmpty()) { pen, a, b -> if (film) play(pen, a, b); text?.draw?.invoke(pen, a, b) }
                 }
 
                 private fun text(n: Node, body: Node, form: DrawingReader.Form, w: Float, h: Float): Written? {
@@ -235,6 +302,8 @@ internal class SlidesLayout(file: File, private val pen: Pen, private val goOn: 
     private companion object {
         const val MOST = 5000
         val TITLES = setOf("title", "ctrTitle")
+        /** Pictures of these kinds can move. */
+        val FILMS = setOf("gif", "webp")
         val FEET = setOf("dt", "ftr", "sldNum", "hdr")
         val SPACES = Regex("\\s+")
 

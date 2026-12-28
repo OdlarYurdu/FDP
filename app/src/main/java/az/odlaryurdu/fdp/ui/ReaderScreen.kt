@@ -73,6 +73,7 @@ import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brush
@@ -172,7 +173,7 @@ val BAR_HEIGHT = 64.dp
 private val PANEL_HEIGHT = 56.dp
 
 /** Everything that opens on top of the page. */
-enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT, SPLIT, SHRINK }
+enum class Overlay { NONE, EDIT, VIEW, TOOLS, PAGES, PRESENTATION, INFO, PASSWORD, SIGNATURE, OCR, GO_TO, STAMPS, FLATTEN, REDACT, SPLIT, SHRINK, AI }
 
 @Composable
 fun ReaderScreen(app: AppModel, model: ReaderModel) {
@@ -359,7 +360,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                             if (search) key(searches) {
                                 SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
                             } else TopBar(
-                            model, onBack = ::back, onOpen = { opening = true }.takeUnless { several }, onSearch = { startSearch() }, onSave = { save() },
+                            model, onBack = ::back, onOpen = { opening = true }.takeUnless { several }, onSearch = { startSearch() }, onSave = { save() }, onPresent = { overlay = Overlay.PRESENTATION },
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
@@ -370,6 +371,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                     FileAction.IMAGE -> imageOut.launch("${model.title.substringBeforeLast('.')}-${model.currentPage + 1}.png")
                                     FileAction.PASSWORD -> overlay = Overlay.PASSWORD
                                     FileAction.INFO -> overlay = Overlay.INFO
+                                    FileAction.AI -> overlay = Overlay.AI
                                 }
                             },
                         )
@@ -454,6 +456,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         Overlay.PAGES -> PagesScreen(app, model, close)
         Overlay.PRESENTATION -> Presentation(model, close)
         Overlay.INFO -> InfoSheet(model, close)
+        Overlay.AI -> AiCheckSheet(model, close)
         Overlay.PASSWORD -> PasswordDialog(model, close) { protection ->
             if (model.canSaveInPlace()) model.save(encryption = protection) else {
                 // The protected file has to go somewhere else.
@@ -596,10 +599,10 @@ private val BAR_MOVE = tween<IntOffset>(260, easing = FastOutSlowInEasing)
 
 // ---- Bars -------------------------------------------------------------------------------------
 
-private enum class FileAction { SAVE_AS, SHARE, PRINT, WORD, TEXT, IMAGE, PASSWORD, INFO }
+private enum class FileAction { SAVE_AS, SHARE, PRINT, WORD, TEXT, IMAGE, PASSWORD, INFO, AI }
 
 @Composable
-private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?, onSearch: () -> Unit, onSave: () -> Unit, onMenu: (FileAction) -> Unit) {
+private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?, onSearch: () -> Unit, onSave: () -> Unit, onPresent: () -> Unit, onMenu: (FileAction) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.heightIn(min = PANEL_HEIGHT).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Icons.AutoMirrored.Rounded.ArrowBack, R.string.back, onClick = onBack)
@@ -617,9 +620,10 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
         // With changes there are more buttons, and beside all of them a phone has no room for the name.
         val changed = model.isDirty || model.canUndo || model.canRedo
         val width = LocalConfiguration.current.screenWidthDp
-        val inMenu = onOpen != null && changed && width < 480
+        val inMenu = onOpen != null && (changed || model.isSlides) && width < 480
         val searchInMenu = changed && width < 360
         if (!searchInMenu) IconAction(Icons.Rounded.Search, R.string.search, onClick = onSearch)
+        if (model.isSlides && !changed) IconAction(Icons.Rounded.Slideshow, R.string.presentation, onClick = onPresent)
         if (onOpen != null && !inMenu) IconAction(Icons.Rounded.Add, R.string.open_another, onClick = onOpen)
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
@@ -641,6 +645,7 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
                 HorizontalDivider()
                 if (model.isPdf && model.word == null) item(R.string.password, Icons.Rounded.Lock) { onMenu(FileAction.PASSWORD) }
                 item(R.string.properties, Icons.Rounded.Info) { onMenu(FileAction.INFO) }
+                if (model.settings.darkSide) item(R.string.ai_check, Icons.Rounded.AutoAwesome) { onMenu(FileAction.AI) }
             }
         }
     }

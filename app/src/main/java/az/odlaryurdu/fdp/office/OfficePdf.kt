@@ -40,7 +40,7 @@ internal object OfficePdf {
     /** Like [slides], returns false when the document has something in it that only the page for editing can lay out. */
     suspend fun word(context: Context, source: File, target: File) = made(context, target) { pen, goOn -> WordLayout(source, pen, goOn).leaves }
 
-    suspend fun slides(context: Context, source: File, target: File) = made(context, target) { pen, goOn -> SlidesLayout(source, pen, goOn).leaves }
+    suspend fun slides(context: Context, source: File, target: File) = made(context, target) { pen, goOn -> SlidesLayout(source, pen, goOn = goOn).leaves }
 
     private suspend fun made(context: Context, target: File, lay: (Pen, goOn: () -> Unit) -> List<Leaf>): Boolean = withContext(Dispatchers.Default) {
         val began = SystemClock.elapsedRealtime()

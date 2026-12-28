@@ -201,7 +201,8 @@ internal class DrawingReader(
             val l = formats?.child("lnStyleLst")?.children?.getOrNull((r.int("idx") ?: 1) - 1)
             if (l != null) inks.with(c).line(l) else c?.let { Stroke(it, when (r["idx"]) { "1" -> 0.67f; "2" -> 1.33f; else -> 2f }) }
         }
-        val line = inks.line(sp.firstOrNull { it.child("ln") != null }, usual)
+        // A line of which nobody says the colour is not there. Programs that make files write an empty "ln" for every shape.
+        val line = sp.asReversed().fold(usual) { l, s -> if (l == null && s.child("ln")?.children.orEmpty().none { it.name in FILLS }) null else inks.line(s, l) }
         val effects = sp.firstNotNullOfOrNull { it.child("effectLst") } ?: style?.child("effectRef")?.int("idx")?.let { formats?.child("effectStyleLst")?.children?.getOrNull(it - 1)?.child("effectLst") }
         val shadow = effects?.child("outerShdw")?.let { s ->
             val far = ((s.float("dist") ?: 0f) / EMU).coerceIn(0f, 200f)

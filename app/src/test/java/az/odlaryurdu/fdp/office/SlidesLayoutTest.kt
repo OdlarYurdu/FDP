@@ -22,7 +22,7 @@ class SlidesLayoutTest {
     private fun pen(to: StringBuilder = StringBuilder()) = SvgPen(to, "a", HashSet(), { t, l -> t.length * (l.size * Pen.PX * 0.5f + l.gap) })
 
     /** Slides of 960 × 540 pixels with one layout and one master. */
-    private fun pptx(vararg slides: String, layout: String = "", master: String = "", styles: String = "", more: String = "", size: String = "9144000"): File {
+    private fun pptx(vararg slides: String, layout: String = "", master: String = "", styles: String = "", more: String = "", size: String = "9144000", after: String = ""): File {
         val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         val names = """xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="$rel""""
         fun links(vararg all: Pair<String, String>) = "<Relationships>" + all.joinToString("") { (id, to) -> """<Relationship Id="$id" Type="$rel/${to.substringAfterLast('/').trimEnd { it.isDigit() }}" Target="$to.xml"/>""" } +
@@ -38,7 +38,7 @@ class SlidesLayoutTest {
                 add("ppt/slideLayouts/slideLayout1.xml", sheet("sldLayout", layout))
                 add("ppt/slideLayouts/_rels/slideLayout1.xml.rels", links("m" to "../slideMasters/slideMaster1"))
                 for ((i, s) in slides.withIndex()) {
-                    add("ppt/slides/slide${i + 1}.xml", sheet("sld", s))
+                    add("ppt/slides/slide${i + 1}.xml", sheet("sld", s, after))
                     add("ppt/slides/_rels/slide${i + 1}.xml.rels", links("l" to "../slideLayouts/slideLayout1", "next" to "slide${slides.size}"))
                 }
             }
@@ -135,6 +135,34 @@ class SlidesLayoutTest {
     }
 
     /** What this cannot show as PowerPoint does is left to the longer way, and never shown wrongly. */
+    /** Programs that make presentations write a line without a colour around every box, and PowerPoint shows none. */
+    @Test fun drawsNoLineWithoutColour() {
+        fun lines(line: String, layout: String = "", holder: String = "") = drawn(SlidesLayout(pptx(shape(p("abcd"), fill = line, holder = holder), layout = layout), pen()).leaves.single()).split("stroke=\"#").size - 1
+        assertEquals(0, lines("<a:ln/>"))
+        assertEquals(0, lines("""<a:ln w="12700"/>"""))
+        assertEquals(1, lines("""<a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"""))
+        val holder = """<p:ph type="body" idx="1"/>"""
+        assertEquals(1, lines("<a:ln/>", shape("", fill = """<a:ln><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>""", holder = holder), holder))
+    }
+
+    /** What moves is a piece of its own, and paragraphs that come one by one are pieces too. */
+    @Test fun takesSlidesApart() {
+        fun effect(para: Int) = """<p:par><p:cTn><p:childTnLst><p:par><p:cTn presetID="10" presetClass="entr" nodeType="clickEffect"><p:childTnLst><p:animEffect filter="fade"><p:cBhvr><p:cTn dur="500"/><p:tgtEl><p:spTgt spid="2"><p:txEl><p:pRg st="$para" end="$para"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>"""
+        val timing = """<p:timing><p:tnLst><p:par><p:cTn><p:childTnLst><p:seq><p:cTn nodeType="mainSeq"><p:childTnLst>${effect(0)}${effect(1)}</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"""
+        val moving = shape(p("ab") + p("cd"), fill = """<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>""")
+        val file = pptx(moving.replace("id=\"2\"", "id=\"7\"") + moving + moving.replace("id=\"2\"", "id=\"8\""), "", after = timing)
+        SlidesLayout(file, pen(), once = false).use { all ->
+            assertEquals(2, all.count)
+            val slide = all.shown(0)
+            assertEquals(3, slide.steps.size)
+            assertEquals(listOf(null, -1, 0, 1, null), slide.pieces.map { it.para })
+            assertEquals(listOf(0, 0, 1, 1, 0), slide.pieces.map { it.moves(slide.steps).size })
+            val (one, two) = slide.pieces.subList(2, 4).map { it.band!! }
+            assertTrue(one.start == 0f && one.endInclusive <= two.start)
+            assertTrue(all.shown(1).pieces.isEmpty())
+        }
+    }
+
     @Test fun leavesTheRestToTheRenderer() {
         fun warped(t: String) = shape(t).replace("bIns=\"0\" />", "bIns=\"0\"><a:prstTxWarp prst=\"textArchUp\"/></a:bodyPr>").also { assertTrue("textArchUp" in it) }
         for (file in listOf(

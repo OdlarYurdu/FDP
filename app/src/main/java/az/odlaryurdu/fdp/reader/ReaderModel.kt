@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import az.odlaryurdu.fdp.R
+import az.odlaryurdu.fdp.data.AiCheck
 import az.odlaryurdu.fdp.data.Bookmark
 import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
@@ -1880,6 +1881,16 @@ class ReaderModel(
 
     suspend fun info(): DocumentInfo? = attempt { engine { info() } }
     fun setInfo(title: String, author: String, subject: String, keywords: String) = edit(currentPage) { setInfo(title, author, subject, keywords) }
+    /** Guesses whether an AI made this document, by its file when that is one of Office, and by what it says in all others. */
+    suspend fun checkAi(): AiCheck.Result {
+        val office = word?.let { f -> withContext(Dispatchers.IO) { runCatching { AiCheck.facts(f) }.getOrNull() } }
+        val facts = office?.takeIf { it.text.isNotBlank() || it.about.isNotEmpty() } ?: run {
+            val text = StringBuilder()
+            for (page in 0 until minOf(pageCount, AI_PAGES)) text.append(plainText(page)).append('\n')
+            info()?.let { AiCheck.facts(it, text.toString()) } ?: AiCheck.Facts(text.toString())
+        }
+        return withContext(Dispatchers.Default) { AiCheck.judge(facts) }
+    }
     suspend fun plainText(page: Int): String = attempt { engine { plainText(page) } }.orEmpty()
 
     // ---- Reading aloud ------------------------------------------------------------------------
@@ -1999,6 +2010,8 @@ class ReaderModel(
         const val SHORT_PAUSE = 200L
         const val LONG_PAUSE = 900L
         const val THUMB_WIDTH = 360
+        /** So many pages are enough to tell who has written them. */
+        const val AI_PAGES = 60
         /** Pixels. */
         const val MAX_PICTURE = 3_000_000f
         /** So many pages keep their letters ready. */

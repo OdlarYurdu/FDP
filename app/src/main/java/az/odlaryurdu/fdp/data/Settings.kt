@@ -50,6 +50,8 @@ class Settings(context: Context) {
     var scanTips by boolean(true)
     var pictureQuality by enum(Images.Quality.MEDIUM)
     var pictureLayout by enum(PictureLayout.PICTURE)
+    /** Whether what is only there for fun can be found in the menus. */
+    var darkSide by boolean(false)
     var checkUpdates by boolean(true)
     /** Version and day on which the user chose to update later. */
     var updatePostponed by string("")

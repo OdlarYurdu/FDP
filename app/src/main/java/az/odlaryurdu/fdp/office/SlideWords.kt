@@ -10,8 +10,9 @@ import az.odlaryurdu.fdp.table.Styles
 import az.odlaryurdu.fdp.table.XmlScanner.Node
 import kotlin.math.max
 
-/** Something with words on a slide. Its links are as far from its corner as it has been laid out. */
-internal class Written(val ways: List<Way>, draw: (Pen, Float, Float) -> Unit) : Drawing.Inlay(draw)
+/** Something with words on a slide. Its links are as far from its corner as it has been laid out.
+ *  @property bands where each paragraph begins and ends, from top to bottom, when they can be told apart */
+internal class Written(val ways: List<Way>, val bands: List<ClosedFloatingPointRange<Float>> = emptyList(), draw: (Pen, Float, Float) -> Unit) : Drawing.Inlay(draw)
 
 /**
  * What a text is, before its own words say more.
@@ -30,7 +31,7 @@ internal class SlideWords(private val setter: Setter, private val inks: Inks, pr
     /** @property side how much the size of the letters says about the space before and after, which may be so many lines */
     private data class Level(val para: ParaLook = ParaLook(widow = false), val run: RunLook, val before: Float? = null, val after: Float? = null, val bullet: Node? = null, val font: Node? = null, val colour: Node? = null, val size: Node? = null)
 
-    private class Line(val strip: Strip, val y: Float, val high: Float, val wide: Float)
+    private class Line(val strip: Strip, val y: Float, val high: Float, val wide: Float, val para: Int)
 
     /** Lines below each other. */
     private class Lines(val all: List<Line>, val height: Float)
@@ -191,7 +192,7 @@ internal class SlideWords(private val setter: Setter, private val inks: Inks, pr
             var at = 0
             do {
                 val l = setter.line(p, tokens, at, p.look.left + if (at == 0) max(p.look.first, -p.look.left) else 0f, max(width - p.look.right, 1f))
-                out += Line(setter.strip(p, tokens, l, emptyList()), y, l.height, l.wide)
+                out += Line(setter.strip(p, tokens, l, emptyList()), y, l.height, l.wide, i)
                 y += l.height
                 at = l.to
                 if (out.size > MOST) throw NotSimpleException("size")
@@ -253,7 +254,8 @@ internal class SlideWords(private val setter: Setter, private val inks: Inks, pr
         val first = top + when (said("anchor")) { "ctr" -> (high - tall) / 2; "b" -> high - tall; else -> 0f }
         val placed = lines.all.mapIndexed { i, l -> Placed(l.strip, left + places[i].first, first + places[i].second) }
         val ways = if (turn != 0f) emptyList() else placed.flatMap { p -> p.strip.ways.map { Way(p.x + it.left, p.y + it.top, p.x + it.right, p.y + it.bottom, it.to) } }
-        return Written(ways) { pen, _, _ ->
+        val bands = if (turn != 0f || columns > 1) emptyList() else lines.all.indices.groupBy { lines.all[it].para }.toSortedMap().values.map { l -> placed[l.first()].y..placed[l.last()].y + lines.all[l.last()].high }
+        return Written(ways, bands) { pen, _, _ ->
             if (turn == 0f) placed.forEach { it.draw(pen) } else pen.at(x - w / 2, y - h / 2, w, h, turn) { for (p in placed) p.draw(pen, w / 2 - x, h / 2 - y) }
         }
     }
