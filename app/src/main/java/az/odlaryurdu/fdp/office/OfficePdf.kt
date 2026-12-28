@@ -50,7 +50,10 @@ internal object OfficePdf {
         }
         val fonts = GridFonts(context)
         try {
-            write(lay(CanvasPen(Canvas(), fonts, DETAIL, plain = true), goOn), fonts, target, goOn)
+            az.odlaryurdu.fdp.Steps.at("laying")
+            val all = lay(CanvasPen(Canvas(), fonts, DETAIL, plain = true), goOn)
+            az.odlaryurdu.fdp.Steps.at("leaves")
+            write(all, fonts, target, goOn)
             true
         } catch (e: CancellationException) {
             throw e
@@ -87,6 +90,7 @@ internal object OfficePdf {
                 }
             }
             goOn()
+            az.odlaryurdu.fdp.Steps.at("pdf written")
             withContext(Engine.dispatcher) { finish(raw, leaves, pictures.photos, target) }
         } finally {
             raw.forEach(File::delete)

@@ -406,9 +406,11 @@ class ReaderModel(
                     session = null
                     session = PdfSession.open(workFile, withPassword, fonts)
                 }
+                az.odlaryurdu.fdp.Steps.at("session")
                 password = withPassword
                 loaded(library[uri.toString()]?.let { ReadingPosition(it.page, it.fraction, it.zoom) } ?: ReadingPosition(0))
                 phase = Phase.Ready
+                az.odlaryurdu.fdp.Steps.at("ready")
                 remember()
                 storeThumbnail()
             } catch (_: PasswordRequiredException) {

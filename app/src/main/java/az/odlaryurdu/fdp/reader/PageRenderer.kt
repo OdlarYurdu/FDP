@@ -256,6 +256,7 @@ class PageRenderer(
             if (image == null) failed += key else thumbs.put(key, image.asImageBitmap())
         }
         previewCount++
+        if (previewCount < 4) az.odlaryurdu.fdp.Steps.at("preview $previewCount")
         return true
     }
 
@@ -284,9 +285,11 @@ class PageRenderer(
     private fun PRect.covers(o: PRect) = x0 <= o.x0 + 0.5f && y0 <= o.y0 + 0.5f && x1 >= o.x1 - 0.5f && y1 >= o.y1 - 0.5f
 
     private suspend fun render(want: Sharp): Boolean {
+        if (base.isEmpty()) az.odlaryurdu.fdp.Steps.at("sharp begins ${want.scale}")
         val rev = revision(want.page)
         val oled = isOled()
         val bitmap = working(want.page, detail = want.takeIf { it.isDetail }) { s, job, cookie -> picture(s, job, want.page, want.area, want.scale, cookie, oled) }
+        if (base.isEmpty()) az.odlaryurdu.fdp.Steps.at("sharp")
         if (bitmap != null) want.store(PageBitmap(want.page, rev, oled, want.area, want.scale, bitmap.asImageBitmap()))
         return true
     }

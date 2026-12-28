@@ -45,6 +45,7 @@ start() {
     [ -z "$drawn" ] || break
     sleep 0.2
   done
+  { echo "== $1"; adb logcat -d -s FDPStep:I | sed -n 's/.*FDPStep *: //p' | paste -sd'|'; } >> "$work/steps"
   [ -n "$drawn" ] || { echo "::error::$1 is not shown" >&2; adb logcat -d | tail -60 >&2; exit 1; }
   awk '{ print NF == 2 ? $1 * 1000 + $2 : $1 }' <<< "$drawn"
 }
@@ -82,5 +83,6 @@ median() { sort -n "$work/$1" | awk '{ a[NR] = $1 } END { print int((a[int((NR +
     echo "| $what | $(median "plain $what") | $(median "profiled $what") | $(median "all $what") |"
   done
   echo
+  cat "$work/steps"
   for f in "$work"/*\ *; do echo "$(basename "$f"): $(paste -sd' ' "$f")"; done
 } | tee "$result"

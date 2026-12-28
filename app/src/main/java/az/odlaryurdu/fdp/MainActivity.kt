@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
+        az.odlaryurdu.fdp.Steps.at("activity")
         val splash = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             // Android writes the time until then to its log ("Fully drawn"), where speed.sh and everyone else can read it.
             ReportDrawnWhen { app.isSeen }
+            LaunchedEffect(Unit) { az.odlaryurdu.fdp.Steps.at("composed"); androidx.compose.runtime.withFrameNanos { }; az.odlaryurdu.fdp.Steps.at("frame"); snapshotFlow { app.isSeen }.first { it }; az.odlaryurdu.fdp.Steps.at("seen") }
             FdpTheme(app.settings) {
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) {
