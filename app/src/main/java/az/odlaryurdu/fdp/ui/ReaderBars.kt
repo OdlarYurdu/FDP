@@ -304,7 +304,10 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                 // Each tool has an eraser that takes nothing but what this tool has made.
                 if (tool != Tool.ERASER) FilledIconToggleButton(
                     model.erases, { model.turnEraser() },
-                    colors = IconButtonDefaults.filledIconToggleButtonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                    colors = IconButtonDefaults.filledIconToggleButtonColors(
+                        containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 ) { Icon(EraserIcon, stringResource(R.string.eraser_of, stringResource(tool.label))) }
                 if (!rubs && tool.hasColor) IconAction(Icons.Rounded.Tune, R.string.style) { settings = true } else Spacer(Modifier.width(8.dp))
             }
