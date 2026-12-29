@@ -574,17 +574,20 @@
     <string name="ai_yes">A machine made this</string>
     <string name="ai_helped">A machine has helped here</string>
     <string name="ai_unclear">Hard to tell</string>
-    <string name="ai_no">Looks like the work of a person</string>
+    <string name="ai_no">No sign of a machine</string>
     <string name="ai_thin">Too little text to tell</string>
     <string name="ai_leftover">Left over from a chat with an AI</string>
     <string name="ai_named">The file names an AI</string>
+    <string name="ai_chat">It speaks to the reader as a chatbot does</string>
     <string name="ai_picture">A picture in it says that an AI made it</string>
     <string name="ai_code">Written by program code, not by hand</string>
     <string name="ai_names">Its shapes are numbered as program code does it</string>
+    <string name="ai_markdown">Signs for bold text and headings that chatbots write</string>
+    <string name="ai_hidden">Invisible spaces inside words</string>
     <string name="ai_dashes">Very many long dashes (—) for so many words</string>
     <string name="ai_phrases">Phrases that AIs like</string>
     <string name="ai_even">All sentences are about equally long</string>
     <string name="ai_worked_on">Somebody worked on it for long</string>
     <string name="ai_nothing">No traces of an AI.</string>
-    <string name="ai_note">Just for fun: this is a guess made on your phone, and it can be wrong. It proves nothing.</string>
+    <string name="ai_note">Just for fun: this is a guess made on your phone, and it can be wrong. Much of what AIs write is not found, and it proves nothing about a person.</string>
 </resources>

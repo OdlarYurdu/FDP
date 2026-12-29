@@ -573,17 +573,20 @@
     <string name="ai_yes">Bunu maşın düzəldib</string>
     <string name="ai_helped">Burada maşının əli var</string>
     <string name="ai_unclear">Demək çətindir</string>
-    <string name="ai_no">İnsan işinə oxşayır</string>
+    <string name="ai_no">Maşın izi yoxdur</string>
     <string name="ai_thin">Demək üçün mətn azdır</string>
     <string name="ai_leftover">AI ilə söhbətdən qalan iz</string>
     <string name="ai_named">Faylda AI-nin adı var</string>
+    <string name="ai_chat">Oxucu ilə çatbot kimi danışır</string>
     <string name="ai_picture">İçindəki şəkil AI ilə yaradıldığını deyir</string>
     <string name="ai_code">Əllə yox, proqram kodu ilə yazılıb</string>
     <string name="ai_names">Fiqurlar proqram kodundakı kimi nömrələnib</string>
+    <string name="ai_markdown">Çatbotların qalın yazı və başlıq işarələri</string>
+    <string name="ai_hidden">Sözlərin içində görünməz boşluqlar</string>
     <string name="ai_dashes">Bu qədər sözə görə uzun tire (—) çoxdur</string>
     <string name="ai_phrases">AI-nin sevdiyi ifadələr</string>
     <string name="ai_even">Cümlələrin hamısı təxminən eyni uzunluqdadır</string>
     <string name="ai_worked_on">Üzərində uzun müddət işlənib</string>
     <string name="ai_nothing">AI izi tapılmadı.</string>
-    <string name="ai_note">Sırf əyləncə üçündür: bu, telefonunda edilən təxmindir və səhv ola bilər. Heç nəyi sübut etmir.</string>
+    <string name="ai_note">Sadəcə əyləncə üçün: bu, telefonunda edilən təxmindir və səhv ola bilər. Süni intellektin yazdıqlarının çoxu tapılmır və bu, heç kim haqqında heç nə sübut etmir.</string>
 </resources>

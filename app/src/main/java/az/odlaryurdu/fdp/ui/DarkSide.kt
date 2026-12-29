@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.AiCheck
 import az.odlaryurdu.fdp.data.Settings
@@ -107,6 +110,19 @@ fun SideChange(dark: Boolean, onEnd: () -> Unit) {
         val from = withFrameNanos { it }
         while (time < LENGTH) withFrameNanos { time = (it - from) / 1e6f }
         ended()
+    }
+    // Android lays a pale veil below the three buttons, which would cut the night off above them.
+    val window = LocalActivity.current?.window
+    DisposableEffect(window) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val veil = window?.isNavigationBarContrastEnforced == true
+        val wasLight = bars?.isAppearanceLightNavigationBars == true
+        window?.isNavigationBarContrastEnforced = false
+        bars?.isAppearanceLightNavigationBars = false
+        onDispose {
+            window?.isNavigationBarContrastEnforced = veil
+            bars?.isAppearanceLightNavigationBars = wasLight
+        }
     }
     val words = stringResource(if (dark) R.string.dark_side else R.string.light_side)
     val sparks = remember { List(70) { Spark(Random.nextFloat(), Random.nextFloat(), 0.5f + Random.nextFloat(), 1f + Random.nextFloat() * 2.5f) } }
@@ -214,9 +230,12 @@ private val AiCheck.Sign.label
     get() = when (this) {
         AiCheck.Sign.LEFTOVER -> R.string.ai_leftover
         AiCheck.Sign.NAMED -> R.string.ai_named
+        AiCheck.Sign.CHAT -> R.string.ai_chat
         AiCheck.Sign.PICTURE -> R.string.ai_picture
         AiCheck.Sign.CODE -> R.string.ai_code
         AiCheck.Sign.NAMES -> R.string.ai_names
+        AiCheck.Sign.MARKDOWN -> R.string.ai_markdown
+        AiCheck.Sign.HIDDEN -> R.string.ai_hidden
         AiCheck.Sign.DASHES -> R.string.ai_dashes
         AiCheck.Sign.PHRASES -> R.string.ai_phrases
         AiCheck.Sign.EVEN -> R.string.ai_even

@@ -3,14 +3,13 @@ A free reader and editor of PDF, Word and PowerPoint documents, and a reader of 
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-Presentations come alive, and everything opens faster.
-- **Presentation mode with animations**: slides move as in PowerPoint, with their transitions, their effects and films that repeat (GIF). Tap to go on.
-- **Presentations made by AI tools** no longer have grey frames around their texts.
-- **Word and PowerPoint**: the first page is there before the others are ready. Documents with equations or with tracked changes open in the fast way too.
-- **PDF**: large pages are drawn by several cores of the phone at once.
-- **Excel**: a large sheet shows its first rows while the rest is still being read.
-- **Something is hidden** in FDP. Whoever taps its name ten times will see.
-- **After an update** FDP is as fast as it can be from the start. Until now Android prepared its code only when the phone had been idle at the charger. This helps from the next update on, because the FDP that you have now still installs this one.
+Erasers for everything, and presentations that also go back.
+- **Every tool has its own eraser**: choose highlight, underline, pen, shapes or a stamp, tap the eraser beside its colours, and only what this tool made goes.
+- **The eraser takes marks on text too**: highlights, underlines, wavy lines and strike-outs, as a whole or letter by letter, and also lines and shapes. Undo brings them back.
+- **Presentation mode**: going back to the slide before no longer closes FDP.
+- **What is hidden in FDP** judges more fairly: it was measured on thousands of texts by people and by machines.
+
+New in 2.8.0: presentations play with their transitions, animations and moving pictures, documents open faster, and something is hidden.
 
 New in 2.7.0: Word documents and presentations no longer wait for the large editor to load. FDP lays them out itself and shows them much sooner.
 

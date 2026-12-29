@@ -307,7 +307,7 @@ internal class OldSlidesWriter(private val deck: OldDeck) {
         val fill = if (isLine || word != null || (looks.flag(0x1BF, 4) ?: !isPlace) == false) "<a:noFill/>" else fill(part, looks) ?: "<a:noFill/>"
         val line = if (word == null && (looks.flag(0x1FF, 3) ?: !isPlace)) line(part, looks) else "<a:ln><a:noFill/></a:ln>"
         val holder = PLACES[place]?.let { """<p:ph type="$it"${if (it == "body") " idx=\"1\"" else ""}/>""" }.orEmpty()
-        part.xml.append("""<p:sp><p:nvSpPr><p:cNvPr id="$n" name="${if (holder.contains("itle")) "Title" else if (text != null) "TextBox" else "Shape"} $n"/><p:cNvSpPr${if (shape.kind == TEXT_BOX) " txBox=\"1\"" else ""}/><p:nvPr>$holder</p:nvPr></p:nvSpPr>""" +
+        part.xml.append("""<p:sp><p:nvSpPr><p:cNvPr id="$n" name="${if (holder.contains("itle")) "Title" else if (text != null) "TextBox" else "AutoShape"} $n"/><p:cNvSpPr${if (shape.kind == TEXT_BOX) " txBox=\"1\"" else ""}/><p:nvPr>$holder</p:nvPr></p:nvSpPr>""" +
             "<p:spPr>${place(shape, area, "a:xfrm", standsOnHead = form == "trapezoid")}${form(shape, form, area)}$fill$line${shadow(part, looks)}</p:spPr>")
         val inside = when {
             text != null -> body(part, looks) to paragraphs(part, text, of, record)
