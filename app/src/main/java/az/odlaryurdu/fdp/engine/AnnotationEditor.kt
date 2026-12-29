@@ -15,9 +15,12 @@ import com.artifex.mupdf.fitz.Rect
 import com.artifex.mupdf.fitz.StructuredText
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** Creates, changes and removes annotations. Every public change is one undo step. */
 class AnnotationEditor internal constructor(private val session: PdfSession) {
@@ -436,30 +439,76 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         }
     }
 
+    /** The letters of a page, for [erase]. */
+    fun letters(page: Int): List<Letter> = session.structuredText(page).blocks.orEmpty().flatMap { b ->
+        b.lines.orEmpty().flatMap { l -> l.chars.orEmpty().map { Letter(it.quad.toPQuad(), Character.isWhitespace(it.c) || Character.isSpaceChar(it.c)) } }
+    }
+
     /**
-     * Rubs out pen strokes within [radius] of [path]: the [whole] stroke, or only the part that was touched.
-     * Returns false when nothing was hit.
+     * Rubs out what was drawn or marked within [radius] of [path]: the [whole] of it, or only the part that was touched. A
+     * shape always goes as a whole. Returns false when nothing was hit.
+     * @param kinds what may go
+     * @param letters those of the page, which are only needed when a part of a mark goes
      */
-    fun eraseInk(page: Int, path: List<PPoint>, radius: Float, whole: Boolean): Boolean {
+    fun erase(page: Int, path: List<PPoint>, radius: Float, whole: Boolean, kinds: Set<AnnotKind> = DRAWN, letters: Lazy<List<Letter>> = lazy { letters(page) }): Boolean {
         val way = PRect.bounding(path).inset(-0.1f)
         val p = session.pdfPage(page)
         // A page full of handwriting has hundreds of them, so each is looked at once only.
         val hits = p.annotations.orEmpty().mapNotNull { a ->
-            if (a.type != AnnotKind.INK.type || a.flags and (HIDDEN or LOCKED) != 0) return@mapNotNull null
-            val all = a.inkList.orEmpty().filter { it.isNotEmpty() }.map { s -> s.map { it.toPPoint() } }
-            val reach = radius + (if (a.hasBorder()) a.borderWidth else 1f) / 2
-            if (all.isEmpty() || !PRect.bounding(all.flatten()).inset(-reach).intersects(way)) return@mapNotNull null
-            val left = all.map { erased(it, path, reach) }
-            if (left.all { it == null }) null else a to all.zip(left).flatMap { (stroke, parts) -> if (parts == null) listOf(stroke) else if (whole) emptyList() else parts }
+            val kind = AnnotKind.of(a.type)
+            if (kind !in kinds || a.flags and (HIDDEN or LOCKED) != 0) return@mapNotNull null
+            val reach = radius + (if (kind.isTextMarkup) 0f else if (a.hasBorder()) a.borderWidth else 1f) / 2
+            fun isNear(points: List<PPoint>) = points.isNotEmpty() && PRect.bounding(points).inset(-reach).intersects(way)
+            /** How to leave what the eraser did not take, or null when it took nothing. */
+            fun leave(all: Boolean, rest: () -> Unit): (() -> Unit) = if (all) ({ p.deleteAnnotation(a) }) else rest
+            when {
+                kind == AnnotKind.INK -> {
+                    val all = a.inkList.orEmpty().filter { it.isNotEmpty() }.map { s -> s.map { it.toPPoint() } }
+                    if (!isNear(all.flatten())) return@mapNotNull null
+                    val left = all.map { erased(it, path, reach) }
+                    if (left.all { it == null }) return@mapNotNull null
+                    val rest = all.zip(left).flatMap { (stroke, parts) -> if (parts == null) listOf(stroke) else if (whole) emptyList() else parts }
+                    leave(rest.isEmpty()) { pointsOn(page).setStrokes(a, rest) }
+                }
+                kind.isTextMarkup && a.quadPointCount > 0 -> {
+                    val all = a.quadPoints.map { it.toPQuad() }
+                    val near = all.map { q -> isNear(listOf(q.ul, q.ur, q.ll, q.lr)) }
+                    if (near.none { it }) return@mapNotNull null
+                    val left = all.zip(near) { q, isNear -> if (isNear) rubbed(q, path, reach, if (whole) emptyList() else letters.value) else null }
+                    if (left.all { it == null }) return@mapNotNull null
+                    val rest = all.zip(left).flatMap { (q, parts) -> parts ?: listOf(q) }
+                    leave(whole || rest.isEmpty()) { pointsOn(page).setAreas(a, rest) }
+                }
+                else -> {
+                    val box = if (a.hasRect()) a.rect.toPRect() else a.bounds.toPRect()
+                    val corners = when (kind) {
+                        AnnotKind.LINE -> a.line.orEmpty().map { it.toPPoint() }
+                        AnnotKind.POLYGON, AnnotKind.POLYLINE -> a.vertices.orEmpty().map { it.toPPoint() }
+                        AnnotKind.CIRCLE -> List(ROUND) { i -> (i * 2 * PI / ROUND).let { t -> PPoint(box.centerX + box.width / 2 * cos(t).toFloat(), box.centerY + box.height / 2 * sin(t).toFloat()) } }
+                        else -> listOf(PPoint(box.x0, box.y0), PPoint(box.x1, box.y0), PPoint(box.x1, box.y1), PPoint(box.x0, box.y1))
+                    }
+                    // Pictures, signatures and formulas are stamps in the file, but nobody means them with it.
+                    if (kind == AnnotKind.STAMP && (isPicture(a) || !a.`object`.get(FORMULA).isNull)) return@mapNotNull null
+                    val isFull = kind == AnnotKind.TEXT || kind == AnnotKind.FREE_TEXT || kind == AnnotKind.STAMP || a.hasInteriorColor() && a.interiorColor.isNotEmpty() && kind != AnnotKind.LINE
+                    if (!isNear(corners) || !touches(corners, path, reach, isFull)) return@mapNotNull null
+                    leave(true) {}
+                }
+            }
         }
         if (hits.isEmpty()) return false
         session.edit("Erase") {
-            for ((a, left) in hits) {
-                if (left.isEmpty()) p.deleteAnnotation(a) else pointsOn(page).setStrokes(a, left)
-            }
+            for (change in hits) change()
             session.pageChanged(page)
         }
         return true
+    }
+
+    /** Whether a stamp is an image that was put there, which may be called like any other stamp. */
+    private fun isPicture(a: PDFAnnotation): Boolean {
+        val look = a.`object`.get(APPEARANCE).get("N")
+        fun isImage(o: PDFObject) = o.get("Subtype").let { it.isName && it.asName() == "Image" }
+        val inside = look.get("Resources").get("XObject")
+        return isImage(look) || inside.isDictionary && inside.keys().any { isImage(inside.get(it)) }
     }
 
     // ---- Redaction and flattening -------------------------------------------------------------
@@ -741,6 +790,10 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         private const val MOST_DEPTH = 20
         private const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY
         private const val NOTE_SIZE = 20f
+        /** What an eraser takes that is not meant for one kind only. Texts, notes, stamps and pictures were put there with more care. */
+        val DRAWN = setOf(AnnotKind.INK, AnnotKind.HIGHLIGHT, AnnotKind.UNDERLINE, AnnotKind.SQUIGGLY, AnnotKind.STRIKEOUT, AnnotKind.LINE, AnnotKind.SQUARE, AnnotKind.CIRCLE, AnnotKind.POLYGON, AnnotKind.POLYLINE)
+        /** So many corners make a circle. */
+        private const val ROUND = 48
         private const val ANNOTS = "Annots"
         private const val ROTATE = "Rotate"
         private const val RECT = "Rect"

@@ -68,17 +68,23 @@ import kotlin.math.abs
 
 /** A slide on the screen: one whose pieces can move, or the page of a PDF. */
 private class Scene(val page: Int, val slide: SlideShow.Slide?, val picture: Bitmap?) {
+    /** How often one has tapped for the next thing on it. */
+    var step by mutableIntStateOf(0)
+    /** Milliseconds since then. */
+    var clock by mutableFloatStateOf(0f)
     val width get() = slide?.width ?: picture!!.width
     val height get() = slide?.height ?: picture!!.height
     val last get() = slide?.steps?.lastIndex ?: 0
 
-    fun draw(canvas: Canvas, step: Int, time: Float) {
-        if (slide != null) slide.draw(canvas, step, time) else picture?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+    fun draw(canvas: Canvas) {
+        if (slide != null) slide.draw(canvas, step, clock) else picture?.let { canvas.drawBitmap(it, 0f, 0f, null) }
     }
 }
 
 /** A page of a PDF comes softly. */
 private val SOFT = Turn(Turn.Kind.FADE, length = 250)
+
+private const val ENDED = -1
 
 private fun Rect.shareOf(p: Offset) = Offset((p.x - left) / width, (p.y - top) / height)
 
@@ -93,29 +99,24 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
     val view = LocalView.current
     // Pages that were changed here are only in the PDF.
     val show = remember(model) { model.word?.takeIf { model.isSlides && !model.isDirty && !model.canUndo }?.let { SlideShow(view.context.applicationContext, it) } }
-    /** How often one has tapped for the next thing on the slide. */
-    var step by rememberSaveable { mutableIntStateOf(0) }
-    /** Milliseconds since then. */
-    var clock by remember { mutableFloatStateOf(0f) }
+    /** The step at which the slide [page] is to be shown when it comes, or [ENDED] for its last one. */
+    var first by rememberSaveable { mutableIntStateOf(0) }
     var scene by remember { mutableStateOf<Scene?>(null) }
-    /** What was there before, with its step, and how much of the new slide has come. */
-    var gone by remember { mutableStateOf<Pair<Scene, Int>?>(null) }
+    /** What was there before, as one has left it, and how much of the new slide has come. */
+    var gone by remember { mutableStateOf<Scene?>(null) }
     var come by remember { mutableFloatStateOf(1f) }
     fun turn(by: Int) {
         val here = scene?.takeIf { it.page == page }
-        if (here != null && by > 0 && step < here.last) {
-            step++
-            clock = 0f
-        } else if (here != null && by < 0 && step in 1..here.last) {
-            step--
-            clock = Float.MAX_VALUE
+        if (here != null && here.step + by in 0..here.last) {
+            here.step += by
+            here.clock = if (by > 0) 0f else Float.MAX_VALUE
+            first = here.step
         } else {
             val to = (page + by).coerceIn(0, model.pageCount - 1)
             if (to == page) return
             page = to
             // Going back one sees a slide as one has left it.
-            step = if (by > 0) 0 else Int.MAX_VALUE
-            clock = if (by > 0) 0f else Float.MAX_VALUE
+            first = if (by > 0) 0 else ENDED
         }
     }
     fun close() {
@@ -140,7 +141,7 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
             onDispose { if (wide && activity?.isChangingConfigurations == false) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         }
         LaunchedEffect(show) { try { awaitCancellation() } finally { withContext(NonCancellable) { show.close() } } }
-        LaunchedEffect(bar, page, step, pen) {
+        LaunchedEffect(bar, page, first, pen) {
             delay(3000)
             bar = false
         }
@@ -150,9 +151,10 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
         val slide = show?.slide(page, size.width, size.height)
         val new = Scene(page, slide, if (slide == null) model.slide(page, size.width, size.height) ?: return@LaunchedEffect else null)
         val old = scene
-        step = step.coerceAtMost(new.last)
+        new.step = if (first == ENDED) new.last else first.coerceAtMost(new.last)
+        if (first == ENDED || old?.page == page) new.clock = Float.MAX_VALUE
         val turn = if (old == null || old.page == page) null else if (slide == null) SOFT else slide.turn.takeIf { page > old.page }
-        gone = if (turn != null && turn.length > 0) old!! to old.last else null
+        gone = if (turn != null && turn.length > 0) old else null
         come = if (gone == null) 1f else 0f
         scene = new
         if (gone != null) {
@@ -163,13 +165,15 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
         // The next one is ready then when it is wanted.
         if (page + 1 < model.pageCount) show?.slide(page + 1, size.width, size.height)
     }
-    LaunchedEffect(scene, step, gone == null) {
-        val slide = scene?.slide ?: return@LaunchedEffect
+    LaunchedEffect(scene, scene?.step, gone == null) {
+        val s = scene ?: return@LaunchedEffect
+        val slide = s.slide ?: return@LaunchedEffect
         if (gone != null) return@LaunchedEffect
-        val length = slide.length(step)
-        val before = clock.takeIf { it < length } ?: if (slide.goesOn(step)) 0f else return@LaunchedEffect
+        val length = slide.length(s.step).toFloat()
+        val goesOn = slide.goesOn(s.step)
+        val before = s.clock.coerceAtMost(length)
         val from = withFrameNanos { it }
-        while (clock < length || slide.goesOn(step)) withFrameNanos { clock = before + (it - from) / 1e6f }
+        while (s.clock < length || goesOn) withFrameNanos { s.clock = before + (it - from) / 1e6f }
     }
     scene?.slide?.let { s ->
         DisposableEffect(s) {
@@ -216,7 +220,7 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
             val canvas = drawContext.canvas.nativeCanvas
             translate(((this.size.width - s.width) / 2).toInt().toFloat(), ((this.size.height - s.height) / 2).toInt().toFloat()) {
                 val old = gone
-                if (old == null) s.draw(canvas, step, clock) else SlideShow.turn(canvas, s.slide?.turn ?: SOFT, come, s.width.toFloat(), s.height.toFloat(), { old.first.draw(it, old.second, Float.MAX_VALUE) }) { s.draw(it, step, clock) }
+                if (old == null) s.draw(canvas) else SlideShow.turn(canvas, s.slide?.turn ?: SOFT, come, s.width.toFloat(), s.height.toFloat(), old::draw, s::draw)
             }
         }
         Canvas(Modifier.fillMaxSize()) {
@@ -230,9 +234,9 @@ fun Presentation(model: ReaderModel, onClose: () -> Unit) {
         AnimatedVisibility(bar || pen, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp)) {
             Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)) {
                 Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconAction(Icons.Rounded.NavigateBefore, R.string.previous, page > 0 || step > 0) { turn(-1) }
+                    IconAction(Icons.Rounded.NavigateBefore, R.string.previous, page > 0 || (scene?.step ?: 0) > 0) { turn(-1) }
                     Text("${page + 1} / ${model.pageCount}", Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.labelLarge)
-                    IconAction(Icons.Rounded.NavigateNext, R.string.next, page < model.pageCount - 1 || step < (scene?.last ?: 0)) { turn(1) }
+                    IconAction(Icons.Rounded.NavigateNext, R.string.next, page < model.pageCount - 1 || scene?.let { it.step < it.last } == true) { turn(1) }
                     IconAction(Icons.Rounded.Draw, R.string.tool_ink, tint = if (pen) MaterialTheme.colorScheme.error else null) { pen = !pen }
                     IconAction(Icons.Rounded.DeleteSweep, R.string.clear, drawings[page]?.isNotEmpty() == true) { drawings.remove(page) }
                     IconAction(Icons.Rounded.Close, R.string.close, onClick = ::close)

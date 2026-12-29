@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -55,7 +57,9 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -99,6 +103,7 @@ import az.odlaryurdu.fdp.reader.Speech
 import az.odlaryurdu.fdp.reader.Tool
 import az.odlaryurdu.fdp.reader.Viewport
 import az.odlaryurdu.fdp.web.FormulaDraft
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -284,21 +289,28 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
     var settings by remember { mutableStateOf(false) }
     val tool = model.tool
     Column(Modifier.covering(model.viewport)) {
-        AnimatedVisibility(tool.hasColor) {
+        val rubs = tool == Tool.ERASER || model.erases
+        AnimatedVisibility(tool.kind != null || rubs) {
+            val s = model.settings
             Row(Modifier.padding(start = 12.dp, top = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val style = model.settings.style(tool)
-                ColorRow(style.color, { model.settings.setStyle(tool, style.copy(color = it!!)) }, Modifier.weight(1f))
-                IconAction(Icons.Rounded.Tune, R.string.style) { settings = true }
+                val style = s.style(tool)
+                val rest = Modifier.weight(1f)
+                when {
+                    rubs && tool.canBeCut -> Segments(listOf(true to R.string.eraser_stroke, false to R.string.eraser_part), s.eraseWhole, rest) { s.eraseWhole = it }
+                    rubs -> Text(stringResource(R.string.eraser_only, stringResource(tool.label)), rest, style = MaterialTheme.typography.bodyMedium)
+                    tool.hasColor -> ColorRow(style.color, { s.setStyle(tool, style.copy(color = it!!)) }, rest)
+                    else -> Text(s.lastStamp.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ").uppercase(Locale.ROOT), rest, style = MaterialTheme.typography.labelLarge)
+                }
+                // Each tool has an eraser that takes nothing but what this tool has made.
+                if (tool != Tool.ERASER) FilledIconToggleButton(
+                    model.erases, { model.turnEraser() },
+                    colors = IconButtonDefaults.filledIconToggleButtonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                ) { Icon(EraserIcon, stringResource(R.string.eraser_of, stringResource(tool.label))) }
+                if (!rubs && tool.hasColor) IconAction(Icons.Rounded.Tune, R.string.style) { settings = true } else Spacer(Modifier.width(8.dp))
             }
         }
-        AnimatedVisibility(tool == Tool.ERASER) {
-            val s = model.settings
-            Column(Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp)) {
-                Segments(listOf(true to R.string.eraser_stroke, false to R.string.eraser_part), s.eraseWhole) { s.eraseWhole = it }
-                AnimatedVisibility(!s.eraseWhole) {
-                    ValueSlider(R.string.eraser_size, s.eraserSize, 4f..30f, { it.roundToInt().toString() }, Modifier.padding(horizontal = 4.dp)) { s.eraserSize = it }
-                }
-            }
+        AnimatedVisibility(rubs && tool.canBeCut && !model.settings.eraseWhole) {
+            ValueSlider(R.string.eraser_size, model.settings.eraserSize, 4f..30f, { it.roundToInt().toString() }, Modifier.padding(horizontal = 16.dp)) { model.settings.eraserSize = it }
         }
         if (tool == Tool.POLYGON && model.polygon != null) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -317,10 +329,11 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                         Modifier.padding(2.dp).size(44.dp).clip(RoundedCornerShape(14.dp)).background(back)
                             .clickable(role = Role.RadioButton) {
                                 when {
-                                    t == Tool.STAMP -> {
+                                    t == Tool.STAMP && !(on && model.erases) -> {
                                         model.choose(t)
                                         onStamps()
                                     }
+                                    on && model.erases -> model.turnEraser()
                                     on && t.hasColor -> settings = true
                                     else -> model.choose(t)
                                 }
@@ -329,7 +342,8 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                         Alignment.Center,
                     ) {
                         Icon(t.icon, null, tint = if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
-                        if (t.hasColor) InkLine(model.settings.style(t).color, 4.dp)
+                        if (on && model.erases) Icon(EraserIcon, null, Modifier.align(Alignment.BottomEnd).padding(3.dp).clip(CircleShape).background(scheme.primary).padding(2.dp).size(12.dp), scheme.onPrimary)
+                        else if (t.hasColor) InkLine(model.settings.style(t).color, 4.dp)
                     }
                 }
                 IconAction(Icons.Rounded.Functions, R.string.formula, tint = MaterialTheme.colorScheme.onSurfaceVariant) { model.formula = FormulaDraft() }

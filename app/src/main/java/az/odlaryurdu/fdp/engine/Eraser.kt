@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.engine
 
+import kotlin.math.abs
+
 /** What an eraser leaves of [stroke] when its edge is [reach] away from [path]; null when it does not touch the stroke. */
 internal fun erased(stroke: List<PPoint>, path: List<PPoint>, reach: Float): List<List<PPoint>>? {
     var left = listOf(stroke)
@@ -8,6 +10,72 @@ internal fun erased(stroke: List<PPoint>, path: List<PPoint>, reach: Float): Lis
     }
     if (left.size == 1 && left[0] === stroke) return null
     return left.filter { part -> part.zipWithNext().sumOf { (a, b) -> a.distanceTo(b).toDouble() } > CRUMB }
+}
+
+/** A letter of the page: where it is, and whether nothing is seen of it. */
+class Letter(val quad: PQuad, val isSpace: Boolean)
+
+/**
+ * What an eraser leaves of [area], a marked piece of a line of text, or null when it does not touch it. Whole letters go, so
+ * that no mark ends in the middle of one. A line goes only when the eraser is on it or reaches its middle: lines are close to
+ * each other, and whoever rubs along one does not mean the next.
+ */
+internal fun rubbed(area: PQuad, path: List<PPoint>, reach: Float, letters: List<Letter>): List<PQuad>? {
+    fun middle(a: PPoint, b: PPoint) = between(a, b, 0.5f)
+    val from = middle(area.ul, area.ll)
+    val to = middle(area.ur, area.lr)
+    val width = from.distanceTo(to)
+    if (width < 0.01f) return null
+    val dx = (to.x - from.x) / width
+    val dy = (to.y - from.y) / width
+    val half = (area.ul.distanceTo(area.ll) + area.ur.distanceTo(area.lr)) / 4
+    /** How far [p] is along the line, and how far from its middle. */
+    fun onLine(p: PPoint) = PPoint((p.x - from.x) * dx + (p.y - from.y) * dy, (p.y - from.y) * dx - (p.x - from.x) * dy)
+    val way = path.map { p -> onLine(p).let { if (abs(it.y) <= half) PPoint(it.x, 0f) else it } }
+    val left = erased(listOf(PPoint(0f, 0f), PPoint(width, 0f)), way, reach)?.map { it.first().x to it.last().x } ?: return null
+    fun piece(a: Float, b: Float) = (a / width).let { t -> (b / width).let { u -> PQuad(between(area.ul, area.ur, t), between(area.ul, area.ur, u), between(area.ll, area.lr, t), between(area.ll, area.lr, u)) } }
+
+    class Place(val start: Float, val end: Float, val isSpace: Boolean)
+    val own = letters.mapNotNull { l ->
+        val q = l.quad
+        if (onLine(middle(q.ul, q.lr)).let { it.x !in 0f..width || abs(it.y) > half }) return@mapNotNull null
+        val ends = listOf(q.ul, q.ur, q.ll, q.lr).map { onLine(it).x }
+        Place(ends.min(), ends.max(), l.isSpace)
+    }.sortedBy { it.start }
+    // A picture of a page has no letters.
+    if (own.isEmpty()) return left.map { (a, b) -> piece(a, b) }
+    val stays = own.map { l ->
+        val x = (l.start + l.end) / 2
+        left.any { (a, b) -> x in a..b } && way.none { it.y == 0f && it.x in l.start..l.end }
+    }
+    if (stays.all { it }) return null
+    val pieces = ArrayList<PQuad>()
+    var i = 0
+    while (i < own.size) {
+        if (!stays[i]) { i++; continue }
+        var a = i
+        while (i < own.size && stays[i]) i++
+        var b = i - 1
+        // The space beside a gap goes with it.
+        while (a <= b && a > 0 && own[a].isSpace) a++
+        while (b >= a && b < own.lastIndex && own[b].isSpace) b--
+        if (a <= b) pieces += piece(if (a == 0) 0f else own[a].start.coerceIn(0f, width), if (b == own.lastIndex) width else own[b].end.coerceIn(0f, width))
+    }
+    return pieces
+}
+
+/** Whether an eraser touches the shape with these [corners], which is a closed one, or also what is inside when it [isFull]. */
+internal fun touches(corners: List<PPoint>, path: List<PPoint>, reach: Float, isFull: Boolean): Boolean {
+    if (corners.isEmpty()) return false
+    if (erased(if (corners.size > 2) corners + corners[0] else corners, path, reach) != null) return true
+    return isFull && path.any { p ->
+        var inside = false
+        for ((i, a) in corners.withIndex()) {
+            val b = corners[(i + 1) % corners.size]
+            if (a.y > p.y != b.y > p.y && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside
+        }
+        inside
+    }
 }
 
 /** Shorter leftovers would only look like dirt (pt). */

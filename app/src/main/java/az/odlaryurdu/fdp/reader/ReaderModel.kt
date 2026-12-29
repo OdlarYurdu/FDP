@@ -29,9 +29,11 @@ import az.odlaryurdu.fdp.engine.AnnotId
 import az.odlaryurdu.fdp.engine.AnnotInfo
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.AnnotStyle
+import az.odlaryurdu.fdp.engine.AnnotationEditor
 import az.odlaryurdu.fdp.engine.AttachmentInfo
 import az.odlaryurdu.fdp.engine.DocumentInfo
 import az.odlaryurdu.fdp.engine.DocumentSaver
+import az.odlaryurdu.fdp.engine.Letter
 import az.odlaryurdu.fdp.engine.Shrink
 import az.odlaryurdu.fdp.engine.Shrinker
 import androidx.core.net.toUri
@@ -801,9 +803,21 @@ class ReaderModel(
 
     // ---- Tools --------------------------------------------------------------------------------
 
+    /** Whether [tool] rubs out what it has made before instead of making more. */
+    var erases by mutableStateOf(false)
+        private set
+
+    /** Changes between a tool and its own eraser. */
+    fun turnEraser() {
+        finishPolygon()
+        clearSelection()
+        erases = !erases
+    }
+
     fun choose(next: Tool) {
         finishPolygon()
         tool = next
+        erases = false
         selection = null
         selectedAnnot = null
     }
@@ -899,6 +913,10 @@ class ReaderModel(
     /** One movement of the eraser over [page]. A single undo brings back all that it took. */
     inner class Erasing(private val page: Int, private val radius: Float) {
         private val whole = settings.eraseWhole
+        /** Null for all that is drawn. */
+        private val kind = tool.kind
+        /** They stay the same while a finger moves. */
+        private var letters: Lazy<List<Letter>>? = null
         private val waiting = ArrayList<PPoint>()
         private var last: PPoint? = null
         private var isBusy = false
@@ -917,7 +935,7 @@ class ReaderModel(
                     val hit = attempt {
                         engine {
                             if (before < 0) before = position
-                            annotations.eraseInk(page, path, radius, whole).also { if (it) joinSince(before) }
+                            annotations.erase(page, path, radius, whole, kind?.let(::setOf) ?: AnnotationEditor.DRAWN, letters ?: lazy { annotations.letters(page) }.also { letters = it }).also { if (it) joinSince(before) }
                         }
                     } ?: return@launch // Said once; this movement stays "busy" and does nothing more.
                     if (hit) showChanged(listOf(page))
@@ -936,7 +954,7 @@ class ReaderModel(
         edit(page, after = { id: AnnotId -> if (!note) select(id) }) {
             if (note) annotations.addNote(page, at, contents.trim(), s) else annotations.addFreeText(page, at, contents.trimEnd(), s)
         }
-        if (!note) tool = Tool.VIEW
+        if (!note) choose(Tool.VIEW)
     }
 
     fun addStamp(page: Int, at: PPoint) {

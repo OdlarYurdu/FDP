@@ -662,7 +662,7 @@ private class PageGestures(
 
     /** Returns true when a drawing tool took the gesture. Two fingers still move the page. */
     private suspend fun AwaitPointerEventScope.drawing(down: PointerInputChange): Boolean {
-        val tool = model.tool
+        val tool = if (model.erases) Tool.ERASER else model.tool
         val draws = tool == Tool.INK || tool == Tool.ERASER || tool.marksText || tool.dragsShape
         if (!draws || model.hasPen && down.type == PointerType.Touch) return false
         val (box, start) = vp.pageAt(down.position.x, down.position.y) ?: return false
@@ -914,6 +914,7 @@ private class PageGestures(
     private suspend fun AwaitPointerEventScope.tapped(down: PointerInputChange) {
         val hit = vp.pageAt(down.position.x, down.position.y)
         val tool = model.tool
+        if (model.erases) return
         if (tool != Tool.VIEW && hit != null) {
             val (box, at) = hit
             when (tool) {

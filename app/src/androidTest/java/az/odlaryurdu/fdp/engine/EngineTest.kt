@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.engine
 
+import android.graphics.Bitmap
 import com.artifex.mupdf.fitz.ColorSpace
 import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.PDFAnnotation
@@ -7,6 +8,7 @@ import com.artifex.mupdf.fitz.LinkDestination
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.Pixmap
 import com.artifex.mupdf.fitz.Rect
+import java.io.ByteArrayOutputStream
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -596,10 +598,10 @@ class EngineTest {
     @Test fun eraserRemovesOnlyTouchedStrokes() {
         val s = session(textPdf(listOf("x")))
         s.annotations.addInk(0, listOf(listOf(PPoint(10f, 10f), PPoint(100f, 10f)), listOf(PPoint(10f, 60f), PPoint(100f, 60f))), style)
-        assertFalse(s.annotations.eraseInk(0, listOf(PPoint(50f, 35f)), 5f, whole = true))
-        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(50f, 12f)), 5f, whole = true))
+        assertFalse(s.annotations.erase(0, listOf(PPoint(50f, 35f)), 5f, whole = true))
+        assertTrue(s.annotations.erase(0, listOf(PPoint(50f, 12f)), 5f, whole = true))
         assertEquals(60f, s.annotations.list(0).single().rect.y0, 0.1f)
-        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(50f, 60f)), 5f, whole = true))
+        assertTrue(s.annotations.erase(0, listOf(PPoint(50f, 60f)), 5f, whole = true))
         assertTrue(s.annotations.list(0).isEmpty())
     }
 
@@ -609,11 +611,11 @@ class EngineTest {
         // Where nothing is drawn the picture is transparent.
         fun inked(x: Int, y: Int) = s.pixels(0)[y * s.pageSize(0).width.toInt() + x] ushr 24 > 100
         val before = s.position
-        assertFalse(s.annotations.eraseInk(0, listOf(PPoint(200f, 340f), PPoint(200f, 360f)), 10f, whole = false))
+        assertFalse(s.annotations.erase(0, listOf(PPoint(200f, 340f), PPoint(200f, 360f)), 10f, whole = false))
         assertEquals(before, s.position)
         // Quick movements arrive as points far apart; what lies between them counts too.
-        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(200f, 250f), PPoint(200f, 350f)), 10f, whole = false))
-        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(200f, 350f), PPoint(280f, 400f), PPoint(320f, 400f)), 10f, whole = false))
+        assertTrue(s.annotations.erase(0, listOf(PPoint(200f, 250f), PPoint(200f, 350f)), 10f, whole = false))
+        assertTrue(s.annotations.erase(0, listOf(PPoint(200f, 350f), PPoint(280f, 400f), PPoint(320f, 400f)), 10f, whole = false))
         s.joinSince(before)
         assertEquals(listOf(true, false, true), listOf(150, 200, 250).map { inked(it, 300) })
         assertEquals(listOf(true, false, false), listOf(150, 285, 299).map { inked(it, 400) })
@@ -623,6 +625,45 @@ class EngineTest {
         assertTrue(inked(200, 300) && inked(299, 400))
     }
 
+    @Test fun eraserTakesMarksOnText() {
+        val s = session(textPdf(listOf("One two three four", "Second line here")))
+        fun word(w: String) = s.search(0, w, SearchOptions()).single().quads.single()
+        fun middle(w: String) = word(w).bounds.let { PPoint(it.centerX, it.centerY) }
+        fun line(a: String, b: String) = PQuad(word(a).ul, word(b).ur, word(a).ll, word(b).lr)
+        val lines = listOf(line("One", "four"), line("Second", "here"))
+        for (kind in listOf(AnnotKind.HIGHLIGHT, AnnotKind.UNDERLINE, AnnotKind.STRIKEOUT, AnnotKind.SQUIGGLY)) {
+            val before = s.position
+            s.annotations.addMarkup(0, kind, lines, style)
+            val way = listOf(PPoint(word("two").bounds.x0 + 1, middle("two").y), PPoint(word("two").bounds.x1 - 1, middle("two").y))
+            assertTrue(s.annotations.erase(0, way, 3f, whole = false))
+            assertEquals("One three four Second line here", s.annotations.notes(0).single().marked)
+            // Another line, and the eraser of another tool.
+            assertFalse(s.annotations.erase(0, listOf(middle("line")), 3f, whole = true, kinds = setOf(AnnotKind.INK)))
+            assertTrue(s.annotations.erase(0, listOf(middle("line")), 3f, whole = true, kinds = setOf(kind)))
+            assertTrue(s.annotations.list(0).isEmpty())
+            s.undo()
+            assertEquals("One three four Second line here", s.annotations.notes(0).single().marked)
+            while (s.position > before) s.undo()
+        }
+    }
+
+    @Test fun eraserTakesShapesButSparesPictures() {
+        val s = session(textPdf(listOf("x")))
+        val a = s.annotations
+        a.addShape(0, AnnotKind.SQUARE, PRect(100f, 100f, 200f, 200f), style)
+        a.addShape(0, AnnotKind.CIRCLE, PRect(300f, 100f, 400f, 200f), style.copy(fillColor = 0xFF00FF00.toInt()))
+        a.addLine(0, PPoint(100f, 300f), PPoint(200f, 300f), arrow = true, style)
+        a.addPolygon(0, listOf(PPoint(300f, 300f), PPoint(400f, 300f), PPoint(350f, 400f)), style)
+        a.addStamp(0, "Approved", PPoint(200f, 500f))
+        val picture = ByteArrayOutputStream().also { Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        a.addImage(0, picture, PPoint(200f, 600f), 0.1f)
+        assertFalse(a.erase(0, listOf(PPoint(150f, 150f)), 5f, whole = false))
+        for (at in listOf(PPoint(100f, 150f), PPoint(350f, 150f), PPoint(150f, 302f), PPoint(350f, 300f))) assertTrue("$at", a.erase(0, listOf(at), 5f, whole = false))
+        assertFalse(a.erase(0, listOf(PPoint(200f, 500f), PPoint(200f, 600f)), 5f, whole = true))
+        assertTrue(a.erase(0, listOf(PPoint(200f, 500f), PPoint(200f, 600f)), 5f, whole = true, kinds = setOf(AnnotKind.STAMP)))
+        assertEquals(600f, a.list(0).single().rect.centerY, 1f)
+    }
+
     /** Point by point this took seconds, and ever longer the more there were. */
     @Test fun aVeryLongStrokeIsWrittenAtOnce() {
         val s = session(textPdf(listOf("x")))
@@ -630,7 +671,7 @@ class EngineTest {
         val id = s.annotations.addInk(0, listOf(List(6000) { PPoint(100f + it % 300, 200f + it / 300 * 10) }), style)
         val first = s.annotations.get(id)!!.rect
         s.annotations.setRect(id, first.offset(50f, 0f))
-        assertTrue(s.annotations.eraseInk(0, listOf(PPoint(200f, 150f), PPoint(200f, 450f)), 2f, whole = false))
+        assertTrue(s.annotations.erase(0, listOf(PPoint(200f, 150f), PPoint(200f, 450f)), 2f, whole = false))
         val took = (System.nanoTime() - start) / 1_000_000
         assertTrue("It took $took ms", took < 5000)
         val left = s.pdfPage(0).annotations.single().inkList

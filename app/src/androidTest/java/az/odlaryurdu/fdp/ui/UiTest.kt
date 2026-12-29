@@ -53,6 +53,7 @@ import az.odlaryurdu.fdp.data.Updates
 import az.odlaryurdu.fdp.engine.AnnotKind
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.PPoint
+import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.Samples
 import az.odlaryurdu.fdp.engine.SearchOptions
@@ -366,6 +367,12 @@ class UiTest {
             val q = vp.toScreen(vp.visibleBoxes().first { it.page == page }, r)
             Point(q.centerX.toInt(), ((q.y0 + q.y1) / 2).toInt())
         }
+    }
+
+    /** Where a place on a page is on the screen. */
+    private fun place(page: Int, x: Float, y: Float): Point = onMain {
+        val vp = model.viewport
+        vp.toScreen(vp.visibleBoxes().first { it.page == page }, PRect(x, y, x, y)).let { Point(it.x0.toInt(), it.y0.toInt()) }
     }
 
     private fun goTo(page: Int) {
@@ -1228,6 +1235,48 @@ class UiTest {
         until("undo") { annotations(1).size == 1 }
     }
 
+    /** The eraser takes marks on text too, and each tool has one that takes only its own. */
+    @Test fun erasesMarksWithTheirOwnEraser() {
+        open(demoFile())
+        goTo(1)
+        tap(R.string.bar_annotate)
+        val a = at("Əsas anlayışlar", 1)
+        val left = device.displayWidth / 5
+        val right = device.displayWidth * 4 / 5
+        fun of(kind: AnnotKind) = annotations(1).filter { it.kind == kind }
+        press(R.string.tool_highlight)
+        device.swipe(left, a.y, right, a.y, 20)
+        until("a highlight") { of(AnnotKind.HIGHLIGHT).size == 1 }
+        press(R.string.tool_underline)
+        device.swipe(left, a.y, right, a.y, 20)
+        until("a line below") { of(AnnotKind.UNDERLINE).size == 1 }
+        val full = of(AnnotKind.UNDERLINE).single().rect.width
+
+        val own = s(R.string.eraser_of, s(R.string.tool_underline))
+        click(By.desc(own))
+        tap(R.string.eraser_part)
+        val r = of(AnnotKind.UNDERLINE).single().rect
+        val end = place(1, r.x1, r.centerY)
+        device.swipe(end.x - 60, end.y, end.x + 40, end.y, 30)
+        until("a shorter line below") { of(AnnotKind.UNDERLINE).singleOrNull()?.rect?.width?.let { it < full - 5 } == true }
+        shot("11-own-eraser")
+        assertEquals(full, of(AnnotKind.HIGHLIGHT).single().rect.width, 2f)
+        tap(R.string.eraser_stroke)
+        val rest = of(AnnotKind.UNDERLINE).single().rect.let { place(1, it.x0 + 8, it.centerY) }
+        device.click(rest.x, rest.y)
+        until("no line below") { of(AnnotKind.UNDERLINE).isEmpty() }
+        assertEquals(1, of(AnnotKind.HIGHLIGHT).size)
+        press(R.string.tool_eraser)
+        device.click(rest.x, rest.y)
+        until("nothing") { annotations(1).isEmpty() }
+        press(R.string.undo)
+        until("undo") { of(AnnotKind.HIGHLIGHT).size == 1 }
+        // Another tool begins with drawing.
+        press(R.string.tool_rectangle)
+        shot("11-tool-eraser")
+        assertFalse(onMain { model.erases })
+    }
+
     @Test fun annotates() {
         open(demoFile())
         goTo(1)
@@ -1781,6 +1830,20 @@ class UiTest {
         }
         shot("72-slides-film")
         assertTrue("The film does not play: $red $blue", red && blue)
+        // Going back shows a slide as one has left it, and takes away again what came last.
+        fun back() { device.click(device.displayWidth * 15 / 100, device.displayHeight / 2); Thread.sleep(400) }
+        back()
+        find(By.desc(s(R.string.page_of, 1, 6)))
+        shot("72-slides-back")
+        back()
+        assertNotNull(device.findObject(By.desc(s(R.string.page_of, 1, 6))))
+        on()
+        on()
+        find(By.desc(s(R.string.page_of, 2, 6)))
+        repeat(3) { on() }
+        find(By.desc(s(R.string.page_of, 5, 6)))
+        repeat(3) { device.click(device.displayWidth * 15 / 100, device.displayHeight / 2) }
+        find(By.desc(s(R.string.page_of, 2, 6)))
         device.pressBack()
         until("the phone upright again") { !isWide() }
         until("the same slide") { model.currentPage == 1 }

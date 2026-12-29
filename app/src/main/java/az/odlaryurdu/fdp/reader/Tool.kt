@@ -28,6 +28,8 @@ enum class Tool(val kind: AnnotKind? = null, val defaultStyle: AnnotStyle = Anno
     /** Copies a rectangle of the page as an image. */
     AREA;
 
+    /** Whether its eraser can also take a part of what it has made. */
+    val canBeCut get() = this == ERASER || this == INK || kind?.isTextMarkup == true
     val marksText get() = kind?.isTextMarkup == true || this == REDACT
     val dragsShape get() = this == LINE || this == ARROW || this == RECTANGLE || this == ELLIPSE || this == AREA
     val hasColor get() = kind != null && this != STAMP && this != REDACT
