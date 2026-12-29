@@ -1240,11 +1240,11 @@ class UiTest {
         open(demoFile())
         goTo(1)
         tap(R.string.bar_annotate)
-        val a = at("Əsas anlayışlar", 1)
+        // A line that is as wide as the text. The bar begins with highlighting.
+        val a = at("Müasir avionika", 1)
         val left = device.displayWidth / 5
         val right = device.displayWidth * 4 / 5
         fun of(kind: AnnotKind) = annotations(1).filter { it.kind == kind }
-        press(R.string.tool_highlight)
         device.swipe(left, a.y, right, a.y, 20)
         until("a highlight") { of(AnnotKind.HIGHLIGHT).size == 1 }
         press(R.string.tool_underline)
@@ -1272,9 +1272,14 @@ class UiTest {
         press(R.string.undo)
         until("undo") { of(AnnotKind.HIGHLIGHT).size == 1 }
         // Another tool begins with drawing.
-        press(R.string.tool_rectangle)
-        shot("11-tool-eraser")
+        press(R.string.tool_highlight)
         assertFalse(onMain { model.erases })
+        val bar = find(By.desc(s(R.string.tool_ink))).visibleCenter
+        device.swipe(device.displayWidth * 3 / 4, bar.y, device.displayWidth / 5, bar.y, 30)
+        press(R.string.tool_rectangle)
+        click(By.desc(s(R.string.eraser_of, s(R.string.tool_rectangle))))
+        find(By.text(s(R.string.eraser_only, s(R.string.tool_rectangle))))
+        shot("11-tool-eraser")
     }
 
     @Test fun annotates() {

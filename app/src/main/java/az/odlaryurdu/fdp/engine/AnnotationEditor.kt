@@ -46,7 +46,8 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
             if (!info.kind.isTextMarkup || a.quadPointCount == 0) return@map Note(info, "")
             val areas = a.quadPoints.map { it.toPQuad().bounds }
             val words = lines.mapNotNull { line ->
-                line.filter { (_, r) -> areas.any { it.contains(PPoint(r.centerX, r.centerY)) } }.joinToString("") { it.first.text }.trim().ifEmpty { null }
+                // Where the eraser took something from the middle, the words on both sides stay apart.
+                line.joinToString("") { (c, r) -> if (areas.any { it.contains(PPoint(r.centerX, r.centerY)) }) c.text else " " }.trim().replace(GAP, " ").ifEmpty { null }
             }
             val text = words.fold("") { before, next ->
                 if (before.length > 1 && before.last() in "-\u00AD\u2010" && before[before.length - 2].isLetter() && next.first().isLowerCase()) before.dropLast(1) + next
@@ -790,6 +791,7 @@ class AnnotationEditor internal constructor(private val session: PdfSession) {
         private const val MOST_DEPTH = 20
         private const val LOCKED = PDFAnnotation.IS_LOCKED or PDFAnnotation.IS_READ_ONLY
         private const val NOTE_SIZE = 20f
+        private val GAP = Regex(" {2,}")
         /** What an eraser takes that is not meant for one kind only. Texts, notes, stamps and pictures were put there with more care. */
         val DRAWN = setOf(AnnotKind.INK, AnnotKind.HIGHLIGHT, AnnotKind.UNDERLINE, AnnotKind.SQUIGGLY, AnnotKind.STRIKEOUT, AnnotKind.LINE, AnnotKind.SQUARE, AnnotKind.CIRCLE, AnnotKind.POLYGON, AnnotKind.POLYLINE)
         /** So many corners make a circle. */
