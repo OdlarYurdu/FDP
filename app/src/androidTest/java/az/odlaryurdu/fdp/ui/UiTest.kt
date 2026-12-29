@@ -1792,9 +1792,19 @@ class UiTest {
         repeat(40) { if (!onMain { app.settings.darkSide }) device.click(name.x, name.y) }
         assertTrue(onMain { app.settings.darkSide })
         find(By.desc(s(R.string.dark_side)))
-        // The letters come one after the other.
-        Thread.sleep(1500)
-        shot("73-dark-side")
+        // It lasts four seconds, and waiting for the screen to be still would miss it.
+        var darkest = 256
+        repeat(3) {
+            Thread.sleep(300)
+            val now = instrumentation.uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false)
+            val c = now.getPixel(now.width / 20, now.height * 3 / 5)
+            val light = maxOf(Color.red(c), Color.green(c), Color.blue(c))
+            if (light < darkest) {
+                darkest = light
+                File(shots, "$language-73-dark-side.png").outputStream().use { now.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        assertTrue("Nothing gets dark: $darkest", darkest < 160)
         assertTrue(device.wait(Until.gone(By.desc(s(R.string.dark_side))), TIMEOUT))
         open(demoFile("teqdimat.pptx"), "Yoxla.pptx", SLIDES_TYPES.getValue("pptx"))
         press(R.string.more)
