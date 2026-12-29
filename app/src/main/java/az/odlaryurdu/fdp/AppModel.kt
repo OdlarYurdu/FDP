@@ -102,7 +102,6 @@ class Making(val total: Int, val cancel: () -> Unit) {
 
 /** Holds the app together across screens and configuration changes. */
 class AppModel(app: Application) : AndroidViewModel(app) {
-    init { az.odlaryurdu.fdp.Steps.at("model") }
     val messages = Channel<Message>(Channel.UNLIMITED)
     /** What is told at the lower edge, one after the other. What waits there already is not told twice. */
     val told = mutableStateListOf<Message>()
@@ -158,7 +157,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     init {
         scope.launch { for (m in messages) if (m !in told) told += m }
         if (library.isDamaged) scope.launch { library.find(withContext(Dispatchers.IO) { files.own().map { LibraryEntry(it.toUri().toString(), it.name, it.lastModified()) } }) }
-        az.odlaryurdu.fdp.Steps.at("model ready")
     }
 
     /** Loads the engine for pages, once. */
@@ -235,7 +233,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             var made: Uri? = null
             try {
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
-                az.odlaryurdu.fdp.Steps.at("copied")
                 if (opened.isNew || isStray(opened.uri)) made = opened.uri
                 val work = opened.workFile
                 // Getting and converting the file can take long, and meanwhile one can go on writing in the open one.
@@ -260,7 +257,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val isOffice = isWord || isSlides || isOldWord
                 val book = if (isOffice) null else withContext(Dispatchers.IO) { bookOf(work, opened.title) }
                 val text = if (isOffice || book != null) null else withContext(Dispatchers.IO) { TextPages.kindOf(work, opened.title) }
-                az.odlaryurdu.fdp.Steps.at("kind known")
                 when {
                     isOffice -> {
                         val pdf = files.newWorkFile("x.pdf")
@@ -280,7 +276,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             pdf.delete()
                             throw e
                         }
-                        az.odlaryurdu.fdp.Steps.at("laid out")
                         if (later()) { office.delete(); pdf.delete() } else {
                             preview?.place()?.let { (page, part) -> library.update(opened.uri.toString(), opened.title) { it.copy(page = page, fraction = part) } }
                             show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
@@ -459,7 +454,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         places[new] = place
         bringUp(new)
         new.begin()
-        az.odlaryurdu.fdp.Steps.at("shown")
         scope.launch {
             while (true) {
                 delay(5000)

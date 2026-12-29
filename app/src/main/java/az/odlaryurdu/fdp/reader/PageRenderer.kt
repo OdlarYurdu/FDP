@@ -209,6 +209,11 @@ class PageRenderer(
     private suspend fun step(): Boolean {
         if (session() == null) return false
         val p = plan
+        // The first page of all is drawn as it stays: a preview would only come between while the screen is still being put up.
+        if (!begun) {
+            begun = true
+            p.visible.firstOrNull()?.takeIf { p.settled && isEmpty(it.page) }?.let(::baseJob)?.let { return render(it) }
+        }
         // Nothing on screen may be empty, now or a moment later. A document that opens shows its first page before it looks ahead.
         p.visible.map { it.page }.filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
         p.previews.take(if (p.settled) 2 else FAR).filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
@@ -240,6 +245,7 @@ class PageRenderer(
         return false
     }
 
+    private var begun = false
     private val infoRevision = HashMap<Int, Int>()
     /** Pages without a preview although it was tried: they must not be tried for ever. */
     private val failed = HashSet<Long>()
@@ -272,7 +278,6 @@ class PageRenderer(
             if (image == null) failed += key else thumbs.put(key, image.asImageBitmap())
         }
         previewCount++
-        if (previewCount < 4) az.odlaryurdu.fdp.Steps.at("preview $previewCount")
         return true
     }
 
@@ -301,11 +306,9 @@ class PageRenderer(
     private fun PRect.covers(o: PRect) = x0 <= o.x0 + 0.5f && y0 <= o.y0 + 0.5f && x1 >= o.x1 - 0.5f && y1 >= o.y1 - 0.5f
 
     private suspend fun render(want: Sharp): Boolean {
-        if (base.isEmpty()) az.odlaryurdu.fdp.Steps.at("sharp begins ${want.scale}")
         val rev = revision(want.page)
         val oled = isOled()
         val bitmap = working(want.page, detail = want.takeIf { it.isDetail }) { s, job, cookie -> picture(s, job, want.page, rev, want.area, want.scale, cookie, oled) }
-        if (base.isEmpty()) az.odlaryurdu.fdp.Steps.at("sharp")
         if (bitmap != null) want.store(PageBitmap(want.page, rev, oled, want.area, want.scale, bitmap.asImageBitmap()))
         return true
     }

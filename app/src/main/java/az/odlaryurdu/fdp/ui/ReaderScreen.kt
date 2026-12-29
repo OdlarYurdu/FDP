@@ -194,7 +194,8 @@ fun ReaderScreen(app: AppModel, model: ReaderModel) {
         }
         ReaderModel.Phase.Table -> MaterialTheme(readingScheme(model.settings)) { TableScreen(app, model) }
         ReaderModel.Phase.Ready -> MaterialTheme(readingScheme(model.settings)) {
-            var begins by remember(model) { mutableStateOf(model.renderer.base.isEmpty() && !model.isTable && app.readers.size == 1) }
+            var begins by remember(model) { mutableStateOf(model.isNew && !model.isTable && app.readers.size == 1) }
+            SideEffect { model.isNew = false }
             if (begins) FirstLook(model, app::closeReader) { begins = false } else OpenDocument(app, model)
         }
     }

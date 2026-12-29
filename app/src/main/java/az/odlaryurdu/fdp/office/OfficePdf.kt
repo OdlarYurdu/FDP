@@ -53,12 +53,10 @@ internal object OfficePdf {
         }
         val fonts = GridFonts(context)
         try {
-            az.odlaryurdu.fdp.Steps.at("laying")
             // Nobody has to wait for the other pages.
             fun begins(first: Leaf) { if (preview != null && !preview.isDark && preview.first == null) preview.first = picture(context, first, fonts) }
             val all = lay(CanvasPen(Canvas(), fonts, DETAIL, plain = true), goOn, ::begins)
             begins(all[0])
-            az.odlaryurdu.fdp.Steps.at("leaves")
             write(all, fonts, target, goOn)
             true
         } catch (e: CancellationException) {
@@ -103,7 +101,6 @@ internal object OfficePdf {
                 }
             }
             goOn()
-            az.odlaryurdu.fdp.Steps.at("pdf written")
             withContext(Engine.dispatcher) { finish(raw, leaves, pictures.photos, target) }
         } finally {
             raw.forEach(File::delete)

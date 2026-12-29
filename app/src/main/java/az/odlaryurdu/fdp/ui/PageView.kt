@@ -215,8 +215,8 @@ internal fun StillPages(model: ReaderModel, topInset: Float, bottomInset: Float,
     LaunchedEffect(model) {
         snapshotFlow {
             val boxes = vp.visibleBoxes().sortedBy { abs(it.page - model.currentPage) }
-            PageRenderer.Plan(visible = boxes.map { PageRenderer.Want(it.page, model.revision(it.page), it.crop, vp.fitWidthScale * it.factor, vp.scale * it.factor, null) }, settled = true)
-        }.collect(model.renderer::update)
+            PageRenderer.Plan(visible = boxes.map { PageRenderer.Want(it.page, model.revision(it.page), it.crop, vp.fitWidthScale * it.factor, vp.scale * it.factor, null) }, previews = model.soon(boxes.lastOrNull()?.page ?: model.currentPage))
+        }.collect { if (vp.isReady) model.renderer.update(it) }
     }
     Canvas(Modifier.fillMaxSize().clipToBounds().onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }) {
         drawRect(colors.desk)

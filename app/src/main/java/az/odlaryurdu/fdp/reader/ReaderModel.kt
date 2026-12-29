@@ -1,5 +1,6 @@
 package az.odlaryurdu.fdp.reader
 
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
@@ -406,11 +407,9 @@ class ReaderModel(
                     session = null
                     session = PdfSession.open(workFile, withPassword, fonts)
                 }
-                az.odlaryurdu.fdp.Steps.at("session")
                 password = withPassword
                 loaded(library[uri.toString()]?.let { ReadingPosition(it.page, it.fraction, it.zoom) } ?: ReadingPosition(0))
                 phase = Phase.Ready
-                az.odlaryurdu.fdp.Steps.at("ready")
                 remember()
                 storeThumbnail()
             } catch (_: PasswordRequiredException) {
@@ -461,6 +460,12 @@ class ReaderModel(
             readAllSizes(at.page)
         }
     }
+
+    /** Whether nobody has seen it yet. */
+    var isNew = true
+
+    /** The pages that somebody who begins to read at [page] comes to next. */
+    fun soon(page: Int) = (page + 1..minOf(page + 30, pageCount - 1)).toList()
 
     private var sizing: Job? = null
     /** Sizes that have been read and are not used yet. */
@@ -630,6 +635,11 @@ class ReaderModel(
         val layout = DocLayout(crops, settings.flow, settings.rtl)
         val same = viewport.isReady && viewport.layout.pageCount == layout.pageCount && viewport.continuous == settings.continuous
         if (at == null && same) viewport.refine(layout) else viewport.configure(layout, settings.continuous, at ?: viewport.position())
+        // While the screen for it is still being put up. A phone has several cores, and then the page is there with it.
+        if (at != null && !viewport.isReady && !isTable && crops.isNotEmpty()) viewport.layout.boxOf(at.page).let { box ->
+            val fit = Resources.getSystem().displayMetrics.widthPixels / (DocLayout.WIDTH + 2 * DocLayout.MARGIN) * box.factor
+            renderer.update(PageRenderer.Plan(listOf(PageRenderer.Want(box.page, revision(box.page), box.crop, fit, fit, null)), previews = soon(box.page)))
+        }
     }
 
     fun setFit(mode: FitMode) {

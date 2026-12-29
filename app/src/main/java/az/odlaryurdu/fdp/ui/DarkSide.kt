@@ -113,7 +113,7 @@ fun SideChange(dark: Boolean, onEnd: () -> Unit) {
     val low = if (dark) GLOW else DAWN
     val high = if (dark) VIOLET else Color.White
     fun here() = FastOutSlowInEasing.transform((time / 600).coerceIn(0f, 1f)) * FastOutSlowInEasing.transform(((LENGTH - time) / 700).coerceIn(0f, 1f))
-    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { ended() } }) {
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { if (time > SURELY_SEEN) ended() } }) {
         Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = here() }) {
             val t = time / 1000
             drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.45f to Color.Black.copy(alpha = 0.75f), 1f to Color.Black))
@@ -156,6 +156,8 @@ fun SideChange(dark: Boolean, onEnd: () -> Unit) {
 
 private class Spark(val x: Float, val start: Float, val speed: Float, val size: Float)
 private const val LENGTH = 4200f
+/** Whoever taps fast taps more than ten times, and that must not end it before it is seen. */
+private const val SURELY_SEEN = 1500f
 
 /** Tells, for fun, whether an AI has made the document. */
 @Composable
