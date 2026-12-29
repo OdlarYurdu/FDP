@@ -105,16 +105,16 @@ jobs:
           - { api: 35, locale: az, name: 35-turning, gpu: swangle_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#turnsPagesLikeABook }
           # The whole app on a small phone, one held sideways, one with very large letters and a tablet.
           - { api: 35, locale: az, name: 35-sizes, gpu: swiftshader_indirect, sizes: true }
-          - { api: 35, locale: az, name: scroll-0, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
-          - { api: 35, locale: az, name: scroll-1, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
-          - { api: 35, locale: az, name: scroll-2, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
-          - { api: 35, locale: az, name: scroll-3, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
-          - { api: 35, locale: az, name: scroll-4, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
-          - { api: 35, locale: az, name: scroll-5, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
-          - { api: 31, locale: en, name: scroll-6, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
-          - { api: 31, locale: en, name: scroll-7, gpu: swiftshader_indirect, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
+          - { api: 35, locale: az, name: before-0, gpu: swiftshader_indirect, ref: 602092af389d530b2ce9c35e23b00316795c905a, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
+          - { api: 35, locale: az, name: before-1, gpu: swiftshader_indirect, ref: 602092af389d530b2ce9c35e23b00316795c905a, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
+          - { api: 35, locale: az, name: before-2, gpu: swiftshader_indirect, ref: 602092af389d530b2ce9c35e23b00316795c905a, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
+          - { api: 35, locale: az, name: before-3, gpu: swiftshader_indirect, ref: 602092af389d530b2ce9c35e23b00316795c905a, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
+          - { api: 35, locale: az, name: before-4, gpu: swiftshader_indirect, ref: 602092af389d530b2ce9c35e23b00316795c905a, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
+          - { api: 35, locale: az, name: before-5, gpu: swiftshader_indirect, ref: 602092af389d530b2ce9c35e23b00316795c905a, only: class=az.odlaryurdu.fdp.ui.UiTest#scrollsWithoutGaps }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
