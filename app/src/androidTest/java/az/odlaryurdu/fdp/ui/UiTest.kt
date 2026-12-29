@@ -87,6 +87,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import javax.xml.parsers.DocumentBuilderFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -1790,22 +1791,30 @@ class UiTest {
         start(Intent(Intent.ACTION_MAIN))
         until("home") { app.screen == Screen.HOME }
         val name = find(By.text("FDP")).visibleCenter
+        // It lasts four seconds. Looking for the words would wait until nothing moves any more, and then they are gone, and a slow
+        // device needs a second for a few pictures. So these are taken from before it begins, and written when it is over.
+        var darkest = 256
+        var best: Bitmap? = null
+        val isOver = AtomicBoolean()
+        val watch = thread {
+            while (!isOver.get()) {
+                val now = instrumentation.uiAutomation.takeScreenshot()?.copy(Bitmap.Config.ARGB_8888, false) ?: continue
+                val c = now.getPixel(now.width / 20, now.height * 3 / 5)
+                val light = maxOf(Color.red(c), Color.green(c), Color.blue(c))
+                // Of those that are equally dark the last one has all the letters.
+                if (light <= darkest + 4) {
+                    darkest = minOf(light, darkest)
+                    best = now
+                }
+                Thread.sleep(100)
+            }
+        }
         repeat(40) { if (!onMain { app.settings.darkSide }) device.click(name.x, name.y) }
         assertTrue(onMain { app.settings.darkSide })
-        // It lasts four seconds. Looking for the words would wait until nothing moves any more, and then they are gone.
-        var darkest = 256
-        val end = SystemClock.uptimeMillis() + 3500
-        while (SystemClock.uptimeMillis() < end) {
-            val now = instrumentation.uiAutomation.takeScreenshot()!!.copy(Bitmap.Config.ARGB_8888, false)
-            val c = now.getPixel(now.width / 20, now.height * 3 / 5)
-            val light = maxOf(Color.red(c), Color.green(c), Color.blue(c))
-            // Of those that are equally dark the last one has all the letters.
-            if (light <= darkest + 4) {
-                darkest = minOf(light, darkest)
-                File(shots, "$language-73-dark-side.png").outputStream().use { now.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
-            Thread.sleep(200)
-        }
+        Thread.sleep(4500)
+        isOver.set(true)
+        watch.join()
+        File(shots, "$language-73-dark-side.png").outputStream().use { best!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
         assertTrue("Nothing gets dark: $darkest", darkest < 160)
         assertTrue(device.wait(Until.gone(By.desc(s(R.string.dark_side))), TIMEOUT))
         open(demoFile("teqdimat.pptx"), "Yoxla.pptx", SLIDES_TYPES.getValue("pptx"))
