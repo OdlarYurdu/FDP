@@ -73,6 +73,8 @@ class PageRenderer(
     /** What the engine is drawing right now. */
     private class Job(val page: Int, val isPreview: Boolean, val detail: Sharp?) {
         @Volatile var aborted = false
+        /** Previews that were not begun yet can wait: something else has come up. */
+        @Volatile var isEnough = false
     }
     private class Sharp(val page: Int, val area: PRect, val scale: Float, val isDetail: Boolean = false, val store: (PageBitmap) -> Unit)
     private class ThumbRequest(val page: Int, val width: Int, val oled: Boolean, val result: CompletableDeferred<ImageBitmap?>)
@@ -114,6 +116,7 @@ class PageRenderer(
 
     fun update(plan: Plan) {
         this.plan = plan
+        running?.isEnough = true
         val wanted = (plan.visible + plan.nearby).mapTo(HashSet()) { it.page }
         val middle = plan.visible.firstOrNull()?.page ?: 0
         // Pages just passed stay for a while, as far as memory allows.
@@ -149,6 +152,7 @@ class PageRenderer(
     private fun isEmpty(page: Int) = base[page]?.takeIf { it.oled == isOled() } == null && lacksPreview(page)
 
     fun refresh() {
+        running?.isEnough = true
         signal.trySend(Unit)
     }
 
@@ -240,7 +244,7 @@ class PageRenderer(
             return true
         }
         p.nearby.firstOrNull()?.let(::baseJob)?.let { return render(it) }
-        p.previews.firstOrNull(::lacksPreview)?.let { return previews(listOf(it)) }
+        p.previews.filter(::lacksPreview).ifEmpty { null }?.let { return previews(it.take(AHEAD)) }
         if (base.values.sumOf { it.bytes } < BASE_BYTES * 3 / 4) p.nearby.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         return false
     }
@@ -255,14 +259,16 @@ class PageRenderer(
         val keys = pages.map { thumbKey(it, oled) }
         val revisions = pages.map(revision)
         val made = working(isPreview = true) { s, job, cookie ->
+            val done = ArrayList<Bitmap?>()
             // While one page is read, the ones before it are drawn already.
-            pages.mapIndexed { i, page ->
-                val size = runCatching { s.pageSize(page) }.getOrNull() ?: return@mapIndexed null
+            for (some in pages.indices.chunked(AT_ONCE)) if (done.isEmpty() || !job.isEnough) some.map { i ->
+                val page = pages[i]
+                val size = runCatching { s.pageSize(page) }.getOrNull() ?: return@map null
                 // Very long pages get a coarser preview.
                 val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
-                if (job.aborted) return@mapIndexed null
-                if (oled) return@mapIndexed CompletableFuture.completedFuture(picture(s, job, page, revisions[i], size, scale, cookie, true))
-                val list = runCatching { sheet(s, job, page, revisions[i], cookie) }.getOrNull()?.list ?: return@mapIndexed null
+                if (job.aborted) return@map null
+                if (oled) return@map CompletableFuture.completedFuture(picture(s, job, page, revisions[i], size, scale, cookie, true))
+                val list = runCatching { sheet(s, job, page, revisions[i], cookie) }.getOrNull()?.list ?: return@map null
                 Engine.beside {
                     runCatching {
                         val bitmap = blank(size, scale, null, false)
@@ -271,10 +277,11 @@ class PageRenderer(
                     }.getOrNull()
                 }
                 // The pages may be forgotten and the cookie is gone after this.
-            }.map { it?.join() }
+            }.mapTo(done) { it?.join() }
+            done
         } ?: return true
-        keys.forEachIndexed { i, key ->
-            val image = made[i]
+        made.forEachIndexed { i, image ->
+            val key = keys[i]
             if (image == null) failed += key else thumbs.put(key, image.asImageBitmap())
         }
         previewCount++
@@ -384,6 +391,8 @@ class PageRenderer(
         private const val FAR = 10
         private const val SOON = 4
         private const val AT_ONCE = 3
+        /** So many previews are made in one go while nothing moves. More would hold up others who need the document. */
+        private const val AHEAD = 6
         /** So many pages on the screen have their letters read ahead. */
         private const val TEXTS = 3
         private const val MAX_PREVIEW_PIXELS = 1_000_000f

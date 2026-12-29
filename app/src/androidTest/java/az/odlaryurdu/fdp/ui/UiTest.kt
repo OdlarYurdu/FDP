@@ -1149,6 +1149,7 @@ class UiTest {
                 Choreographer.getInstance().postFrameCallback(this)
             }
         }
+        val ready = onMain { (0..30).count { model.renderer.cachedThumbnail(it) != null } }
         onMain { Choreographer.getInstance().postFrameCallback(watch) }
         val x = device.displayWidth / 2f
         val h = device.displayHeight
@@ -1158,7 +1159,7 @@ class UiTest {
         repeat(2) { flick(x, h * 0.35f, h * 0.7f) }
         Thread.sleep(2500)
         onMain { Choreographer.getInstance().removeFrameCallback(watch) }
-        val report = "reached page $reached, $frames frames, $steps steps, $empty with empty paper, $blurred with a preview, longest ${longest / 1_000_000} ms"
+        val report = "$ready previews before, reached page $reached, $frames frames, $steps steps, $empty with empty paper, $blurred with a preview, longest ${longest / 1_000_000} ms"
         Log.i("FDP-scroll", report)
         File(shots, "$language-scroll.txt").writeText(report)
         assertTrue(report, reached >= 10)
