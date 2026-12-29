@@ -16,6 +16,11 @@ cp "$dm" "$work/FDP.dm"
 office=application/vnd.openxmlformats-officedocument
 declare -A type=([avionika.pdf]=application/pdf [hesabat.docx]=$office.wordprocessingml.document [teqdimat.pptx]=$office.presentationml.presentation [cedvel.xlsx]=$office.spreadsheetml.sheet)
 declare -A uri
+# Android says that it has started a little before its storage is there.
+for _ in $(seq 60); do
+  ! adb shell 'touch /sdcard/Download/ready && rm /sdcard/Download/ready' > /dev/null 2>&1 || break
+  sleep 1
+done
 for file in "${!type[@]}"; do
   adb push "$samples/$file" /sdcard/Download/ > /dev/null
 done
