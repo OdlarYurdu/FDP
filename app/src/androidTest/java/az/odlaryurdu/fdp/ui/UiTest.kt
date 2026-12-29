@@ -1247,6 +1247,7 @@ class UiTest {
         fun of(kind: AnnotKind) = annotations(1).filter { it.kind == kind }
         device.swipe(left, a.y, right, a.y, 20)
         until("a highlight") { of(AnnotKind.HIGHLIGHT).size == 1 }
+        val marked = of(AnnotKind.HIGHLIGHT).single().rect.width
         press(R.string.tool_underline)
         device.swipe(left, a.y, right, a.y, 20)
         until("a line below") { of(AnnotKind.UNDERLINE).size == 1 }
@@ -1260,7 +1261,7 @@ class UiTest {
         device.swipe(end.x - 60, end.y, end.x + 40, end.y, 30)
         until("a shorter line below") { of(AnnotKind.UNDERLINE).singleOrNull()?.rect?.width?.let { it < full - 5 } == true }
         shot("11-own-eraser")
-        assertEquals(full, of(AnnotKind.HIGHLIGHT).single().rect.width, 2f)
+        assertEquals(marked, of(AnnotKind.HIGHLIGHT).single().rect.width, 0.1f)
         tap(R.string.eraser_stroke)
         val rest = of(AnnotKind.UNDERLINE).single().rect.let { place(1, it.x0 + 8, it.centerY) }
         device.click(rest.x, rest.y)
