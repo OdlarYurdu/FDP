@@ -1123,20 +1123,6 @@ class UiTest {
                 close()
             }
         }
-        val seen = java.util.Collections.synchronizedList(ArrayList<String>())
-        val begin = SystemClock.uptimeMillis()
-        val spy = kotlin.concurrent.thread(name = "spy") {
-            while (!Thread.currentThread().isInterrupted) try {
-                Thread.sleep(10)
-                val now = SystemClock.uptimeMillis() - begin
-                for ((t, stack) in Thread.getAllStackTraces()) if (t.name.startsWith("fdp-") || t.name == "main") {
-                    val own = stack.filter { "odlaryurdu" in it.className || "mupdf" in it.className }.take(5).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName }
-                    seen += "$now ${t.name} ${stack.firstOrNull()?.methodName} | $own"
-                }
-            } catch (_: InterruptedException) {
-                break
-            }
-        }
         open(long, "Uzun.pdf")
         assertEquals(110, onMain { model.pageCount })
         device.waitForIdle(3000)
@@ -1165,15 +1151,11 @@ class UiTest {
         }
         val ready = onMain { (0..30).count { model.renderer.cachedThumbnail(it) != null } }
         onMain { Choreographer.getInstance().postFrameCallback(watch) }
-        seen += "${SystemClock.uptimeMillis() - begin} FLING"
         val x = device.displayWidth / 2f
         val h = device.displayHeight
         repeat(4) { flick(x, h * 0.7f, h * 0.35f) }
         Thread.sleep(2500)
         val reached = onMain { model.currentPage }
-        spy.interrupt()
-        spy.join()
-        File(shots, "$language-spy.txt").writeText(seen.joinToString("\n"))
         repeat(2) { flick(x, h * 0.35f, h * 0.7f) }
         Thread.sleep(2500)
         onMain { Choreographer.getInstance().removeFrameCallback(watch) }

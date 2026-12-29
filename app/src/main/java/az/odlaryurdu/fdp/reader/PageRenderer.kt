@@ -72,21 +72,47 @@ class PageRenderer(
     val detail = mutableStateMapOf<Int, PageBitmap>()
 
     /** What the engine is drawing right now. */
-    private class Job(val page: Int, val isPreview: Boolean, val detail: Sharp?) {
+    private class Job(val page: Int, val isPreview: Boolean = false, val detail: Sharp? = null) {
+        private var cookie: Cookie? = null
         @Volatile var aborted = false
+            private set
+
+        /** Stops it if it has begun. After this nothing of it gets into the memory any more. */
+        @Synchronized fun abort() {
+            aborted = true
+            cookie?.abort()
+        }
+
+        /** Keeps what was made, unless nobody wants it any more. */
+        @Synchronized fun keep(store: () -> Unit) {
+            if (!aborted) store()
+        }
+
+        fun <T> run(block: (Cookie) -> T): T? {
+            val c = synchronized(this) { if (aborted) null else Cookie().also { cookie = it } } ?: return null
+            try {
+                return block(c)
+            } finally {
+                synchronized(this) {
+                    cookie = null
+                    c.destroy()
+                }
+            }
+        }
     }
     private class Sharp(val page: Int, val area: PRect, val scale: Float, val isDetail: Boolean = false, val store: (PageBitmap) -> Unit)
     private class ThumbRequest(val page: Int, val width: Int, val oled: Boolean, val result: CompletableDeferred<ImageBitmap?>)
 
-    /** Also read by the engine thread, which chooses the previews by itself. */
+    /** Also read by the engine thread, which chooses by itself what is most urgent. */
     @Volatile private var plan = Plan()
     private val thumbRequests = ArrayDeque<ThumbRequest>()
     private val thumbs = object : LruCache<Long, ImageBitmap>(THUMB_BYTES) {
         override fun sizeOf(key: Long, value: ImageBitmap) = value.width * value.height * 4
     }
     private val signal = Channel<Unit>(Channel.CONFLATED)
-    private var running: Job? = null
-    private var cookie: Cookie? = null
+    @Volatile private var running: Job? = null
+    /** Goes up when the engine thread shall let others have their turn at once. */
+    @Volatile private var pauses = 0
 
     /** Called for visible pages after they are drawn, for links, form fields and the like. */
     var afterVisible: suspend (page: Int) -> Unit = {}
@@ -130,7 +156,7 @@ class PageRenderer(
             val isVisible = plan.visible.any { it.page == job.page }
             // A sharp page takes many times longer than a preview: at speed it would hold up all that follow.
             val late = plan.visible.any { isEmpty(it.page) } || !plan.settled && plan.previews.take(SOON).any(::isEmpty)
-            if (!isVisible && job.page !in wanted || late && !(isVisible && plan.settled) || job.detail?.let(::isOutdated) == true) abort()
+            if (!isVisible && job.page !in wanted || late && !(isVisible && plan.settled) || job.detail?.let(::isOutdated) == true) job.abort()
         }
         signal.trySend(Unit)
     }
@@ -158,9 +184,8 @@ class PageRenderer(
     fun makeWay() = abort()
 
     private fun abort() {
-        // After this nothing that belongs to it gets into the memory any more.
-        running?.let { synchronized(it) { it.aborted = true } }
-        cookie?.abort()
+        pauses++
+        running?.abort()
     }
 
     fun clear() {
@@ -212,13 +237,10 @@ class PageRenderer(
     private suspend fun step(): Boolean {
         if (session() == null) return false
         val p = plan
-        // The first page of all is drawn as it stays: a preview would only come between while the screen is still being put up.
-        if (!begun) {
-            begun = true
-            p.visible.firstOrNull()?.takeIf { p.settled && isEmpty(it.page) }?.let(::baseJob)?.let { return render(it) }
+        if (isUrgent()) {
+            doUrgent()
+            return true
         }
-        if (empties().isNotEmpty()) return previews(ROUNDS, next = ::empties)
-        p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         // Sharp parts and pages further on can take seconds, and a finger may already rest on a word.
         if (p.settled) p.visible.take(TEXTS).firstOrNull { lacksText(it.page) }?.let {
             readText(it.page)
@@ -234,20 +256,22 @@ class PageRenderer(
         // The latest request is the one the user is looking at.
         thumbRequests.removeLastOrNull()?.let { r ->
             try {
-                if (thumbs[thumbKey(r.page, r.oled)] == null) previews(1, r.width, r.oled) { listOf(r.page) }
+                if (thumbs[thumbKey(r.page, r.oled)] == null) working(Job(-1, isPreview = true)) { s, job, cookie -> previews(s, job, cookie, listOf(r.page), r.width, r.oled) }
             } finally {
                 r.result.complete(thumbs[thumbKey(r.page, r.oled)])
             }
             return true
         }
         p.nearby.firstOrNull()?.let(::baseJob)?.let { return render(it) }
-        // No more than a few, because others may need the document.
-        if (p.previews.any(::lacksPreview)) return previews(2) { if (plan === p) p.previews.filter(::lacksPreview).take(AT_ONCE) else emptyList() }
+        p.previews.filter(::lacksPreview).take(AT_ONCE).ifEmpty { null }?.let { pages ->
+            working(Job(-1, isPreview = true)) { s, job, cookie -> previews(s, job, cookie, pages) }
+            return true
+        }
         if (base.values.sumOf { it.bytes } < BASE_BYTES * 3 / 4) p.nearby.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         return false
     }
 
-    private var begun = false
+    @Volatile private var begun = false
     private val infoRevision = HashMap<Int, Int>()
     /** Pages without a preview although it was tried: they must not be tried for ever. */
     private val failed: MutableSet<Long> = ConcurrentHashMap.newKeySet()
@@ -262,26 +286,44 @@ class PageRenderer(
         return p.visible.map { it.page }.filter(::isEmpty).ifEmpty { p.previews.take(far).filter(::isEmpty) }.take(AT_ONCE)
     }
 
+    /** The first page of all is drawn as it stays: a preview would only come between while the screen is still being put up. */
+    private fun firstOfAll(p: Plan) = p.visible.firstOrNull()?.takeIf { !begun && p.settled && isEmpty(it.page) }?.let(::baseJob)
+
+    private fun isUrgent() = empties().isNotEmpty() || plan.visible.any { baseJob(it) != null }
+
     /**
-     * Makes previews of the pages that [next] names, until there are none or that was done so many [rounds].
-     * The engine thread goes on by itself: every return to the main thread would have to wait for a frame that is being drawn,
-     * and there are the longest ones just when a document has been opened.
+     * Draws the visible pages and the next previews. The engine thread goes on by itself with these: every return to the main
+     * thread would have to wait for a frame that is being drawn, and there are the longest ones just when a document has been opened.
      */
-    private suspend fun previews(rounds: Int, width: Int = PREVIEW_WIDTH, oled: Boolean = isOled(), next: () -> List<Int>): Boolean {
-        working(isPreview = true) { s, job, cookie ->
-            for (round in 1..rounds) {
-                val pages = next()
-                if (pages.isEmpty() || job.aborted) break
-                val keys = pages.map { thumbKey(it, oled) }
-                // While one page is read, the ones before it are drawn already.
-                val made = pages.map { page -> preview(s, job, page, width, oled, cookie) }.map { it?.join() }
-                synchronized(job) {
-                    if (!job.aborted) keys.forEachIndexed { i, key -> made[i]?.let { thumbs.put(key, it.asImageBitmap()) } ?: failed.add(key) }
+    private suspend fun doUrgent() {
+        val before = pauses
+        withContext(Engine.dispatcher) {
+            for (round in 1..ROUNDS) {
+                val s = session() ?: break
+                if (pauses != before) break
+                val p = plan
+                val first = firstOfAll(p)
+                begun = true
+                val pages = if (first == null) empties() else emptyList()
+                val sharp = first ?: if (pages.isEmpty()) p.visible.firstNotNullOfOrNull(::baseJob) ?: break else null
+                val job = Job(sharp?.page ?: -1, isPreview = sharp == null)
+                running = job
+                try {
+                    // Whoever changed the plan just before that did not know of this job.
+                    if (plan === p && pauses == before) job.run { if (sharp == null) previews(s, job, it, pages) else draw(s, job, it, sharp) }
+                } finally {
+                    running = null
                 }
-                previewCount++
             }
         }
-        return true
+    }
+
+    private fun previews(s: PdfSession, job: Job, cookie: Cookie, pages: List<Int>, width: Int = PREVIEW_WIDTH, oled: Boolean = isOled()) {
+        val keys = pages.map { thumbKey(it, oled) }
+        // While one page is read, the ones before it are drawn already.
+        val made = pages.map { preview(s, job, it, width, oled, cookie) }.map { it?.join() }
+        job.keep { keys.forEachIndexed { i, key -> made[i]?.let { thumbs.put(key, it.asImageBitmap()) } ?: failed.add(key) } }
+        previewCount++
     }
 
     /** The page may be forgotten and the [cookie] is gone after the engine's turn, so the result has to be waited for. */
@@ -327,11 +369,15 @@ class PageRenderer(
     private fun PRect.covers(o: PRect) = x0 <= o.x0 + 0.5f && y0 <= o.y0 + 0.5f && x1 >= o.x1 - 0.5f && y1 >= o.y1 - 0.5f
 
     private suspend fun render(want: Sharp): Boolean {
+        working(Job(want.page, detail = want.takeIf { it.isDetail })) { s, job, cookie -> draw(s, job, cookie, want) }
+        return true
+    }
+
+    private fun draw(s: PdfSession, job: Job, cookie: Cookie, want: Sharp) {
         val rev = revision(want.page)
         val oled = isOled()
-        val bitmap = working(want.page, detail = want.takeIf { it.isDetail }) { s, job, cookie -> picture(s, job, want.page, rev, want.area, want.scale, cookie, oled) }
-        if (bitmap != null) want.store(PageBitmap(want.page, rev, oled, want.area, want.scale, bitmap.asImageBitmap()))
-        return true
+        val bitmap = picture(s, job, want.page, rev, want.area, want.scale, cookie, oled) ?: return
+        job.keep { want.store(PageBitmap(want.page, rev, oled, want.area, want.scale, bitmap.asImageBitmap())) }
     }
 
     /** A page as it was read, for drawing it larger or another part of it. */
@@ -360,20 +406,14 @@ class PageRenderer(
         }
     }
 
-    /** Draws on the engine thread. Null when it was aborted meanwhile or the document is gone. */
-    private suspend fun <T : Any> working(page: Int = -1, isPreview: Boolean = false, detail: Sharp? = null, block: (PdfSession, Job, Cookie) -> T?): T? {
-        val job = Job(page, isPreview, detail)
-        val c = Cookie()
-        cookie = c
+    /** Does one [job] on the engine thread, unless it is aborted before or the document is gone. */
+    private suspend fun working(job: Job, block: (PdfSession, Job, Cookie) -> Unit) {
         running = job
-        val result = try {
-            withContext(Engine.dispatcher) { session()?.let { s -> block(s, job, c) } }
+        try {
+            withContext(Engine.dispatcher) { session()?.let { s -> job.run { block(s, job, it) } } }
         } finally {
-            cookie = null
             running = null
-            c.destroy()
         }
-        return result.takeIf { !job.aborted }
     }
 
     /** Hands the picture to the GPU here and not while the next frame is being drawn. */
@@ -405,7 +445,7 @@ class PageRenderer(
         private const val FAR = 10
         private const val SOON = 4
         private const val AT_ONCE = 3
-        /** So often in a row, before others who need the document get their turn. */
+        /** So many urgent jobs in a row, before others who need the document get their turn. */
         private const val ROUNDS = 4
         /** So many pages on the screen have their letters read ahead. */
         private const val TEXTS = 3
