@@ -222,6 +222,8 @@ class PageRenderer(
         p.visible.map { it.page }.filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
         p.previews.take(if (p.settled) 2 else FAR).filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
         p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
+        // A fling can come at any moment, and on a slow phone it is faster than all that follows here.
+        p.previews.take(FAR).filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AHEAD)) }
         // Sharp parts and pages further on can take seconds, and a finger may already rest on a word.
         if (p.settled) p.visible.take(TEXTS).firstOrNull { lacksText(it.page) }?.let {
             readText(it.page)
@@ -387,7 +389,7 @@ class PageRenderer(
         /** Parts with fewer rows than this are not worth another thread. */
         private const val LEAST_PART = 200
         private const val PREVIEW_WIDTH = 320
-        /** So many pages ahead must have a preview before anything else is drawn during a movement. */
+        /** So many pages ahead must have a preview before anything else is drawn during a movement, and right after the visible pages otherwise. */
         private const val FAR = 10
         private const val SOON = 4
         private const val AT_ONCE = 3
