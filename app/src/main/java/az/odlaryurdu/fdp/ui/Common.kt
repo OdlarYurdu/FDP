@@ -74,6 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,9 +130,12 @@ fun ColorRow(selected: Int?, onSelect: (Int?) -> Unit, modifier: Modifier = Modi
     val other = remember { selected?.or(0xFF shl 24)?.takeIf { s -> PALETTE.none { (it.first xor s) and 0xFFFFFF == 0 } } }
     val scroll = rememberScrollState()
     val step = with(LocalDensity.current) { 46.dp.roundToPx() }
-    LaunchedEffect(Unit) {
+    // Another tool brings its own colour, which may be further along the row than one sees.
+    LaunchedEffect(selected) {
+        withFrameNanos { }
         val at = PALETTE.indexOfFirst { (argb, _) -> selected != null && (argb xor selected) and 0xFFFFFF == 0 }
-        if (at > 3) scroll.scrollTo((at - 2) * step)
+        val start = (at + (if (other != null) 1 else 0) + if (allowNone) 1 else 0) * step
+        if (at >= 0 && start !in scroll.value..scroll.value + scroll.viewportSize - step) scroll.animateScrollTo((start - 2 * step).coerceAtLeast(0))
     }
     Row(modifier.horizontalScroll(scroll), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         if (other != null) Dot(Color(other), stringResource(R.string.color_current), (selected ?: 0) and 0xFFFFFF == other and 0xFFFFFF) { onSelect(other) }
