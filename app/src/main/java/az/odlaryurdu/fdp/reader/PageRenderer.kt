@@ -23,6 +23,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -73,13 +74,12 @@ class PageRenderer(
     /** What the engine is drawing right now. */
     private class Job(val page: Int, val isPreview: Boolean, val detail: Sharp?) {
         @Volatile var aborted = false
-        /** Previews that were not begun yet can wait: something else has come up. */
-        @Volatile var isEnough = false
     }
     private class Sharp(val page: Int, val area: PRect, val scale: Float, val isDetail: Boolean = false, val store: (PageBitmap) -> Unit)
     private class ThumbRequest(val page: Int, val width: Int, val oled: Boolean, val result: CompletableDeferred<ImageBitmap?>)
 
-    private var plan = Plan()
+    /** Also read by the engine thread, which chooses the previews by itself. */
+    @Volatile private var plan = Plan()
     private val thumbRequests = ArrayDeque<ThumbRequest>()
     private val thumbs = object : LruCache<Long, ImageBitmap>(THUMB_BYTES) {
         override fun sizeOf(key: Long, value: ImageBitmap) = value.width * value.height * 4
@@ -116,7 +116,6 @@ class PageRenderer(
 
     fun update(plan: Plan) {
         this.plan = plan
-        running?.isEnough = true
         val wanted = (plan.visible + plan.nearby).mapTo(HashSet()) { it.page }
         val middle = plan.visible.firstOrNull()?.page ?: 0
         // Pages just passed stay for a while, as far as memory allows.
@@ -152,7 +151,6 @@ class PageRenderer(
     private fun isEmpty(page: Int) = base[page]?.takeIf { it.oled == isOled() } == null && lacksPreview(page)
 
     fun refresh() {
-        running?.isEnough = true
         signal.trySend(Unit)
     }
 
@@ -160,7 +158,8 @@ class PageRenderer(
     fun makeWay() = abort()
 
     private fun abort() {
-        running?.aborted = true
+        // After this nothing that belongs to it gets into the memory any more.
+        running?.let { synchronized(it) { it.aborted = true } }
         cookie?.abort()
     }
 
@@ -218,12 +217,8 @@ class PageRenderer(
             begun = true
             p.visible.firstOrNull()?.takeIf { p.settled && isEmpty(it.page) }?.let(::baseJob)?.let { return render(it) }
         }
-        // Nothing on screen may be empty, now or a moment later. A document that opens shows its first page before it looks ahead.
-        p.visible.map { it.page }.filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
-        p.previews.take(if (p.settled) 2 else FAR).filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AT_ONCE)) }
+        if (empties().isNotEmpty()) return previews(ROUNDS, next = ::empties)
         p.visible.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
-        // A fling can come at any moment, and on a slow phone it is faster than all that follows here.
-        p.previews.take(FAR).filter(::isEmpty).ifEmpty { null }?.let { return previews(it.take(AHEAD)) }
         // Sharp parts and pages further on can take seconds, and a finger may already rest on a word.
         if (p.settled) p.visible.take(TEXTS).firstOrNull { lacksText(it.page) }?.let {
             readText(it.page)
@@ -239,14 +234,15 @@ class PageRenderer(
         // The latest request is the one the user is looking at.
         thumbRequests.removeLastOrNull()?.let { r ->
             try {
-                if (thumbs[thumbKey(r.page, r.oled)] == null) previews(listOf(r.page), r.width, r.oled)
+                if (thumbs[thumbKey(r.page, r.oled)] == null) previews(1, r.width, r.oled) { listOf(r.page) }
             } finally {
                 r.result.complete(thumbs[thumbKey(r.page, r.oled)])
             }
             return true
         }
         p.nearby.firstOrNull()?.let(::baseJob)?.let { return render(it) }
-        p.previews.filter(::lacksPreview).ifEmpty { null }?.let { return previews(it.take(AHEAD)) }
+        // No more than a few, because others may need the document.
+        if (p.previews.any(::lacksPreview)) return previews(2) { if (plan === p) p.previews.filter(::lacksPreview).take(AT_ONCE) else emptyList() }
         if (base.values.sumOf { it.bytes } < BASE_BYTES * 3 / 4) p.nearby.firstNotNullOfOrNull(::baseJob)?.let { return render(it) }
         return false
     }
@@ -254,40 +250,56 @@ class PageRenderer(
     private var begun = false
     private val infoRevision = HashMap<Int, Int>()
     /** Pages without a preview although it was tried: they must not be tried for ever. */
-    private val failed = HashSet<Long>()
+    private val failed: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
-    /** Several in one go: every return to the main thread may have to wait for a frame that is being drawn. */
-    private suspend fun previews(pages: List<Int>, width: Int = PREVIEW_WIDTH, oled: Boolean = isOled()): Boolean {
-        val keys = pages.map { thumbKey(it, oled) }
-        val revisions = pages.map(revision)
-        val made = working(isPreview = true) { s, job, cookie ->
-            val done = ArrayList<Bitmap?>()
-            // While one page is read, the ones before it are drawn already.
-            for (some in pages.indices.chunked(AT_ONCE)) if (done.isEmpty() || !job.isEnough) some.map { i ->
-                val page = pages[i]
-                val size = runCatching { s.pageSize(page) }.getOrNull() ?: return@map null
-                // Very long pages get a coarser preview.
-                val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
-                if (job.aborted) return@map null
-                if (oled) return@map CompletableFuture.completedFuture(picture(s, job, page, revisions[i], size, scale, cookie, true))
-                val list = runCatching { sheet(s, job, page, revisions[i], cookie) }.getOrNull()?.list ?: return@map null
-                Engine.beside {
-                    runCatching {
-                        val bitmap = blank(size, scale, null, false)
-                        paint(bitmap, size, scale) { list.run(it, Matrix(scale, scale), cookie) }
-                        if (job.aborted) null else runCatching { bitmap.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: bitmap
-                    }.getOrNull()
+    /**
+     * What needs a preview before anything else. Nothing on screen may be empty, now or a moment later: a fling can come at any
+     * time, and on a slow phone it is faster than all the other work. Only the visible pages themselves go before those further on.
+     */
+    private fun empties(): List<Int> {
+        val p = plan
+        val far = if (p.settled && p.visible.any { baseJob(it) != null }) 2 else FAR
+        return p.visible.map { it.page }.filter(::isEmpty).ifEmpty { p.previews.take(far).filter(::isEmpty) }.take(AT_ONCE)
+    }
+
+    /**
+     * Makes previews of the pages that [next] names, until there are none or that was done so many [rounds].
+     * The engine thread goes on by itself: every return to the main thread would have to wait for a frame that is being drawn,
+     * and there are the longest ones just when a document has been opened.
+     */
+    private suspend fun previews(rounds: Int, width: Int = PREVIEW_WIDTH, oled: Boolean = isOled(), next: () -> List<Int>): Boolean {
+        working(isPreview = true) { s, job, cookie ->
+            for (round in 1..rounds) {
+                val pages = next()
+                if (pages.isEmpty() || job.aborted) break
+                val keys = pages.map { thumbKey(it, oled) }
+                // While one page is read, the ones before it are drawn already.
+                val made = pages.map { page -> preview(s, job, page, width, oled, cookie) }.map { it?.join() }
+                synchronized(job) {
+                    if (!job.aborted) keys.forEachIndexed { i, key -> made[i]?.let { thumbs.put(key, it.asImageBitmap()) } ?: failed.add(key) }
                 }
-                // The pages may be forgotten and the cookie is gone after this.
-            }.mapTo(done) { it?.join() }
-            done
-        } ?: return true
-        made.forEachIndexed { i, image ->
-            val key = keys[i]
-            if (image == null) failed += key else thumbs.put(key, image.asImageBitmap())
+                previewCount++
+            }
         }
-        previewCount++
         return true
+    }
+
+    /** The page may be forgotten and the [cookie] is gone after the engine's turn, so the result has to be waited for. */
+    private fun preview(s: PdfSession, job: Job, page: Int, width: Int, oled: Boolean, cookie: Cookie): CompletableFuture<Bitmap?>? {
+        val revision = revision(page)
+        val size = runCatching { s.pageSize(page) }.getOrNull() ?: return null
+        // Very long pages get a coarser preview.
+        val scale = min(maxOf(width, PREVIEW_WIDTH) / size.width, sqrt(MAX_PREVIEW_PIXELS / (size.width * size.height)))
+        if (job.aborted) return null
+        if (oled) return CompletableFuture.completedFuture(picture(s, job, page, revision, size, scale, cookie, true))
+        val list = runCatching { sheet(s, job, page, revision, cookie) }.getOrNull()?.list ?: return null
+        return Engine.beside {
+            runCatching {
+                val bitmap = blank(size, scale, null, false)
+                paint(bitmap, size, scale) { list.run(it, Matrix(scale, scale), cookie) }
+                if (job.aborted) null else runCatching { bitmap.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: bitmap
+            }.getOrNull()
+        }
     }
 
     private fun baseJob(w: Want): Sharp? {
@@ -393,8 +405,8 @@ class PageRenderer(
         private const val FAR = 10
         private const val SOON = 4
         private const val AT_ONCE = 3
-        /** So many previews are made in one go while nothing moves. More would hold up others who need the document. */
-        private const val AHEAD = 6
+        /** So often in a row, before others who need the document get their turn. */
+        private const val ROUNDS = 4
         /** So many pages on the screen have their letters read ahead. */
         private const val TEXTS = 3
         private const val MAX_PREVIEW_PIXELS = 1_000_000f
