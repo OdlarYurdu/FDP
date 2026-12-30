@@ -33,7 +33,7 @@ class Copies(private val doc: ReaderModel) {
         val new = ArrayList<File>()
         var done = false
         try {
-            doc.copyTo(whole)
+            doc.saving.copyTo(whole)
             made = work(whole) { new += it }?.also { m ->
                 m.files.asReversed().forEach { doc.library.update(it.toUri().toString(), it.name) }
                 done = true
@@ -87,7 +87,7 @@ class Copies(private val doc: ReaderModel) {
             if (doc.engine { saver.keepsHistory } == true) {
                 doc.engine { saver.extract(which, file) }
             } else {
-                doc.copyTo(whole)
+                doc.saving.copyTo(whole)
                 withContext(Engine.dispatcher) { PdfSession.open(whole, doc.password, doc.fonts).use { it.saver.extract(which, file) } }
             }
             withContext(Dispatchers.IO) { doc.files.write(file, to) }

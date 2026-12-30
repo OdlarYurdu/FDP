@@ -222,9 +222,9 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.onFailure { model.say(R.string.msg_no_app) }
         }
     }
-    LaunchedEffect(model.outgoing) {
-        val out = model.outgoing ?: return@LaunchedEffect
-        model.outgoing = null
+    LaunchedEffect(model.saving.outgoing) {
+        val out = model.saving.outgoing ?: return@LaunchedEffect
+        model.saving.outgoing = null
         share(context, app.files.shareUri(out.file), fileType(out.file.name))
     }
     model.busy?.let { b ->
@@ -265,8 +265,8 @@ private fun TableBar(model: ReaderModel, table: TableModel, low: Boolean, onBack
                 item(R.string.table_go, Icons.Rounded.MyLocation, sheet?.isChart == false, onGo)
                 item(R.string.table_fit_screen, Icons.Rounded.FitScreen, sheet?.isChart == false) { table.view?.fitScreen() }
                 HorizontalDivider()
-                item(R.string.share, Icons.Rounded.Share) { model.send(print = false) }
-                item(R.string.print, Icons.Rounded.Print) { model.showPages { model.send(print = true) } }
+                item(R.string.share, Icons.Rounded.Share) { model.saving.send(print = false) }
+                item(R.string.print, Icons.Rounded.Print) { model.showPages { model.saving.send(print = true) } }
                 if (model.settings.darkSide) item(R.string.ai_check, Icons.Rounded.AutoAwesome) { checking = true }
             }
         }

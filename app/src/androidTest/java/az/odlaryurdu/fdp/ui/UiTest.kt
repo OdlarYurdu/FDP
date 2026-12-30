@@ -1057,7 +1057,7 @@ class UiTest {
         shot("04-old-word")
         assertTrue(onMain { model.title.startsWith("Köhnə") && model.title.endsWith(".doc") && model.pageCount > 1 })
         assertTrue("Uçuş idarəetmə sistemləri" in runBlocking { model.plainText(0) })
-        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        val shared = runBlocking(Dispatchers.Main) { model.saving.sharedCopy() }!!
         assertTrue(shared.name.endsWith(".doc") && shared.readBytes().contentEquals(old.readBytes()))
         tap(R.string.bar_edit_text)
         until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
@@ -1349,7 +1349,7 @@ class UiTest {
         val whole = onMain { model.pageCount }
         onMain { model.pages.delete(listOf(0)) }
         until("page gone") { model.pageCount == whole - 1 }
-        onMain { model.save() }
+        onMain { model.saving.save() }
         until("saved", SLOW) { !model.isDirty && model.busy == null }
         val count = onMain { model.pageCount }
         val before = onMain { app.library.entries.size }
@@ -1970,8 +1970,8 @@ class UiTest {
         find(By.text(s(R.string.edit_in_place)))
         find(By.text(s(R.string.edit_slides)))
         device.pressBack()
-        onMain { assertFalse(model.canSaveInPlace()) }
-        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        onMain { assertFalse(model.saving.canSaveInPlace()) }
+        val shared = runBlocking(Dispatchers.Main) { model.saving.sharedCopy() }!!
         assertEquals("Dərs 1 – Akvakultura.pptx", shared.name)
         assertTrue(shared.readBytes().contentEquals(demoFile("teqdimat.pptx").readBytes()))
     }
@@ -1986,13 +1986,13 @@ class UiTest {
         assertTrue(onMain { model.title.startsWith("Qeyd") && model.title.endsWith(".md") && model.isText && model.pageCount == 1 })
         val text = runBlocking { model.plainText(0) }
         assertTrue(text, "Xəzər dənizi" in text && "nərə" in text && "**" !in text && "|" !in text)
-        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        val shared = runBlocking(Dispatchers.Main) { model.saving.sharedCopy() }!!
         assertTrue(shared.name.endsWith(".md") && shared.readText() == md.readText())
         // What is changed is the PDF, and it says so.
         note("Yoxla")
         until("marked") { model.isDirty }
-        assertTrue(runBlocking(Dispatchers.Main) { model.sharedCopy() }!!.name.endsWith(".pdf"))
-        assertFalse(onMain { model.canSaveInPlace() })
+        assertTrue(runBlocking(Dispatchers.Main) { model.saving.sharedCopy() }!!.name.endsWith(".pdf"))
+        assertFalse(onMain { model.saving.canSaveInPlace() })
 
         val long = (1..400).joinToString("\n") { "Sətir $it: çay axır, göl durur." }
         open(written("uzun.txt", long), "Uzun.txt", "text/plain")
@@ -2141,7 +2141,7 @@ class UiTest {
         openTable(old, "Köhnə.xls", OldBook.TYPE)
         shot("54-old")
         assertTrue(onMain { model.title.startsWith("Köhnə") && model.title.endsWith(".xls") && grid.sheet.drawings.size == 4 })
-        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        val shared = runBlocking(Dispatchers.Main) { model.saving.sharedCopy() }!!
         assertTrue(shared.name.endsWith(".xls") && shared.readBytes().contentEquals(old.readBytes()))
         open { it.chart?.label == "Gəlir, ₼" }
         shot("54-old-chart")
@@ -2231,7 +2231,7 @@ class UiTest {
         shot("52-dark")
         onMain { app.settings.theme = ThemeMode.SYSTEM }
 
-        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        val shared = runBlocking(Dispatchers.Main) { model.saving.sharedCopy() }!!
         assertTrue(shared.name.endsWith(".xlsx") && shared.readBytes().contentEquals(file.readBytes()))
 
         // As pages it can do all that a PDF can.
@@ -2279,7 +2279,7 @@ class UiTest {
         shot("46-old-slides")
         assertTrue(onMain { model.title.startsWith("Köhnə") && model.title.endsWith(".ppt") && model.pageCount == 6 })
         assertTrue("Akvakultura və su bioresursları" in runBlocking { model.plainText(0) })
-        val shared = runBlocking(Dispatchers.Main) { model.sharedCopy() }!!
+        val shared = runBlocking(Dispatchers.Main) { model.saving.sharedCopy() }!!
         assertTrue(shared.name.endsWith(".ppt") && shared.readBytes().contentEquals(old.readBytes()))
         goTo(2)
         shot("46-old-slides-forms")

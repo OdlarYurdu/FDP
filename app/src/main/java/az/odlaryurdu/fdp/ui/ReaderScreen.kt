@@ -238,7 +238,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val tabs = if (several) TABS_HEIGHT else 0.dp
 
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
-        if (to != null) model.save(to, model.saveAsProtection, model.afterSaveAs)
+        if (to != null) model.saving.save(to, model.saveAsProtection, model.afterSaveAs)
         model.afterSaveAs = {}
         model.saveAsProtection = Encryption.Keep
     }
@@ -270,7 +270,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     }
 
     fun save(then: () -> Unit = {}) {
-        if (model.canSaveInPlace()) model.save(then = then) else {
+        if (model.saving.canSaveInPlace()) model.saving.save(then = then) else {
             model.afterSaveAs = then
             saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
         }
@@ -371,8 +371,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                             onMenu = { action ->
                                 when (action) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
-                                    FileAction.SHARE -> model.send(print = false)
-                                    FileAction.PRINT -> model.send(print = true)
+                                    FileAction.SHARE -> model.saving.send(print = false)
+                                    FileAction.PRINT -> model.saving.send(print = true)
                                     FileAction.WORD -> model.copies.toWord { model.wordFile = it; wordOut.launch(model.title.substringBeforeLast('.') + ".docx") }
                                     FileAction.TEXT -> textOut.launch(model.title.substringBeforeLast('.') + ".txt")
                                     FileAction.IMAGE -> imageOut.launch("${model.title.substringBeforeLast('.')}-${model.currentPage + 1}.png")
@@ -465,7 +465,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         Overlay.INFO -> InfoSheet(model, close)
         Overlay.AI -> AiCheckSheet(model, close)
         Overlay.PASSWORD -> PasswordDialog(model, close) { protection ->
-            if (model.canSaveInPlace()) model.save(encryption = protection) else {
+            if (model.saving.canSaveInPlace()) model.saving.save(encryption = protection) else {
                 // The protected file has to go somewhere else.
                 model.saveAsProtection = protection
                 saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
@@ -524,9 +524,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.onFailure { model.say(R.string.msg_no_app) }
         }
     }
-    LaunchedEffect(model.outgoing) {
-        val out = model.outgoing ?: return@LaunchedEffect
-        model.outgoing = null
+    LaunchedEffect(model.saving.outgoing) {
+        val out = model.saving.outgoing ?: return@LaunchedEffect
+        model.saving.outgoing = null
         if (out.print) printPdf(context, model.title, out.file, model.pageCount) else share(context, app.files.shareUri(out.file), fileType(out.file.name))
     }
     model.busy?.let { b ->

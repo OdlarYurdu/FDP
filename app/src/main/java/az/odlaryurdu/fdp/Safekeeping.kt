@@ -34,7 +34,7 @@ class Safekeeping(private val app: AppModel, private val recovery: Recovery) {
             while (true) {
                 delay(5000)
                 if (doc !in app.readers) break
-                if (doc.wantsKeeping()) withContext(NonCancellable) { storeReader(doc) }
+                if (doc.saving.wantsKeeping()) withContext(NonCancellable) { storeReader(doc) }
             }
         }
     }
@@ -83,7 +83,7 @@ class Safekeeping(private val app: AppModel, private val recovery: Recovery) {
         store(
             slot,
             { if (asPdf) slot.describe("", doc.title.substringBeforeLast('.') + ".pdf") else slot.describe(doc.uri.toString(), doc.title, bookmarks = doc.bookmarks.moved) },
-            doc::snapshot,
+            doc.saving::snapshot,
         ) { doc in app.readers && doc.isDirty }
     }
 

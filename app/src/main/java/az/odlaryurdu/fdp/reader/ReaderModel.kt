@@ -3,7 +3,6 @@ package az.odlaryurdu.fdp.reader
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -45,7 +44,6 @@ import az.odlaryurdu.fdp.table.Book
 import az.odlaryurdu.fdp.table.TableModel
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.ui.GridFonts
-import az.odlaryurdu.fdp.word.OLD_SLIDES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +74,7 @@ class PageInfo(val links: List<PageLink>, val fields: List<FormField>)
 class ReaderModel(
     uri: Uri,
     title: String,
-    private var workFile: File,
+    internal var workFile: File,
     word: File?,
     private val fromSlides: Boolean,
     /** True for documents that exist only here so far, such as a restored one. */
@@ -90,7 +88,7 @@ class ReaderModel(
     internal val fonts: BundledFonts,
     private val messages: Channel<Message>,
     source: TableSource? = null,
-    private val onSaved: () -> Unit,
+    internal val onSaved: () -> Unit,
 ) {
     /** @property makePages writes the PDF that shows [book] */
     class TableSource(val book: Book, val fonts: GridFonts, val density: Float, val makePages: suspend (File) -> Unit)
@@ -136,6 +134,7 @@ class ReaderModel(
     val aloud = ReadAloud(this)
     val pages = Pages(this)
     val copies = Copies(this)
+    val saving = Saving(this)
     val bookmarks = Bookmarks(this, library, movedBookmarks)
 
     // ---- Document facts -----------------------------------------------------------------------
@@ -419,7 +418,7 @@ class ReaderModel(
         return found
     }
 
-    private fun storeThumbnail() = scope.launch {
+    internal fun storeThumbnail() = scope.launch {
         if (isTable) return@launch
         if (isEncrypted) {
             // The list of recent files must not show what the password hides.
@@ -744,18 +743,12 @@ class ReaderModel(
     /** What tells the pages apart wherever they go; empty until [readKeys] has been called. */
     var pageKeys by mutableStateOf<List<Int>>(emptyList())
         private set
+
     /** Needed before pages move for the first time; until then it can wait, as every page has to be looked up. */
     suspend fun readKeys() {
         if (pageKeys.isNotEmpty()) return
         val keys = engine { pageKeys() }.orEmpty()
         if (pageKeys.isEmpty()) pageKeys = keys
-    }
-
-    /** The document as it is now in a file of its own, which others can work on. */
-    internal suspend fun copyTo(file: File) {
-        writing.showWritten()
-        // Saving leaves the file that was opened as it is, so that alone does not tell what the document is like now.
-        if (engine { isDirty || position > 0 } == true) writeTo(file) else withContext(Engine.dispatcher) { workFile.copyTo(file, overwrite = true) }
     }
 
     // ---- Long tasks ---------------------------------------------------------------------------
@@ -780,17 +773,14 @@ class ReaderModel(
         if (cancellable && job.isActive) busy = Busy(label, if (measured) 0f else null, job::cancel)
     }
 
-    // ---- Saving -------------------------------------------------------------------------------
-
-    /** A PDF is never written over the Word document it was made from. */
-    fun canSaveInPlace() = isPdf && word == null && files.canWrite(uri)
+    // ---- The file -----------------------------------------------------------------------------
 
     /**
      * Writes the document as it is now, with unsaved changes, to a private file. When the engine cannot go on with
      * the old document after that, it goes on with the file just written, before anything else can be changed.
      * @return the state of the document that the file has
      */
-    private suspend fun writeTo(file: File, quick: Boolean = false): Long {
+    internal suspend fun writeTo(file: File, quick: Boolean = false): Long {
         if (!isPdf) {
             withContext(Dispatchers.IO) { workFile.copyTo(file, overwrite = true) }
             return 0
@@ -830,47 +820,23 @@ class ReaderModel(
         workFile = next
     }
 
-    /** Like [writeTo], but with another protection. The open document keeps the one it has. */
-    private suspend fun writeProtected(file: File, encryption: Encryption) {
-        val plain = files.newWorkFile(title)
-        try {
-            writeTo(plain)
-            withContext(Engine.dispatcher) { PdfSession.open(plain, password, fonts).use { it.saver.save(file, encryption) } }
-        } finally {
-            plain.delete()
-        }
+    /** Goes on with [file], which has another [password] and has been written to [to]. */
+    internal suspend fun goOnWith(file: File, password: String?, to: Uri) {
+        withContext(Engine.dispatcher) { goOnWith(file, password) }
+        this.password = password
+        unsavedBase = false
+        moveTo(to)
+        // They were known by numbers that the pages of the new file no longer have.
+        bookmarks.forgetDeleted()
+        loaded(viewport.position())
     }
 
-    fun save(to: Uri = uri, encryption: Encryption = Encryption.Keep, then: () -> Unit = {}) = longTask(R.string.busy_saving) {
-        marks.finishPolygon()
-        writing.showWritten()
-        val file = files.newWorkFile(title)
-        try {
-            val state = if (encryption == Encryption.Keep) writeTo(file) else 0L.also { writeProtected(file, encryption) }
-            withContext(Dispatchers.IO) { files.write(file, to) }
-            if (encryption != Encryption.Keep) {
-                // The open document still has the old protection: go on with the new file.
-                val new = (encryption as? Encryption.Password)?.value
-                withContext(Engine.dispatcher) { goOnWith(file, new) }
-                password = new
-                unsavedBase = false
-                moveTo(to)
-                // They were known by numbers that the pages of the new file no longer have.
-                bookmarks.forgetDeleted()
-                loaded(viewport.position())
-            } else {
-                engine { saver.markSaved(state) }
-                unsavedBase = false
-                moveTo(to)
-                refreshState()
-            }
-            say(R.string.msg_saved)
-            storeThumbnail()
-            onSaved()
-            then()
-        } finally {
-            file.delete()
-        }
+    /** The document has been written to [to] as it was at [state]. */
+    internal suspend fun saved(state: Long, to: Uri) {
+        engine { saver.markSaved(state) }
+        unsavedBase = false
+        moveTo(to)
+        refreshState()
     }
 
     private fun moveTo(to: Uri) {
@@ -885,59 +851,6 @@ class ReaderModel(
         }
         bookmarks.settle(marks)
         remember()
-    }
-
-    /** A copy on its way to another app or to the printer. */
-    class Outgoing(val file: File, val print: Boolean)
-
-    /** Waits for the screen. Kept here, because the screen goes when the phone is turned. */
-    var outgoing by mutableStateOf<Outgoing?>(null)
-
-    fun send(print: Boolean) = longTask(R.string.busy_saving) {
-        outgoing = sharedCopy(withoutPassword = print)?.let { Outgoing(it, print) }
-    }
-
-    /** A copy with all changes that other apps can read, or null when it failed. A protected document goes on with the file written here. */
-    suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
-        writing.showWritten()
-        val source = word
-        if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) {
-            files.shareFile(title).also { if (Names.extension(title).let { e -> e == "doc" || e in OLD_SLIDES }) files.copy(uri, it) else source.copyTo(it) }
-        }
-        // What is printed goes to no other app, so a copy without its password is gone at the next start at the latest.
-        if (withoutPassword) files.newWorkFile("x.pdf").also { if (isEncrypted) writeProtected(it, Encryption.Remove) else copyTo(it) }
-        else files.shareFile(if (source != null) title.substringBeforeLast('.') + ".pdf" else title).also { copyTo(it) }
-    }
-
-    /** The session and its state that the last snapshot has. */
-    private var kept: Pair<PdfSession, Long>? = null
-
-    private var keptAt = SystemClock.elapsedRealtime()
-    private var seen: Long? = null
-
-    /** Whether now is a moment to keep unsaved work safe without anybody noticing. Asked every few seconds. */
-    suspend fun wantsKeeping(): Boolean {
-        if (!isDirty || !isPdf || phase != Phase.Ready || busy != null || writing.textEdit != null || workFile.length() > KEEP_UP_TO) return false
-        // Where writing ends the history, only leaving the app is worth that.
-        val now = engine { if (saver.keepsHistory) this to saver.state else null } ?: return false
-        val rests = now.second == seen
-        seen = now.second
-        if (!rests || now == kept || SystemClock.elapsedRealtime() - keptAt < KEEP_EVERY) return false
-        keptAt = SystemClock.elapsedRealtime()
-        return true
-    }
-
-    /** Keeps unsaved work safe when the system ends the app in the background. */
-    suspend fun snapshot(file: File): Boolean {
-        writing.showWritten()
-        if (!isDirty || !isPdf) return false
-        // Writing the same again would end the history of a protected or signed document for nothing.
-        if (kept != null && file.exists() && engine { this to saver.state } == kept) return true
-        val part = File(file.path + ".part")
-        return runCatching {
-            val state = writeTo(part, quick = true)
-            part.renameTo(file).also { done -> if (done) kept = engine { this to state } }
-        }.getOrDefault(false).also { part.delete() }
     }
 
     // ---- Reading out data ---------------------------------------------------------------------
@@ -974,9 +887,6 @@ class ReaderModel(
     }
 
     private companion object {
-        /** Unsaved work is kept safe at most this often, in milliseconds, and by itself only up to this many bytes. */
-        const val KEEP_EVERY = 45_000L
-        const val KEEP_UP_TO = 30L * 1024 * 1024
         const val THUMB_WIDTH = 360
         /** So many pages are enough to tell who has written them. */
         const val AI_PAGES = 60
