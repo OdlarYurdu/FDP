@@ -297,7 +297,7 @@ class UiTest {
         val end = System.currentTimeMillis() + limit
         while (!onMain(condition)) {
             if (System.currentTimeMillis() > end) {
-                val state = if (finger.isEmpty()) "" else onMain { ", finger $finger, row ${model.viewport.row}, swipe ${model.viewport.swipe}, selection ${model.letters.selection != null}, tool ${model.tool}" }
+                val state = if (finger.isEmpty()) "" else onMain { ", finger $finger, row ${model.viewport.row}, swipe ${model.viewport.swipe}, selection ${model.letters.selection != null}, tool ${model.marks.tool}" }
                 shot("timeout")
                 throw AssertionError("Timed out: $what$state")
             }
@@ -349,10 +349,10 @@ class UiTest {
 
     private fun note(words: String) {
         onMain {
-            model.choose(Tool.NOTE)
-            model.newText = 0 to PPoint(100f, 100f)
-            model.addText(words)
-            model.choose(Tool.VIEW)
+            model.marks.choose(Tool.NOTE)
+            model.marks.newText = 0 to PPoint(100f, 100f)
+            model.marks.addText(words)
+            model.marks.choose(Tool.VIEW)
         }
         until("note") { model.isDirty }
     }
@@ -381,7 +381,7 @@ class UiTest {
         device.waitForIdle(1500)
     }
 
-    private fun annotations(page: Int) = runBlocking { model.notesOf(page).map { it.annot } }
+    private fun annotations(page: Int) = runBlocking { model.marks.notesOf(page).map { it.annot } }
 
     // ---- Tests --------------------------------------------------------------------------------
 
@@ -688,9 +688,9 @@ class UiTest {
             takenAway(at.exactCenterX(), at.exactCenterY(), 0f)
             val y = at.exactCenterY() - 200
             takenAway(device.displayWidth * 0.8f, y, device.displayWidth * 0.5f)
-            onMain { model.choose(Tool.INK) }
+            onMain { model.marks.choose(Tool.INK) }
             takenAway(device.displayWidth * 0.7f, y, device.displayWidth * 0.2f)
-            onMain { model.choose(Tool.VIEW) }
+            onMain { model.marks.choose(Tool.VIEW) }
             Thread.sleep(1_000)
             assertFalse("The button was not tapped", device.hasObject(By.clazz("android.widget.EditText")))
             assertEquals(2, onMain { model.currentPage })
@@ -862,12 +862,12 @@ class UiTest {
         val line = onMain { model.viewport.scale * 5 }
         for (tool in listOf(Tool.HIGHLIGHT, Tool.REDACT)) {
             val count = annotations(1).size
-            onMain { model.choose(tool) }
+            onMain { model.marks.choose(tool) }
             touch(Triple(0, place.x.toFloat(), place.y + line), Triple(300, place.x + 60 * dp, place.y + line))
             until("$tool") { annotations(1).size == count + 1 }
             assertTrue(annotations(1).last().rect.let { it.width > it.height })
         }
-        onMain { model.choose(Tool.VIEW) }
+        onMain { model.marks.choose(Tool.VIEW) }
         shot("16-unsteady")
     }
 
@@ -1114,7 +1114,7 @@ class UiTest {
         find(By.text(s(R.string.unsaved_title)))
         tap(R.string.discard)
         until("closed") { first !in app.readers && app.screen == Screen.READER }
-        assertEquals(1, runBlocking { other.notesOf(0).size })
+        assertEquals(1, runBlocking { other.marks.notesOf(0).size })
         assertFalse(File(target.filesDir, "recovery/document.pdf").exists())
         while (onMain { app.reader != null }) onMain { app.closeReader() }
         assertEquals(Screen.HOME, onMain { app.screen })
@@ -1274,7 +1274,7 @@ class UiTest {
         until("undo") { of(AnnotKind.HIGHLIGHT).size == 1 }
         // Another tool begins with drawing.
         press(R.string.tool_highlight)
-        assertFalse(onMain { model.erases })
+        assertFalse(onMain { model.marks.erases })
         val bar = find(By.desc(s(R.string.tool_ink))).visibleCenter
         device.swipe(device.displayWidth * 3 / 4, bar.y, device.displayWidth / 5, bar.y, 30)
         press(R.string.tool_rectangle)
@@ -1559,7 +1559,7 @@ class UiTest {
         webKey(s(R.string.key_next))
         webKey("x")
         shot("25-formula-written")
-        until("written") { model.formula?.latex?.contains("x") == true }
+        until("written") { model.marks.formula?.latex?.contains("x") == true }
         // What is written outlives a turn of the phone.
         try {
             device.setOrientationLeft()
@@ -1573,26 +1573,26 @@ class UiTest {
         until("upright") { model.viewport.width < model.viewport.height }
         webKey("8", press = false)
         tap(R.string.insert)
-        until("formula", SLOW) { model.selectedAnnot?.formula != null }
+        until("formula", SLOW) { model.marks.selectedAnnot?.formula != null }
         val made = annotations(1).single { it.formula != null }
         assertTrue(made.formula!!, Regex("\\\\int_\\{?0\\}?\\^\\{?7\\}?x").matches(made.formula!!.replace(" ", "")))
         shot("26-formula-placed")
         press(R.string.formula)
         webKey("8")
-        until("changed") { model.formula?.latex != made.formula }
+        until("changed") { model.marks.formula?.latex != made.formula }
         tap(R.string.apply)
-        until("new formula", SLOW) { model.formula == null && model.selectedAnnot?.formula?.contains("8") == true }
+        until("new formula", SLOW) { model.marks.formula == null && model.marks.selectedAnnot?.formula?.contains("8") == true }
         shot("27-formula-changed")
         // The next one does not land on the first, and neither covers the text.
-        val first = model.selectedAnnot!!.rect
+        val first = model.marks.selectedAnnot!!.rect
         tap(R.string.bar_tools)
         tap(R.string.formula)
         webKey("7", press = false)
         webKey("7")
-        until("second written") { model.formula?.latex?.contains("7") == true }
+        until("second written") { model.marks.formula?.latex?.contains("7") == true }
         tap(R.string.insert)
-        until("second formula", SLOW) { annotations(1).count { it.formula != null } == 2 && model.selectedAnnot?.formula == "7" }
-        val second = model.selectedAnnot!!.rect
+        until("second formula", SLOW) { annotations(1).count { it.formula != null } == 2 && model.marks.selectedAnnot?.formula == "7" }
+        val second = model.marks.selectedAnnot!!.rect
         assertFalse("$first $second", first.intersects(second))
         until("second on screen") { model.viewport.isVisible(1, second) }
         shot("28-second-formula")
@@ -1716,37 +1716,37 @@ class UiTest {
     @Test fun carriesASignatureToAnyPage() {
         open(demoFile())
         val bitmap = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(200, 30, 60)) }
-        onMain { model.addImage(Images.encode(bitmap), 0.35f) }
-        until("picture") { model.selectedAnnot?.kind == AnnotKind.STAMP }
+        onMain { model.marks.addImage(Images.encode(bitmap), 0.35f) }
+        until("picture") { model.marks.selectedAnnot?.kind == AnnotKind.STAMP }
         val page = find(By.res("page")).visibleBounds
         fun middle(): Offset = onMain {
-            val a = model.selectedAnnot!!
+            val a = model.marks.selectedAnnot!!
             val r = model.viewport.run { toScreen(visibleBoxes().first { it.page == a.id.page }, a.rect) }
             Offset(page.left + r.centerX, page.top + r.centerY)
         }
         fun pages() = (0 until onMain { model.pageCount }).filter { annotations(it).any { a -> a.kind == AnnotKind.STAMP } }
         assertEquals(listOf(0), pages())
         // Two fingers zoom the page, whatever is under them.
-        val place = onMain { model.selectedAnnot!!.rect }
+        val place = onMain { model.marks.selectedAnnot!!.rect }
         val zoom = onMain { model.viewport.zoom }
         spread(middle())
-        until("zoomed") { model.viewport.zoom > zoom * 1.3f && model.carried == null }
-        assertEquals(place, onMain { model.selectedAnnot!!.rect })
+        until("zoomed") { model.viewport.zoom > zoom * 1.3f && model.marks.carried == null }
+        assertEquals(place, onMain { model.marks.selectedAnnot!!.rect })
         assertFalse("nothing was moved", onMain { model.canRedo })
         onMain { model.viewport.applyFit(FitMode.WIDTH) }
         device.waitForIdle(1000)
-        val size = onMain { model.selectedAnnot!!.rect.width }
+        val size = onMain { model.marks.selectedAnnot!!.rect.width }
         // Held at the lower edge, the pages move on under it.
         val low = Offset(page.exactCenterX(), page.top + onMain { model.viewport.run { height - bottomInset } } - 20)
         carry(listOf(middle(), Offset(low.x, page.exactCenterY()), low), "44-carried") {
             // Around the mark nothing is drawn, or it would cover the text on its way.
-            model.carried?.picture?.let { assertEquals(0, it.image.asAndroidBitmap().getPixel(0, 0)) }
-            model.carried?.page == 3 && model.carried?.picture != null
+            model.marks.carried?.picture?.let { assertEquals(0, it.image.asAndroidBitmap().getPixel(0, 0)) }
+            model.marks.carried?.page == 3 && model.marks.carried?.picture != null
         }
-        until("on another page") { model.carried == null && model.selectedAnnot?.id?.page?.let { it >= 3 } == true }
-        val there = onMain { model.selectedAnnot!!.id.page }
+        until("on another page") { model.marks.carried == null && model.marks.selectedAnnot?.id?.page?.let { it >= 3 } == true }
+        val there = onMain { model.marks.selectedAnnot!!.id.page }
         assertEquals(listOf(there), pages())
-        assertEquals(size, onMain { model.selectedAnnot!!.rect.width }, 1f)
+        assertEquals(size, onMain { model.marks.selectedAnnot!!.rect.width }, 1f)
         shot("45-put-down")
 
         // One step back brings it home.
@@ -1765,13 +1765,13 @@ class UiTest {
             goTo(there)
             onMain { model.viewport.applyFit(FitMode.PAGE) }
             val id = annotations(there).first { it.kind == AnnotKind.STAMP }.id
-            onMain { model.select(id) }
-            until("selected") { model.selectedAnnot?.id?.page == there }
+            onMain { model.marks.select(id) }
+            until("selected") { model.marks.selectedAnnot?.id?.page == there }
             device.waitForIdle(1500)
             val from = middle()
-            carry(listOf(from, Offset(page.exactCenterX(), from.y), Offset(page.left + 12f, from.y))) { model.carried?.page == there - 1 }
-            until("on the page before") { model.carried == null && model.selectedAnnot?.id?.page?.let { it < there } == true }
-            assertEquals(listOf(onMain { model.selectedAnnot!!.id.page }), pages())
+            carry(listOf(from, Offset(page.exactCenterX(), from.y), Offset(page.left + 12f, from.y))) { model.marks.carried?.page == there - 1 }
+            until("on the page before") { model.marks.carried == null && model.marks.selectedAnnot?.id?.page?.let { it < there } == true }
+            assertEquals(listOf(onMain { model.marks.selectedAnnot!!.id.page }), pages())
         } finally {
             onMain {
                 app.settings.continuous = true
@@ -3545,7 +3545,7 @@ class UiTest {
                 show("annotate")
                 press(R.string.tool_ink)
                 show("annotate-ink")
-                onMain { model.choose(Tool.VIEW) }
+                onMain { model.marks.choose(Tool.VIEW) }
                 press(R.string.back)
                 find(By.text(s(R.string.discard)))
                 show("unsaved")

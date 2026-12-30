@@ -80,6 +80,7 @@ import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.arrow
+import az.odlaryurdu.fdp.reader.Erasing
 import az.odlaryurdu.fdp.reader.CarriedMark
 import az.odlaryurdu.fdp.reader.FitMode
 import az.odlaryurdu.fdp.reader.MarkPicture
@@ -548,7 +549,7 @@ private class PageGestures(
 
     // Moves or resizes the selected annotation. It can be carried to any page: at the edges of the screen the pages move on.
     private suspend fun AwaitPointerEventScope.annotHandle(down: PointerInputChange): Boolean {
-        val a = model.selectedAnnot ?: return false
+        val a = model.marks.selectedAnnot ?: return false
         if (!a.canMove || !model.canAnnotate) return false
         val box = vp.visibleBoxes().firstOrNull { it.page == a.id.page } ?: return false
         val r = vp.toScreen(box, a.rect)
@@ -566,7 +567,7 @@ private class PageGestures(
         var goal: Pair<Int, PRect>? = null
         fun follow() {
             goal = if (corner == null) placeAt(finger + middle, a) else a.id.page to resized(a.rect, corner, (finger - down.position) / (vp.scale * box.factor), keepRatio)
-            goal?.let { (page, rect) -> model.carried = CarriedMark(page, rect, picture) }
+            goal?.let { (page, rect) -> model.marks.carried = CarriedMark(page, rect, picture) }
         }
         val edges = Edges(down.position)
         var moved: Boolean? = null
@@ -574,10 +575,10 @@ private class PageGestures(
             moved = drag(down) { c ->
                 finger = c.position
                 if (goal == null) {
-                    model.lift(a, vp.scale * box.factor) {
+                    model.marks.lift(a, vp.scale * box.factor) {
                         picture = it
                         // It can come when the mark lies in its new place already.
-                        model.carried?.let { now -> if (now.picture == null) model.carried = CarriedMark(now.page, now.rect, it, now.revision) }
+                        model.marks.carried?.let { now -> if (now.picture == null) model.marks.carried = CarriedMark(now.page, now.rect, it, now.revision) }
                     }
                     if (corner == null) motion.everyFrame { seconds -> if (edges.push(finger, seconds)) follow() }
                 }
@@ -585,12 +586,12 @@ private class PageGestures(
             }
         } finally {
             motion.stop()
-            if (moved != true) model.carried = null
+            if (moved != true) model.marks.carried = null
         }
         val (page, rect) = goal ?: (null to null)
-        if (moved == true && page != null && rect != null) model.moveSelected(page, rect)
+        if (moved == true && page != null && rect != null) model.marks.moveSelected(page, rect)
         // A tap on the selected annotation deselects it.
-        else if (moved == false) model.deselect()
+        else if (moved == false) model.marks.deselect()
         zoom()
         return true
     }
@@ -662,7 +663,7 @@ private class PageGestures(
 
     /** Returns true when a drawing tool took the gesture. Two fingers still move the page. */
     private suspend fun AwaitPointerEventScope.drawing(down: PointerInputChange): Boolean {
-        val tool = if (model.erases) Tool.ERASER else model.tool
+        val tool = if (model.marks.erases) Tool.ERASER else model.marks.tool
         val draws = tool == Tool.INK || tool == Tool.ERASER || tool.marksText || tool.dragsShape
         if (!draws || model.hasPen && down.type == PointerType.Touch) return false
         val (box, start) = vp.pageAt(down.position.x, down.position.y) ?: return false
@@ -671,7 +672,7 @@ private class PageGestures(
         val points = arrayListOf(start)
         val minStep = 0.8f / (vp.scale * box.factor) * density
         val radius = (if (model.settings.eraseWhole) ERASER_RADIUS else model.settings.eraserSize.dp).toPx() / (vp.scale * box.factor)
-        val eraser = if (tool == Tool.ERASER) model.Erasing(page, radius) else null
+        val eraser = if (tool == Tool.ERASER) Erasing(model, page, radius) else null
         var erased = 0
         val slop = viewConfiguration.touchSlop
         var far = false
@@ -723,10 +724,10 @@ private class PageGestures(
             if (!c.pressed) break
         }
         when {
-            tool == Tool.INK -> model.addInk(page, if (points.size == 1) listOf(start, PPoint(start.x + 0.1f, start.y)) else points)
+            tool == Tool.INK -> model.marks.addInk(page, if (points.size == 1) listOf(start, PPoint(start.x + 0.1f, start.y)) else points)
             tool == Tool.ERASER -> Unit
-            tool.marksText -> if (far) model.markText(page, touch()) else model.markWord(page, start, WORD_REACH.toPx() / (vp.scale * box.factor))
-            far -> model.addShape(page, start, points.last())
+            tool.marksText -> if (far) model.marks.markText(page, touch()) else model.marks.markWord(page, start, WORD_REACH.toPx() / (vp.scale * box.factor))
+            far -> model.marks.addShape(page, start, points.last())
         }
         onLive(null)
         return true
@@ -913,14 +914,14 @@ private class PageGestures(
 
     private suspend fun AwaitPointerEventScope.tapped(down: PointerInputChange) {
         val hit = vp.pageAt(down.position.x, down.position.y)
-        val tool = model.tool
-        if (model.erases) return
+        val tool = model.marks.tool
+        if (model.marks.erases) return
         if (tool != Tool.VIEW && hit != null) {
             val (box, at) = hit
             when (tool) {
-                Tool.POLYGON -> model.addPolygonPoint(box.page, at)
-                Tool.NOTE, Tool.TEXT -> model.newText = box.page to at
-                Tool.STAMP -> model.addStamp(box.page, at)
+                Tool.POLYGON -> model.marks.addPolygonPoint(box.page, at)
+                Tool.NOTE, Tool.TEXT -> model.marks.newText = box.page to at
+                Tool.STAMP -> model.marks.addStamp(box.page, at)
                 Tool.EDIT_TEXT -> model.writing.editTextAt(box.page, at)
                 else -> Unit
             }
@@ -1071,7 +1072,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
     val px = vp.scale * box.factor
 
     within(cut, r.x0, r.y0, r.x1, r.y1) {
-        if (model.canFill && model.tool == Tool.VIEW) {
+        if (model.canFill && model.marks.tool == Tool.VIEW) {
             model.pageInfo[page]?.fields?.filter { !it.readOnly }?.forEach { f ->
                 val b = vp.toScreen(box, f.rect)
                 drawRoundRect(colors.field, Offset(b.x0, b.y0), Size(b.width, b.height), CornerRadius(2.dp.toPx()))
@@ -1088,9 +1089,9 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
             drawPath(shape(s.sentence), colors.sentence)
             if (s.word.isNotEmpty()) drawPath(shape(s.word), colors.word)
         }
-        for (m in model.pending) if (m.page == page) drawMark(m.tool, m.style, m.points, m.quads, px, colors, ::at, ::fill)
+        for (m in model.marks.pending) if (m.page == page) drawMark(m.tool, m.style, m.points, m.quads, px, colors, ::at, ::fill)
         if (live != null && live.page == page) drawMark(live.tool, live.style, live.points, emptyList(), px, colors, ::at, ::fill)
-        model.polygon?.takeIf { it.first == page }?.second?.let { points ->
+        model.marks.polygon?.takeIf { it.first == page }?.second?.let { points ->
             drawMark(Tool.POLYGON, model.settings.style(Tool.POLYGON), points, emptyList(), px, colors, ::at, ::fill, closed = false)
             points.forEach { drawCircle(colors.accent, 5.dp.toPx(), at(it)) }
         }
@@ -1100,12 +1101,12 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
             drawRoundRect(colors.accent, Offset(b.x0, b.y0), Size(b.width, b.height), CornerRadius(3.dp.toPx()), Stroke(1.5.dp.toPx()))
         }
     }
-    model.letters.selection?.takeIf { it.page == page && !model.tool.marksText }?.let { s ->
+    model.letters.selection?.takeIf { it.page == page && !model.marks.tool.marksText }?.let { s ->
         val (a, b) = handlePoints(vp, box, s.quads)
         drawHandle(a, -1, colors.accent)
         drawHandle(b, 1, colors.accent)
     }
-    val carried = model.carried
+    val carried = model.marks.carried
     if (carried != null && carried.page == page) carried.picture?.let { p ->
         val kx = if (p.rect.width > 0.01f) carried.rect.width / p.rect.width else 1f
         val ky = if (p.rect.height > 0.01f) carried.rect.height / p.rect.height else 1f
@@ -1117,7 +1118,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
             dstSize = IntSize(b.width.roundToInt().coerceAtLeast(1), b.height.roundToInt().coerceAtLeast(1)), colorFilter = colors.filter,
         )
     }
-    model.selectedAnnot?.takeIf { (carried?.page ?: it.id.page) == page }?.let { drawSelected(it, vp.toScreen(box, carried?.rect ?: it.rect), colors) }
+    model.marks.selectedAnnot?.takeIf { (carried?.page ?: it.id.page) == page }?.let { drawSelected(it, vp.toScreen(box, carried?.rect ?: it.rect), colors) }
 }
 
 private fun DrawScope.drawHandle(tip: Offset, side: Int, color: Color) {

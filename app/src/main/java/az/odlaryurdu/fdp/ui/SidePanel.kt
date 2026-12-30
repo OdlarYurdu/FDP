@@ -285,7 +285,7 @@ private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
         val fresh = ArrayList<Note>()
         for (p in 0 until model.pageCount) {
             val revision = model.revision(p)
-            val page = known[p]?.takeIf { it.first == revision } ?: (revision to model.notesOf(p)).also { known[p] = it }
+            val page = known[p]?.takeIf { it.first == revision } ?: (revision to model.marks.notesOf(p)).also { known[p] = it }
             fresh += page.second
             // The first reading fills the list as it goes; later ones replace it at once.
             if (reading && fresh.size > list.size) {
@@ -325,14 +325,14 @@ private fun Annotations(model: ReaderModel, onPicked: () -> Unit) {
                 Box(Modifier.weight(1f)) {
                     Entry(
                         title, listOf(if (title == kind) "" else kind, a.author, date).filter { it.isNotBlank() }.joinToString(" · "),
-                        selected = model.selectedAnnot?.id == a.id, note = n.comment.takeIf { n.marked.isNotBlank() },
+                        selected = model.marks.selectedAnnot?.id == a.id, note = n.comment.takeIf { n.marked.isNotBlank() },
                         onClick = {
                             model.goTo(a.id.page, a.rect)
-                            model.select(a.id)
+                            model.marks.select(a.id)
                             onPicked()
                         },
                     ) {
-                        if (model.canAnnotate && !a.locked) IconAction(Icons.Rounded.Delete, R.string.delete) { model.deleteAnnot(a.id) }
+                        if (model.canAnnotate && !a.locked) IconAction(Icons.Rounded.Delete, R.string.delete) { model.marks.deleteAnnot(a.id) }
                     }
                 }
             }

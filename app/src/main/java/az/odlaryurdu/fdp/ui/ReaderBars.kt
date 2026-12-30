@@ -142,7 +142,7 @@ private fun BoxScope.Floating(vp: Viewport, target: () -> PRect?, content: @Comp
 @Composable
 fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String) -> Unit) {
     val s = model.letters.selection ?: return
-    if (model.tool.marksText) return
+    if (model.marks.tool.marksText) return
     val vp = model.viewport
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -156,7 +156,7 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
             }
             if (model.canAnnotate) {
                 for (t in listOf(Tool.HIGHLIGHT, Tool.UNDERLINE, Tool.STRIKEOUT)) Box {
-                    IconAction(t.icon, t.label) { model.markSelection(t) }
+                    IconAction(t.icon, t.label) { model.marks.markSelection(t) }
                     InkLine(model.settings.style(t).color, 6.dp)
                 }
             }
@@ -177,12 +177,12 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
 /** Colour, text and delete for the annotation that was tapped. */
 @Composable
 fun BoxScope.AnnotationActions(model: ReaderModel) {
-    val a = model.selectedAnnot ?: return
+    val a = model.marks.selectedAnnot ?: return
     val vp = model.viewport
     var styling by rememberSaveable(a.id) { mutableStateOf(false) }
     var writing by rememberSaveable(a.id) { mutableStateOf(false) }
     val canStyle = (a.kind != AnnotKind.STAMP || a.formula != null) && a.kind != AnnotKind.REDACT && a.kind != AnnotKind.FILE
-    Floating(vp, { if (model.carried != null) null else vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
+    Floating(vp, { if (model.marks.carried != null) null else vp.visibleBoxes().firstOrNull { it.page == a.id.page }?.let { vp.toScreen(it, a.rect) } }) {
         Column(Modifier.widthIn(max = 360.dp)) {
             if (a.contents.isNotBlank() && a.kind != AnnotKind.FREE_TEXT && a.formula == null) {
                 Text(a.contents, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 8)
@@ -190,22 +190,22 @@ fun BoxScope.AnnotationActions(model: ReaderModel) {
             }
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (canStyle && !a.locked) IconAction(Icons.Rounded.Palette, R.string.style) { styling = true }
-                if (!a.locked && a.formula != null) IconAction(Icons.Rounded.Edit, R.string.formula) { model.formula = FormulaDraft(a.id, a.formula) }
+                if (!a.locked && a.formula != null) IconAction(Icons.Rounded.Edit, R.string.formula) { model.marks.formula = FormulaDraft(a.id, a.formula) }
                 else if (!a.locked) IconAction(Icons.Rounded.Edit, if (a.kind == AnnotKind.FREE_TEXT) R.string.edit_text else R.string.comment) { writing = true }
-                if (!a.locked) IconAction(Icons.Rounded.Delete, R.string.delete) { model.deleteAnnot(a.id) }
-                IconAction(Icons.Rounded.Close, R.string.close, onClick = model::deselect)
+                if (!a.locked) IconAction(Icons.Rounded.Delete, R.string.delete) { model.marks.deleteAnnot(a.id) }
+                IconAction(Icons.Rounded.Close, R.string.close, onClick = model.marks::deselect)
             }
         }
     }
     if (writing) PromptDialog(stringResource(a.kind.label()), a.contents, { writing = false }, singleLine = false) {
         writing = false
-        model.setContents(a.id, it)
+        model.marks.setContents(a.id, it)
     }
     if (styling) {
         Sheet({ styling = false }, stringResource(R.string.style)) {
             StyleControls(
                 a.style, hasWidth = a.borderWidth != null && a.kind in WIDTH_KINDS, hasFill = a.kind in FILL_KINDS, hasSize = a.kind == AnnotKind.FREE_TEXT,
-                hasOpacity = a.kind != AnnotKind.TEXT && a.formula == null, onChange = model::restyleSelected,
+                hasOpacity = a.kind != AnnotKind.TEXT && a.formula == null, onChange = model.marks::restyleSelected,
             )
         }
     }
@@ -287,9 +287,9 @@ private fun BoxScope.InkLine(color: Int, bottom: Dp) = Box(Modifier.align(Alignm
 @Composable
 fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit) {
     var settings by remember { mutableStateOf(false) }
-    val tool = model.tool
+    val tool = model.marks.tool
     Column(Modifier.covering(model.viewport)) {
-        val rubs = tool == Tool.ERASER || model.erases
+        val rubs = tool == Tool.ERASER || model.marks.erases
         AnimatedVisibility(tool.kind != null || rubs) {
             val s = model.settings
             Row(Modifier.padding(start = 12.dp, top = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -303,7 +303,7 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                 }
                 // Each tool has an eraser that takes nothing but what this tool has made.
                 if (tool != Tool.ERASER) FilledIconToggleButton(
-                    model.erases, { model.turnEraser() },
+                    model.marks.erases, { model.marks.turnEraser() },
                     colors = IconButtonDefaults.filledIconToggleButtonColors(
                         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary,
@@ -315,10 +315,10 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
         AnimatedVisibility(rubs && tool.canBeCut && !model.settings.eraseWhole) {
             ValueSlider(R.string.eraser_size, model.settings.eraserSize, 4f..30f, { it.roundToInt().toString() }, Modifier.padding(horizontal = 16.dp)) { model.settings.eraserSize = it }
         }
-        if (tool == Tool.POLYGON && model.polygon != null) {
+        if (tool == Tool.POLYGON && model.marks.polygon != null) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.hint_polygon), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                IconAction(Icons.Rounded.Check, R.string.done, onClick = model::finishPolygon)
+                IconAction(Icons.Rounded.Check, R.string.done, onClick = model.marks::finishPolygon)
             }
         }
         Row(Modifier.height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -332,24 +332,24 @@ fun AnnotationBar(model: ReaderModel, onStamps: () -> Unit, onClose: () -> Unit)
                         Modifier.padding(2.dp).size(44.dp).clip(RoundedCornerShape(14.dp)).background(back)
                             .clickable(role = Role.RadioButton) {
                                 when {
-                                    t == Tool.STAMP && !(on && model.erases) -> {
-                                        model.choose(t)
+                                    t == Tool.STAMP && !(on && model.marks.erases) -> {
+                                        model.marks.choose(t)
                                         onStamps()
                                     }
-                                    on && model.erases -> model.turnEraser()
+                                    on && model.marks.erases -> model.marks.turnEraser()
                                     on && t.hasColor -> settings = true
-                                    else -> model.choose(t)
+                                    else -> model.marks.choose(t)
                                 }
                             }
                             .semantics { contentDescription = name; selected = on },
                         Alignment.Center,
                     ) {
                         Icon(t.icon, null, tint = if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
-                        if (on && model.erases) Icon(EraserIcon, null, Modifier.align(Alignment.BottomEnd).padding(3.dp).clip(CircleShape).background(scheme.primary).padding(2.dp).size(12.dp), scheme.onPrimary)
+                        if (on && model.marks.erases) Icon(EraserIcon, null, Modifier.align(Alignment.BottomEnd).padding(3.dp).clip(CircleShape).background(scheme.primary).padding(2.dp).size(12.dp), scheme.onPrimary)
                         else if (t.hasColor) InkLine(model.settings.style(t).color, 4.dp)
                     }
                 }
-                IconAction(Icons.Rounded.Functions, R.string.formula, tint = MaterialTheme.colorScheme.onSurfaceVariant) { model.formula = FormulaDraft() }
+                IconAction(Icons.Rounded.Functions, R.string.formula, tint = MaterialTheme.colorScheme.onSurfaceVariant) { model.marks.formula = FormulaDraft() }
             }
             IconAction(Icons.Rounded.Close, R.string.done, onClick = onClose)
         }

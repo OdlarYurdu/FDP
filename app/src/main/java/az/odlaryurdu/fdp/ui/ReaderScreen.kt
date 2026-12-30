@@ -265,7 +265,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
         if (from != null) app.scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }
-            if (bytes == null) model.say(R.string.msg_bad_image) else model.addImage(bytes, 0.5f)
+            if (bytes == null) model.say(R.string.msg_bad_image) else model.marks.addImage(bytes, 0.5f)
         }
     }
 
@@ -293,7 +293,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
 
     fun endModes() {
         annotating = false
-        model.choose(Tool.VIEW)
+        model.marks.choose(Tool.VIEW)
     }
 
     fun startSearch(replaces: Boolean = false) {
@@ -307,9 +307,9 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             panel -> panel = false
             model.writing.textEdit != null -> model.writing.finishText()
             model.letters.selection != null -> model.letters.clearSelection()
-            model.selectedAnnot != null -> model.deselect()
+            model.marks.selectedAnnot != null -> model.marks.deselect()
             searching -> { searching = false; model.finder.endSearch() }
-            annotating || model.tool != Tool.VIEW -> endModes()
+            annotating || model.marks.tool != Tool.VIEW -> endModes()
             model.canGoBack -> model.goBack()
             else -> back()
         }
@@ -318,7 +318,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     KeepScreenOn(model.settings.keepScreenOn)
     // While one types what to look for, the page needs the little space that the keyboard leaves.
     val typing = searching && WindowInsets.isImeVisible
-    val showChrome = chrome || annotating || model.tool != Tool.VIEW || searching
+    val showChrome = chrome || annotating || model.marks.tool != Tool.VIEW || searching
     SystemBars(showChrome || overlay != Overlay.NONE, MaterialTheme.colorScheme.isDark)
 
     val colors = pageColors(model.settings.colorMode, model.settings.comfort)
@@ -396,7 +396,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                         SpeechBar(app.speech, model)
                         Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = if (model.writing.textEdit != null && LocalConfiguration.current.screenHeightDp < 480) 800.dp else 560.dp)) {
                             val edit = model.writing.textEdit
-                            if (edit != null) TextEditPanel(model, edit) else Swap(if (annotating) null else model.tool) { tool -> when (tool) {
+                            if (edit != null) TextEditPanel(model, edit) else Swap(if (annotating) null else model.marks.tool) { tool -> when (tool) {
                                 null -> AnnotationBar(model, onStamps = { overlay = Overlay.STAMPS }, onClose = ::endModes)
                                 Tool.VIEW -> BottomBar(
                                     model,
@@ -404,7 +404,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                     onView = { overlay = Overlay.VIEW },
                                     onAnnotate = {
                                         annotating = true
-                                        model.choose(Tool.HIGHLIGHT)
+                                        model.marks.choose(Tool.HIGHLIGHT)
                                     },
                                     onEditText = { if (model.word != null && !model.isSlides && !model.isText) editSettled() else overlay = Overlay.EDIT },
                                     onTools = { overlay = Overlay.TOOLS },
@@ -424,12 +424,12 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     // ---- Overlays -----------------------------------------------------------------------------
 
     val close = { overlay = Overlay.NONE }
-    model.formula?.let { draft ->
-        FormulaScreen(draft, { model.formula = null }) { written ->
-            if (model.formula !== draft) return@FormulaScreen
-            model.formula = null
+    model.marks.formula?.let { draft ->
+        FormulaScreen(draft, { model.marks.formula = null }) { written ->
+            if (model.marks.formula !== draft) return@FormulaScreen
+            model.marks.formula = null
             val drawing = written?.drawing
-            if (drawing != null) model.setFormula(drawing, draft.place) else draft.place?.let(model::deleteAnnot)
+            if (drawing != null) model.marks.setFormula(drawing, draft.place) else draft.place?.let(model.marks::deleteAnnot)
         }
     }
     when (overlay) {
@@ -437,7 +437,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         Overlay.EDIT -> Sheet(close, stringResource(R.string.bar_edit_text)) {
             if (model.isSlides) ChoiceCard(Icons.Rounded.Slideshow, stringResource(R.string.edit_slides), stringResource(R.string.edit_slides_hint)) { close(); editSettled() }
             ChoiceCard(Icons.Rounded.Description, stringResource(R.string.edit_word), stringResource(R.string.edit_word_hint), model.canCopy) { close(); app.editAsWord() }
-            ChoiceCard(Icons.Rounded.EditNote, stringResource(R.string.edit_in_place), stringResource(R.string.edit_in_place_hint), model.canEdit) { close(); model.choose(Tool.EDIT_TEXT) }
+            ChoiceCard(Icons.Rounded.EditNote, stringResource(R.string.edit_in_place), stringResource(R.string.edit_in_place_hint), model.canEdit) { close(); model.marks.choose(Tool.EDIT_TEXT) }
         }
         Overlay.VIEW -> ViewSheet(model, close)
         Overlay.TOOLS -> ToolsSheet(model, close) { action ->
@@ -447,12 +447,12 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 ToolAction.OCR -> overlay = Overlay.OCR
                 ToolAction.SIGNATURE -> overlay = Overlay.SIGNATURE
                 ToolAction.IMAGE -> pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                ToolAction.FORMULA -> model.formula = FormulaDraft()
+                ToolAction.FORMULA -> model.marks.formula = FormulaDraft()
                 ToolAction.READ_ALOUD -> readAloud(app.speech, model)
                 ToolAction.PRESENTATION -> overlay = Overlay.PRESENTATION
                 ToolAction.REPLACE -> startSearch(replaces = true)
-                ToolAction.COPY_AREA -> model.choose(Tool.AREA)
-                ToolAction.REDACT -> model.choose(Tool.REDACT)
+                ToolAction.COPY_AREA -> model.marks.choose(Tool.AREA)
+                ToolAction.REDACT -> model.marks.choose(Tool.REDACT)
                 ToolAction.APPLY_REDACTIONS -> overlay = Overlay.REDACT
                 ToolAction.FLATTEN -> overlay = Overlay.FLATTEN
                 ToolAction.MERGE -> appendix.launch(arrayOf("application/pdf"))
@@ -473,7 +473,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         }
         Overlay.SIGNATURE -> SignatureSheet({ close(); model.signatureField = null }) { png ->
             close()
-            model.addImage(png, 0.35f, model.signatureField)
+            model.marks.addImage(png, 0.35f, model.signatureField)
             model.signatureField = null
         }
         Overlay.OCR -> OcrSheet(app, model, close)
@@ -484,12 +484,12 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         Overlay.STAMPS -> StampSheet(model, close)
         Overlay.SPLIT -> SplitSheet(model, close)
         Overlay.SHRINK -> ShrinkSheet(model, close)
-        Overlay.FLATTEN -> ConfirmDialog(stringResource(R.string.flatten), stringResource(R.string.flatten_text), stringResource(R.string.flatten), close, onConfirm = model::flatten)
+        Overlay.FLATTEN -> ConfirmDialog(stringResource(R.string.flatten), stringResource(R.string.flatten_text), stringResource(R.string.flatten), close, onConfirm = model.marks::flatten)
         Overlay.REDACT -> ConfirmDialog(
             stringResource(R.string.redact_apply), stringResource(R.string.redact_apply_text), stringResource(R.string.redact_apply), close, dangerous = true,
         ) {
             endModes()
-            model.applyRedactions()
+            model.marks.applyRedactions()
         }
     }
 
@@ -502,8 +502,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             edit.setFormula(written?.drawing, draft.place)
         }
     }
-    model.newText?.let {
-        PromptDialog(stringResource(if (model.tool == Tool.NOTE) R.string.tool_note else R.string.tool_text), "", { model.newText = null }, singleLine = false, allowEmpty = false, onConfirm = model::addText)
+    model.marks.newText?.let {
+        PromptDialog(stringResource(if (model.marks.tool == Tool.NOTE) R.string.tool_note else R.string.tool_text), "", { model.marks.newText = null }, singleLine = false, allowEmpty = false, onConfirm = model.marks::addText)
     }
     model.openField?.let { f ->
         if (f.kind == FieldKind.SIGNATURE) {

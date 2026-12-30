@@ -89,7 +89,7 @@ class PageLetters(private val doc: ReaderModel) {
      */
     fun selectWord(page: Int, at: PPoint, reach: Float, onFound: () -> Unit): Boolean {
         if (!lacksText(page) && texts[page]?.second?.wordAt(at, reach) == null) return false
-        doc.selectedAnnot = null
+        doc.marks.selectedAnnot = null
         heldWord = null
         select(page, { wordAt(at, reach) }) {
             heldWord = it.range

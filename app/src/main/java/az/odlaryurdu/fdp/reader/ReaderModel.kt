@@ -14,9 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.data.AiCheck
 import az.odlaryurdu.fdp.data.Bookmark
@@ -25,33 +23,24 @@ import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
 import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.data.Settings
-import az.odlaryurdu.fdp.engine.AnnotId
-import az.odlaryurdu.fdp.engine.AnnotInfo
 import az.odlaryurdu.fdp.engine.AnnotKind
-import az.odlaryurdu.fdp.engine.AnnotStyle
-import az.odlaryurdu.fdp.engine.AnnotationEditor
 import az.odlaryurdu.fdp.engine.AttachmentInfo
 import az.odlaryurdu.fdp.engine.DocumentInfo
-import az.odlaryurdu.fdp.engine.Letter
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
 import az.odlaryurdu.fdp.engine.FormField
-import az.odlaryurdu.fdp.engine.Formula
 import az.odlaryurdu.fdp.engine.LayerInfo
 import az.odlaryurdu.fdp.engine.LinkTarget
 import az.odlaryurdu.fdp.engine.NoRoomException
 import az.odlaryurdu.fdp.engine.OutlineNode
 import az.odlaryurdu.fdp.engine.PPoint
-import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
-import az.odlaryurdu.fdp.engine.Note
 import az.odlaryurdu.fdp.engine.PageLink
 import az.odlaryurdu.fdp.engine.word.NotesDocument
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
-import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.table.Book
 import az.odlaryurdu.fdp.table.TableModel
 import az.odlaryurdu.fdp.text.TextPages
@@ -73,20 +62,9 @@ import kotlinx.coroutines.yield
 import java.io.File
 import java.io.IOException
 import kotlin.math.abs
-import kotlin.math.sqrt
-import kotlin.math.hypot
 
 /** Interactive things on a page, read after it has been drawn. */
 class PageInfo(val links: List<PageLink>, val fields: List<FormField>)
-
-/** A finished stroke or shape that is shown until the page has been drawn again with it. */
-class PendingMark(val page: Int, val revision: Int, val tool: Tool, val points: List<PPoint>, val quads: List<PQuad>, val style: AnnotStyle)
-
-/** How a mark looks. [area] is what the [image] shows of the page, a little more than the [rect] of the mark. */
-class MarkPicture(val image: ImageBitmap, val area: PRect, val rect: PRect)
-
-/** A mark in the hand of the user, or just put down and shown until its page has been drawn again with it. */
-class CarriedMark(val page: Int, val rect: PRect, val picture: MarkPicture?, val revision: Int = Int.MAX_VALUE)
 
 /**
  * One open document: what the screens show of it and how it is changed. It is empty until [open] is called.
@@ -153,6 +131,7 @@ class ReaderModel(
 
     val letters = PageLetters(this)
     val writing = PageWriting(this)
+    val marks = Marks(this)
     val finder = Finder(this)
     val aloud = ReadAloud(this)
     val pages = Pages(this)
@@ -222,16 +201,7 @@ class ReaderModel(
 
     // ---- Interaction --------------------------------------------------------------------------
 
-    var tool by mutableStateOf(Tool.VIEW)
-        private set
-    var selectedAnnot by mutableStateOf<AnnotInfo?>(null)
-        internal set
     var openField by mutableStateOf<FormField?>(null)
-    /** Place of a new note or text box that waits for its words. */
-    var newText by mutableStateOf<Pair<Int, PPoint>?>(null)
-    /** Unfinished polygon. */
-    var polygon by mutableStateOf<Pair<Int, List<PPoint>>?>(null)
-        private set
     // What waits while the user chooses where to save. It is kept here because turning the phone rebuilds the screen.
     var afterSaveAs: () -> Unit = {}
     var wordFile: File? = null
@@ -243,9 +213,6 @@ class ReaderModel(
     /** What has been drawn on the slides of the presentation: strokes per page, as fractions of the screen. */
     val slideDrawings = mutableStateMapOf<Int, List<List<Offset>>>()
 
-    var pending by mutableStateOf<List<PendingMark>>(emptyList())
-        private set
-    var carried by mutableStateOf<CarriedMark?>(null)
     /** Name of the running long task and its progress from 0 to 1, or null. */
     var busy by mutableStateOf<Busy?>(null)
         private set
@@ -258,8 +225,7 @@ class ReaderModel(
         renderer.afterVisible = { page ->
             engine { PageInfo(runCatching { links(page) }.getOrDefault(emptyList()), if (isPdf) runCatching { forms.fields(page) }.getOrDefault(emptyList()) else emptyList()) }
                 ?.let { pageInfo[page] = it }
-            pending = pending.filter { it.page != page || it.revision > revision(page) }
-            if (carried?.let { it.page == page && it.revision <= revision(page) } == true) carried = null
+            marks.drawn(page)
         }
         renderer.lacksText = letters::lacksText
         renderer.readText = { letters.textOf(it) }
@@ -487,7 +453,7 @@ class ReaderModel(
     fun rest() {
         remember()
         writing.finishText()
-        choose(Tool.VIEW)
+        marks.choose(Tool.VIEW)
         finder.endSearch()
         letters.forget()
         renderer.rest()
@@ -599,12 +565,7 @@ class ReaderModel(
             if (page == null) readKeys()
             val result = attempt { engine(block) }
             if (result == null) {
-                // What was not added must not stay on the screen either.
-                pending = pending.filter { it.page != page }
-                if (carried != null) {
-                    carried = null
-                    selectedAnnot = null
-                }
+                marks.notAdded(page)
                 return@launch
             }
             if (page == null) structureChanged() else resized(page)
@@ -613,7 +574,7 @@ class ReaderModel(
         }
     }
 
-    private suspend fun showChanged(pages: List<Int>) {
+    internal suspend fun showChanged(pages: List<Int>) {
         for (p in pages) pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
         refreshState()
         renderer.refresh()
@@ -659,10 +620,7 @@ class ReaderModel(
     /** Gives up what is selected or unfinished on the pages. */
     private fun letGo() {
         letters.selection = null
-        selectedAnnot = null
-        carried = null
-        polygon = null
-        pending = emptyList()
+        marks.letGo()
         writing.textEdit = null
     }
 
@@ -733,274 +691,6 @@ class ReaderModel(
         }
     }
 
-    // ---- Tools --------------------------------------------------------------------------------
-
-    /** Whether [tool] rubs out what it has made before instead of making more. */
-    var erases by mutableStateOf(false)
-        private set
-
-    /** Changes between a tool and its own eraser. */
-    fun turnEraser() {
-        finishPolygon()
-        letters.clearSelection()
-        erases = !erases
-    }
-
-    fun choose(next: Tool) {
-        finishPolygon()
-        tool = next
-        erases = false
-        letters.selection = null
-        selectedAnnot = null
-    }
-
-    val style get() = settings.style(tool)
-
-    fun addInk(page: Int, stroke: List<PPoint>) {
-        val s = style
-        pend(page, Tool.INK, stroke, s)
-        edit(page) { annotations.addInk(page, listOf(stroke), s) }
-    }
-
-    fun addShape(page: Int, from: PPoint, to: PPoint) {
-        val t = tool
-        val rect = PRect.of(from, to)
-        if (hypot(rect.width, rect.height) < 4f) return
-        if (t == Tool.AREA) {
-            letters.copyArea(page, rect)
-            return
-        }
-        val s = style
-        pend(page, t, listOf(from, to), s)
-        edit(page) {
-            when (t) {
-                Tool.LINE, Tool.ARROW -> annotations.addLine(page, from, to, t == Tool.ARROW, s)
-                else -> annotations.addShape(page, t.kind!!, rect, s)
-            }
-        }
-    }
-
-    fun addPolygonPoint(page: Int, at: PPoint) {
-        val now = polygon
-        if (now != null && now.first != page) finishPolygon()
-        val points = polygon?.second.orEmpty()
-        // A tap on the first corner closes the shape.
-        if (points.size >= 3 && points.first().distanceTo(at) < 14f) finishPolygon() else polygon = page to points + at
-    }
-
-    fun finishPolygon() {
-        val (page, points) = polygon ?: return
-        polygon = null
-        if (points.size < 3) return
-        val s = settings.style(Tool.POLYGON)
-        pend(page, Tool.POLYGON, points, s)
-        edit(page) { annotations.addPolygon(page, points, s) }
-    }
-
-    private fun pend(page: Int, tool: Tool, points: List<PPoint>, style: AnnotStyle, quads: List<PQuad> = emptyList()) {
-        // Marks made quickly one after another each arrive with their own revision.
-        val next = maxOf(revision(page), pending.filter { it.page == page }.maxOfOrNull { it.revision } ?: 0) + 1
-        pending = pending + PendingMark(page, next, tool, points, quads, style)
-    }
-
-    private fun markText(page: Int, quads: List<PQuad>, with: Tool) {
-        val s = settings.style(with)
-        pend(page, with, emptyList(), s, quads)
-        edit(page) { annotations.addMarkup(page, with.kind!!, quads, s) }
-    }
-
-    /** Marks what a finger went over. Where no text is, an area can be blacked out. */
-    fun markText(page: Int, touch: TextTouch) {
-        val with = tool
-        letters.clearSelection()
-        scope.launch {
-            val quads = letters.textOf(page)?.run { touch.find(this)?.let(::areas) }.orEmpty()
-            when {
-                quads.isNotEmpty() -> markText(page, quads, with)
-                with == Tool.REDACT -> redactArea(page, PRect.of(touch.from, touch.to))
-                else -> say(R.string.msg_no_text_here)
-            }
-        }
-    }
-
-    fun markWord(page: Int, at: PPoint, reach: Float) {
-        val with = tool
-        scope.launch {
-            val quads = letters.textOf(page)?.run { wordAt(at, reach)?.let(::areas) }.orEmpty()
-            if (quads.isEmpty()) say(R.string.msg_no_text_here) else markText(page, quads, with)
-        }
-    }
-
-    fun markSelection(with: Tool) {
-        val s = letters.selection ?: return
-        letters.clearSelection()
-        markText(s.page, s.quads, with)
-    }
-
-    fun redactArea(page: Int, rect: PRect) = edit(page) {
-        val q = PQuad(PPoint(rect.x0, rect.y0), PPoint(rect.x1, rect.y0), PPoint(rect.x0, rect.y1), PPoint(rect.x1, rect.y1))
-        annotations.addMarkup(page, AnnotKind.REDACT, listOf(q), AnnotStyle())
-    }
-
-    /** One movement of the eraser over [page]. A single undo brings back all that it took. */
-    inner class Erasing(private val page: Int, private val radius: Float) {
-        private val whole = settings.eraseWhole
-        /** Null for all that is drawn. */
-        private val kind = tool.kind
-        /** They stay the same while a finger moves. */
-        private var letters: Lazy<List<Letter>>? = null
-        private val waiting = ArrayList<PPoint>()
-        private var last: PPoint? = null
-        private var isBusy = false
-        private var before = -1
-
-        /** What comes while the document is still at work is done in one go afterwards. */
-        fun along(points: List<PPoint>) {
-            waiting += points
-            if (isBusy) return
-            isBusy = true
-            scope.launch {
-                while (waiting.isNotEmpty()) {
-                    val path = listOfNotNull(last) + waiting
-                    last = path.last()
-                    waiting.clear()
-                    val hit = attempt {
-                        engine {
-                            if (before < 0) before = position
-                            annotations.erase(page, path, radius, whole, kind?.let(::setOf) ?: AnnotationEditor.DRAWN, letters ?: lazy { annotations.letters(page) }.also { letters = it }).also { if (it) joinSince(before) }
-                        }
-                    } ?: return@launch // Said once; this movement stays "busy" and does nothing more.
-                    if (hit) showChanged(listOf(page))
-                }
-                isBusy = false
-            }
-        }
-    }
-
-    fun addText(contents: String) {
-        val (page, at) = newText ?: return
-        newText = null
-        if (contents.isBlank()) return
-        val note = tool == Tool.NOTE
-        val s = style
-        edit(page, after = { id: AnnotId -> if (!note) select(id) }) {
-            if (note) annotations.addNote(page, at, contents.trim(), s) else annotations.addFreeText(page, at, contents.trimEnd(), s)
-        }
-        if (!note) choose(Tool.VIEW)
-    }
-
-    fun addStamp(page: Int, at: PPoint) {
-        val name = settings.lastStamp
-        edit(page) { annotations.addStamp(page, name, at) }
-    }
-
-    /** Puts an image, such as a signature, in the middle of the screen or into [field]. */
-    fun addImage(encoded: ByteArray, widthFraction: Float, field: FormField? = null) {
-        val page = field?.page ?: currentPage
-        val center = field?.rect?.let { PPoint(it.centerX, it.centerY) } ?: middleOf(page) ?: return
-        choose(Tool.VIEW)
-        edit(page, after = ::select) {
-            val before = position
-            val id = annotations.addImage(page, encoded, center, widthFraction)
-            if (field != null) {
-                // Fit into the field without distortion.
-                val r = annotations.get(id)!!.rect
-                val k = minOf(field.rect.width / r.width, field.rect.height / r.height)
-                val w = r.width * k
-                val h = r.height * k
-                annotations.setRect(id, PRect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2))
-                joinSince(before)
-            }
-            id
-        }
-    }
-
-    /** The middle of what is on the screen of [page]. */
-    private fun middleOf(page: Int): PPoint? = (viewport.visibleBoxes().firstOrNull { it.page == page }?.let(viewport::visiblePart) ?: pageSizes.getOrNull(page))
-        ?.let { PPoint(it.centerX, it.centerY) }
-
-    /** The formula that is being written. */
-    var formula by mutableStateOf<FormulaDraft<AnnotId>?>(null)
-
-    /** Puts a new formula on a free place near the middle of the screen, or in the place of the one at [id]. */
-    fun setFormula(drawing: Formula, id: AnnotId?) {
-        if (id != null) {
-            edit(id.page, after = { _: Unit -> select(id) }) { annotations.changeFormula(id, drawing) }
-            return
-        }
-        val page = currentPage
-        val visible = viewport.visibleBoxes().firstOrNull { it.page == page }?.let { viewport.visiblePart(it, clear = true) } ?: pageSizes.getOrNull(page) ?: return
-        choose(Tool.VIEW)
-        edit(page, after = { made: AnnotInfo? ->
-            carried = null
-            selectedAnnot = made
-            // On a full page it may have found its place further down.
-            if (made != null && !viewport.isVisible(page, made.rect)) goTo(page, made.rect, jump = false)
-        }) { annotations.get(annotations.addFormula(page, drawing, visible, FORMULA_SIZE, 0xFF000000.toInt())) }
-    }
-
-    // ---- Existing annotations -----------------------------------------------------------------
-
-    fun select(id: AnnotId) {
-        // Whatever is still on its way to its place is another one.
-        carried = null
-        scope.launch { selectedAnnot = engine { annotations.get(id) } }
-    }
-
-    fun deselect() {
-        selectedAnnot = null
-    }
-
-    /** Puts the selected mark into [to] on [page], which can be another one than it was on. */
-    fun moveSelected(page: Int, to: PRect) {
-        val a = selectedAnnot
-        if (a == null) {
-            carried = null
-            return
-        }
-        carried = CarriedMark(page, to, carried?.picture, revision(page) + 1)
-        // One without a number of its own cannot be found before it has got one.
-        val known = a.id.objectNumber != 0 || a.id.page == page
-        val chosen = a.copy(id = a.id.copy(page = page), rect = to).takeIf { known }
-        selectedAnnot = chosen
-        edit(page, too = a.id.page.takeIf { it != page }, after = { id: AnnotId ->
-            // Unless something else has been chosen or done meanwhile.
-            if (selectedAnnot === chosen) scope.launch { engine { annotations.get(id) }.let { if (selectedAnnot === chosen) selectedAnnot = it } }
-        }) { annotations.moveTo(a.id, page, to) }
-    }
-
-    /** Makes a picture of the mark for the time that it is on its way. */
-    fun lift(a: AnnotInfo, scale: Float, onPicture: (MarkPicture) -> Unit) {
-        // Lines are drawn a little beyond the points that they connect.
-        val area = a.rect.inset(-4f - 3 * (a.borderWidth ?: 0f))
-        val fine = minOf(scale, sqrt(MAX_PICTURE / (area.width * area.height)))
-        scope.launch {
-            val oled = settings.colorMode.isDark
-            engine { runCatching { PageRenderer.drawMark(this, a.id, area, fine, oled) }.getOrNull() }?.let { onPicture(MarkPicture(it.asImageBitmap(), area, a.rect)) }
-        }
-    }
-
-    fun restyleSelected(style: AnnotStyle) = selectedAnnot?.let { a ->
-        edit(a.id.page, after = { _: Unit -> select(a.id) }) { annotations.setStyle(a.id, style) }
-    }
-
-    fun setContents(id: AnnotId, contents: String) = edit(id.page, after = { _: Unit -> if (selectedAnnot != null) select(id) }) {
-        annotations.setContents(id, contents)
-    }
-
-    fun deleteAnnot(id: AnnotId) {
-        selectedAnnot = null
-        edit(id.page) { annotations.delete(id) }
-    }
-
-    suspend fun notesOf(page: Int): List<Note> = engine { runCatching { annotations.notes(page) }.getOrDefault(emptyList()) }.orEmpty()
-
-    fun applyRedactions() = edit(after = { n: Int -> say(if (n > 0) R.string.msg_redacted else R.string.msg_no_redactions) }) {
-        annotations.applyRedactions()
-    }
-
-    fun flatten() = edit(after = { _: Unit -> say(R.string.msg_flattened) }) { annotations.flatten() }
-
     // ---- Tapping the page ---------------------------------------------------------------------
 
     /**
@@ -1015,7 +705,7 @@ class ReaderModel(
         val info = pageInfo[page]
         info?.fields?.firstOrNull { it.rect.inset(-2f).contains(at) && it.kind != FieldKind.BUTTON }?.let { f ->
             if (canFill && !f.readOnly) {
-                selectedAnnot = null
+                marks.selectedAnnot = null
                 if (f.kind == FieldKind.CHECKBOX || f.kind == FieldKind.RADIO) edit(page, after = ::fieldsChanged) { forms.toggle(f) } else openField = f
                 return
             }
@@ -1025,10 +715,10 @@ class ReaderModel(
             val link = info?.links?.filter { it.rect.inset(-slop / 2).contains(at) }?.minByOrNull { it.rect.width * it.rect.height }
             when {
                 hit != null && hit.kind != AnnotKind.OTHER -> {
-                    carried = null
-                    selectedAnnot = hit
+                    marks.carried = null
+                    marks.selectedAnnot = hit
                 }
-                selectedAnnot != null -> selectedAnnot = null
+                marks.selectedAnnot != null -> marks.selectedAnnot = null
                 link != null -> when (val t = link.target) {
                     is LinkTarget.Internal -> goTo(t.page, t.y?.let { PRect(0f, it, 1f, it + 1f) })
                     is LinkTarget.External -> onLink(t.uri)
@@ -1152,7 +842,7 @@ class ReaderModel(
     }
 
     fun save(to: Uri = uri, encryption: Encryption = Encryption.Keep, then: () -> Unit = {}) = longTask(R.string.busy_saving) {
-        finishPolygon()
+        marks.finishPolygon()
         writing.showWritten()
         val file = files.newWorkFile(title)
         try {
@@ -1290,11 +980,7 @@ class ReaderModel(
         const val THUMB_WIDTH = 360
         /** So many pages are enough to tell who has written them. */
         const val AI_PAGES = 60
-        /** Pixels. */
-        const val MAX_PICTURE = 3_000_000f
         /** So many pages before and after the first one shown are looked at before it appears. */
         const val NEAR = 6
-        /** Letters of a new formula, in points. */
-        const val FORMULA_SIZE = 16f
     }
 }
