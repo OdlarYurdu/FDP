@@ -297,7 +297,7 @@ class UiTest {
         val end = System.currentTimeMillis() + limit
         while (!onMain(condition)) {
             if (System.currentTimeMillis() > end) {
-                val state = if (finger.isEmpty()) "" else onMain { ", finger $finger, row ${model.viewport.row}, swipe ${model.viewport.swipe}, selection ${model.selection != null}, tool ${model.tool}" }
+                val state = if (finger.isEmpty()) "" else onMain { ", finger $finger, row ${model.viewport.row}, swipe ${model.viewport.swipe}, selection ${model.letters.selection != null}, tool ${model.tool}" }
                 shot("timeout")
                 throw AssertionError("Timed out: $what$state")
             }
@@ -591,7 +591,7 @@ class UiTest {
             }
             send(MotionEvent.ACTION_UP, 1f, wait = true)
             until("turned") { model.viewport.swipe == 0f && model.currentPage == 3 }
-            assertNull(onMain { model.selection })
+            assertNull(onMain { model.letters.selection })
 
             // The touch is heard of at once, but what the finger does next only after the time of a long press.
             start = SystemClock.uptimeMillis()
@@ -603,7 +603,7 @@ class UiTest {
             }
             send(MotionEvent.ACTION_UP, 1f, wait = true)
             until("turned again") { model.viewport.swipe == 0f && model.currentPage == 4 }
-            assertNull(onMain { model.selection })
+            assertNull(onMain { model.letters.selection })
 
             // The page follows the finger already when the app gets busy, as with drawing the next one.
             start = SystemClock.uptimeMillis()
@@ -619,7 +619,7 @@ class UiTest {
             }
             send(MotionEvent.ACTION_UP, 1f, wait = true)
             until("turned once more") { model.viewport.swipe == 0f && model.currentPage == 5 }
-            assertNull(onMain { model.selection })
+            assertNull(onMain { model.letters.selection })
 
             // Below the page there is nothing to select, however long the finger rests there before it moves.
             onMain { model.viewport.applyFit(FitMode.PAGE) }
@@ -848,13 +848,13 @@ class UiTest {
         // Pressed down it rolls a little, further than what counts as moving otherwise. It also may miss the letters.
         for ((dx, dy) in listOf(0f to 0f, 12f to 0f, 0f to 11f, -8f to -8f)) {
             touch(Triple(0, x, y), Triple(200, x, y), Triple(380, x + dx * dp, y + dy * dp), Triple(900, x + dx * dp, y + dy * dp))
-            until("selected in spite of $dx, $dy") { model.selection?.text == "qüvvə" }
-            onMain { model.clearSelection() }
+            until("selected in spite of $dx, $dy") { model.letters.selection?.text == "qüvvə" }
+            onMain { model.letters.clearSelection() }
         }
         // A finger that moves at once still moves the page.
         val before = onMain { model.viewport.oy }
         touch(Triple(0, x, y), Triple(160, x, y - 120 * dp), Triple(900, x, y - 120 * dp))
-        assertTrue(onMain { model.selection == null && model.viewport.oy < before - 60 * dp })
+        assertTrue(onMain { model.letters.selection == null && model.viewport.oy < before - 60 * dp })
 
         // Along a line, a little below its middle: nothing was marked this way.
         goTo(1)
@@ -879,12 +879,12 @@ class UiTest {
         val word = at("etmir. Təyyarənin qanadı", 1)
         val x = word.x.toFloat()
         val y = word.y.toFloat()
-        until("its letters are known") { !model.lacksText(1) }
+        until("its letters are known") { !model.letters.lacksText(1) }
         val release = CountDownLatch(1)
         val busy = thread { runBlocking(Engine.dispatcher) { release.await(60, TimeUnit.SECONDS) } }
         try {
             touch(Triple(0, x, y), Triple(1_200, x, y))
-            until("selected at once", 3_000) { model.selection?.text == "Təyyarənin" }
+            until("selected at once", 3_000) { model.letters.selection?.text == "Təyyarənin" }
             assertTrue(busy.isAlive)
         } finally {
             release.countDown()
@@ -896,23 +896,23 @@ class UiTest {
         val (at, meant) = onMain {
             val vp = model.viewport
             val box = vp.visibleBoxes().first { it.page == 1 }
-            val end = vp.toScreen(box, model.selection!!.quads.last().lr)
+            val end = vp.toScreen(box, model.letters.selection!!.quads.last().lr)
             Offset(end.x + 25 * dp, end.y + 9 * dp).let { it to vp.toPage(box, it.x, it.y) }
         }
         val reach = onMain { 32 * dp / model.viewport.let { vp -> vp.scale * vp.visibleBoxes().first { it.page == 1 }.factor } }
         val expected = runBlocking(Engine.dispatcher) { PdfSession.open(demoFile(), fonts = BundledFonts(target)).use { it.pageText(1).run { copy(wordAt(meant, reach)!!) } } }
         assertNotEquals("Təyyarənin", expected)
         touch(Triple(0, at.x, at.y), Triple(1_200, at.x, at.y))
-        until("$expected beside the handle") { model.selection?.text == expected }
+        until("$expected beside the handle") { model.letters.selection?.text == expected }
         shot("16-beside-the-handle")
         // Moved at once, it still pulls the end of the selection.
         val (from, length) = onMain {
             val vp = model.viewport
-            val end = vp.toScreen(vp.visibleBoxes().first { it.page == 1 }, model.selection!!.quads.last().lr)
-            Offset(end.x + 6 * dp, end.y + 9 * dp) to model.selection!!.text.length
+            val end = vp.toScreen(vp.visibleBoxes().first { it.page == 1 }, model.letters.selection!!.quads.last().lr)
+            Offset(end.x + 6 * dp, end.y + 9 * dp) to model.letters.selection!!.text.length
         }
         touch(Triple(0, from.x, from.y), Triple(300, from.x - 12 * dp, from.y + 40 * dp), Triple(500, from.x - 12 * dp, from.y + 40 * dp))
-        until("a longer selection") { model.selection!!.text.length > length }
+        until("a longer selection") { model.letters.selection!!.text.length > length }
     }
 
     /** What impatient fingers do. Each of these did nothing, or zoomed. */
@@ -926,8 +926,8 @@ class UiTest {
         val scale = onMain { model.viewport.scale }
         fun bars() = device.wait(Until.hasObject(By.desc(s(R.string.more))), 2_000) == true
         fun selected(what: String) {
-            until(what) { model.selection?.text == "Təyyarənin" }
-            onMain { model.clearSelection() }
+            until(what) { model.letters.selection?.text == "Təyyarənin" }
+            onMain { model.letters.clearSelection() }
             assertEquals(what, scale, onMain { model.viewport.scale }, 0.001f)
         }
         // A tap, and the same place again at once, this time held.
@@ -942,14 +942,14 @@ class UiTest {
         assertFalse("the first tap counts as well", bars())
         // It slips when it comes down, which moves the page a little, and then rests.
         touchDirectly(Triple(0, x, y - 14 * dp), Triple(100, x, y), Triple(1_400, x, y))
-        until("after slipping") { model.selection != null }
+        until("after slipping") { model.letters.selection != null }
         shot("16-hasty")
-        onMain { model.clearSelection() }
+        onMain { model.letters.clearSelection() }
         // Two quick taps still zoom.
         touchDirectly(Triple(0, x, y), Triple(40, x, y))
         touchDirectly(Triple(0, x, y), Triple(40, x, y))
         until("zoomed") { model.viewport.scale > scale * 1.2f }
-        assertNull(onMain { model.selection })
+        assertNull(onMain { model.letters.selection })
     }
 
     /** The voice of the emulator may be missing, so what it would say is told here. */
@@ -3535,10 +3535,10 @@ class UiTest {
                 if (onMain { model.viewport.width } == device.displayWidth) device.pressBack() else tap(R.string.bar_contents)
                 Thread.sleep(700)
                 goTo(1)
-                onMain { model.selectWord(1, place, 20f) {} }
-                until("a word") { model.selection != null }
+                onMain { model.letters.selectWord(1, place, 20f) {} }
+                until("a word") { model.letters.selection != null }
                 show("selection")
-                onMain { model.clearSelection() }
+                onMain { model.letters.clearSelection() }
                 note("Yadda saxla")
                 show("changed")
                 tap(R.string.bar_annotate)

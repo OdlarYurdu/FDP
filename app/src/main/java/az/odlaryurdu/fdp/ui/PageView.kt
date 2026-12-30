@@ -495,7 +495,7 @@ private class PageGestures(
 
     // Moves the ends of a text selection.
     private suspend fun AwaitPointerEventScope.selectionHandle(down: PointerInputChange): Boolean {
-        val s = model.selection ?: return false
+        val s = model.letters.selection ?: return false
         val box = vp.visibleBoxes().firstOrNull { it.page == s.page } ?: return false
         val (startAt, endAt) = handlePoints(vp, box, s.quads)
         val knob = HANDLE.toPx()
@@ -514,7 +514,7 @@ private class PageGestures(
         val letter = if (movesEnd) s.quads.last().let { vp.toScreen(box, middle(it.ur, it.lr)) } else s.quads.first().let { vp.toScreen(box, middle(it.ul, it.ll)) }
         val grip = Offset(letter.x, letter.y) - down.position
         drag(down) { c ->
-            model.moveSelection(s.page, if (movesEnd) s.range.first else s.range.last, vp.toPage(box, c.position.x + grip.x, c.position.y + grip.y))
+            model.letters.moveSelection(s.page, if (movesEnd) s.range.first else s.range.last, vp.toPage(box, c.position.x + grip.x, c.position.y + grip.y))
         }
         zoom()
         return true
@@ -687,14 +687,14 @@ private class PageGestures(
             val e = awaitPointerEvent()
             if (e.changes.count { it.pressed } > 1) {
                 onLive(null)
-                model.clearSelection()
+                model.letters.clearSelection()
                 transform(e)
                 return true
             }
             val c = e.changes.firstOrNull { it.id == down.id } ?: break
             if (c.isTakenAway) {
                 onLive(null)
-                model.clearSelection()
+                model.letters.clearSelection()
                 return true
             }
             if ((c.position - down.position).getDistance() > slop) far = true
@@ -711,13 +711,13 @@ private class PageGestures(
             c.historical.forEach { add(it.position) }
             add(c.position)
             c.consume()
-            if (tool.marksText && far) model.selectAlong(page, touch())
+            if (tool.marksText && far) model.letters.selectAlong(page, touch())
             // Two fingers that are about to zoom rub nothing out.
             if (eraser != null && (far || !c.pressed) && erased < points.size) {
                 eraser.along(points.drop(erased))
                 erased = points.size
             }
-            if (!tool.marksText || tool == Tool.REDACT && far && model.selection == null) {
+            if (!tool.marksText || tool == Tool.REDACT && far && model.letters.selection == null) {
                 onLive(if (eraser != null) LiveMark(page, tool, AnnotStyle(width = radius * 2), points.takeLast(1)) else LiveMark(page, tool, style, points.toList()))
             }
             if (!c.pressed) break
@@ -733,7 +733,7 @@ private class PageGestures(
     }
 
     private suspend fun AwaitPointerEventScope.panOrTap(down: PointerInputChange, wasMoving: Boolean, speed: Float) {
-        vp.pageAt(down.position.x, down.position.y)?.let { (box, _) -> model.touched(box.page) }
+        vp.pageAt(down.position.x, down.position.y)?.let { (box, _) -> model.letters.touched(box.page) }
         val slop = viewConfiguration.touchSlop
         val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         var moved = Offset.Zero
@@ -756,7 +756,7 @@ private class PageGestures(
                     if (longPress(down)) return
                     // With nothing to select there, the finger can still move the page.
                     held = true
-                    vp.pageAt(down.position.x, down.position.y)?.let { (box, _) -> model.tellOfPicture(box.page) }
+                    vp.pageAt(down.position.x, down.position.y)?.let { (box, _) -> model.letters.tellOfPicture(box.page) }
                 }
                 continue
             }
@@ -874,14 +874,14 @@ private class PageGestures(
         val (box, at) = vp.pageAt(on.x, on.y) ?: return false
         if (!model.canCopy && !model.canAnnotate) return false
         val px = vp.scale * box.factor
-        if (!model.selectWord(box.page, at, HOLD_REACH.toPx() / px, onLongPress)) return false
+        if (!model.letters.selectWord(box.page, at, HOLD_REACH.toPx() / px, onLongPress)) return false
         val now = currentEvent.changes.firstOrNull { it.id == down.id }?.position ?: on
         // Moving on without lifting extends the selection.
         var extends = false
         drag(down) { c ->
             if (!extends && (c.position - now).getDistance() < viewConfiguration.touchSlop) return@drag
             extends = true
-            model.extendSelection(box.page, vp.toPage(box, c.position.x, c.position.y), STRAY.toPx() / px)
+            model.letters.extendSelection(box.page, vp.toPage(box, c.position.x, c.position.y), STRAY.toPx() / px)
         }
         zoom()
         return true
@@ -940,7 +940,7 @@ private class PageGestures(
         }
         when {
             hit != null -> hit.let { (box, at) -> model.tap(box.page, at, TAP_REACH.toPx() / (vp.scale * box.factor), onLink, onTapEmpty) }
-            model.selection != null -> model.clearSelection()
+            model.letters.selection != null -> model.letters.clearSelection()
             else -> onTapEmpty()
         }
         // Another finger that came soon after, but elsewhere, begins something of its own.
@@ -1094,13 +1094,13 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
             drawMark(Tool.POLYGON, model.settings.style(Tool.POLYGON), points, emptyList(), px, colors, ::at, ::fill, closed = false)
             points.forEach { drawCircle(colors.accent, 5.dp.toPx(), at(it)) }
         }
-        model.selection?.takeIf { it.page == page }?.quads?.forEach { fill(it, colors.selection) }
+        model.letters.selection?.takeIf { it.page == page }?.quads?.forEach { fill(it, colors.selection) }
         model.textEdit?.takeIf { it.target.page == page }?.let { t ->
             val b = vp.toScreen(box, t.area.inset(-3f))
             drawRoundRect(colors.accent, Offset(b.x0, b.y0), Size(b.width, b.height), CornerRadius(3.dp.toPx()), Stroke(1.5.dp.toPx()))
         }
     }
-    model.selection?.takeIf { it.page == page && !model.tool.marksText }?.let { s ->
+    model.letters.selection?.takeIf { it.page == page && !model.tool.marksText }?.let { s ->
         val (a, b) = handlePoints(vp, box, s.quads)
         drawHandle(a, -1, colors.accent)
         drawHandle(b, 1, colors.accent)

@@ -46,7 +46,6 @@ import az.odlaryurdu.fdp.engine.PQuad
 import az.odlaryurdu.fdp.engine.PRect
 import az.odlaryurdu.fdp.engine.Note
 import az.odlaryurdu.fdp.engine.PageLink
-import az.odlaryurdu.fdp.engine.PageText
 import az.odlaryurdu.fdp.engine.word.NotesDocument
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.engine.PdfSession
@@ -81,21 +80,6 @@ import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.hypot
-
-/** Selected letters: [range] are their numbers on the page, [place] is where they are in its whole text. */
-class Selection(val page: Int, val range: IntRange, val place: IntRange, val quads: List<PQuad>, val text: String)
-
-/**
- * A finger that went from [from] to [to] over text. It may begin up to [reach] beside it and then stray from its line by [stray].
- * It takes whole words, unless the letters are at least [exact] high: then it can hit each of them.
- */
-class TextTouch(val from: PPoint, val to: PPoint, private val reach: Float, private val stray: Float, private val exact: Float) {
-    fun find(text: PageText): IntRange? {
-        val letter = text.wordAt(from, reach, whole = false) ?: return null
-        val words = text.heightOf(letter.first) < exact
-        return text.between(if (words) text.wordAt(from, reach) ?: letter else letter, to, stray, words)
-    }
-}
 
 /** Interactive things on a page, read after it has been drawn. */
 class PageInfo(val links: List<PageLink>, val fields: List<FormField>)
@@ -172,6 +156,7 @@ class ReaderModel(
 
     // ---- Parts --------------------------------------------------------------------------------
 
+    val letters = PageLetters(this)
     val finder = Finder(this)
     val aloud = ReadAloud(this)
     val pages = Pages(this)
@@ -243,10 +228,8 @@ class ReaderModel(
 
     var tool by mutableStateOf(Tool.VIEW)
         private set
-    var selection by mutableStateOf<Selection?>(null)
-        private set
     var selectedAnnot by mutableStateOf<AnnotInfo?>(null)
-        private set
+        internal set
     var openField by mutableStateOf<FormField?>(null)
     var textEdit by mutableStateOf<TextEdit?>(null)
         private set
@@ -269,7 +252,6 @@ class ReaderModel(
     var pending by mutableStateOf<List<PendingMark>>(emptyList())
         private set
     var carried by mutableStateOf<CarriedMark?>(null)
-    var areaCopy by mutableStateOf<Bitmap?>(null)
     /** Name of the running long task and its progress from 0 to 1, or null. */
     var busy by mutableStateOf<Busy?>(null)
         private set
@@ -285,8 +267,8 @@ class ReaderModel(
             pending = pending.filter { it.page != page || it.revision > revision(page) }
             if (carried?.let { it.page == page && it.revision <= revision(page) } == true) carried = null
         }
-        renderer.lacksText = ::lacksText
-        renderer.readText = { textOf(it) }
+        renderer.lacksText = letters::lacksText
+        renderer.readText = { letters.textOf(it) }
     }
 
     // ---- Opening and closing ------------------------------------------------------------------
@@ -513,7 +495,7 @@ class ReaderModel(
         finishText()
         choose(Tool.VIEW)
         finder.endSearch()
-        texts.clear()
+        letters.forget()
         renderer.rest()
     }
 
@@ -682,7 +664,7 @@ class ReaderModel(
 
     /** Gives up what is selected or unfinished on the pages. */
     private fun letGo() {
-        selection = null
+        letters.selection = null
         selectedAnnot = null
         carried = null
         polygon = null
@@ -757,7 +739,7 @@ class ReaderModel(
     /** Changes between a tool and its own eraser. */
     fun turnEraser() {
         finishPolygon()
-        clearSelection()
+        letters.clearSelection()
         erases = !erases
     }
 
@@ -765,7 +747,7 @@ class ReaderModel(
         finishPolygon()
         tool = next
         erases = false
-        selection = null
+        letters.selection = null
         selectedAnnot = null
     }
 
@@ -782,7 +764,7 @@ class ReaderModel(
         val rect = PRect.of(from, to)
         if (hypot(rect.width, rect.height) < 4f) return
         if (t == Tool.AREA) {
-            copyArea(page, rect)
+            letters.copyArea(page, rect)
             return
         }
         val s = style
@@ -827,9 +809,9 @@ class ReaderModel(
     /** Marks what a finger went over. Where no text is, an area can be blacked out. */
     fun markText(page: Int, touch: TextTouch) {
         val with = tool
-        clearSelection()
+        letters.clearSelection()
         scope.launch {
-            val quads = textOf(page)?.run { touch.find(this)?.let(::areas) }.orEmpty()
+            val quads = letters.textOf(page)?.run { touch.find(this)?.let(::areas) }.orEmpty()
             when {
                 quads.isNotEmpty() -> markText(page, quads, with)
                 with == Tool.REDACT -> redactArea(page, PRect.of(touch.from, touch.to))
@@ -841,14 +823,14 @@ class ReaderModel(
     fun markWord(page: Int, at: PPoint, reach: Float) {
         val with = tool
         scope.launch {
-            val quads = textOf(page)?.run { wordAt(at, reach)?.let(::areas) }.orEmpty()
+            val quads = letters.textOf(page)?.run { wordAt(at, reach)?.let(::areas) }.orEmpty()
             if (quads.isEmpty()) say(R.string.msg_no_text_here) else markText(page, quads, with)
         }
     }
 
     fun markSelection(with: Tool) {
-        val s = selection ?: return
-        clearSelection()
+        val s = letters.selection ?: return
+        letters.clearSelection()
         markText(s.page, s.quads, with)
     }
 
@@ -1023,8 +1005,8 @@ class ReaderModel(
      * nothing is there, and [onLink] for links that leave the document.
      */
     fun tap(page: Int, at: PPoint, slop: Float, onLink: (String) -> Unit, onNothing: () -> Unit) {
-        if (selection != null) {
-            clearSelection()
+        if (letters.selection != null) {
+            letters.clearSelection()
             return
         }
         val info = pageInfo[page]
@@ -1062,94 +1044,6 @@ class ReaderModel(
     private fun fieldsChanged(others: List<Int>) {
         for (p in others) pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
         renderer.refresh()
-    }
-
-    // ---- Text selection -----------------------------------------------------------------------
-
-    /**
-     * The letters of the last pages, each with the revision it was read at, or null where that failed. The engine does one
-     * thing at a time, and drawing a page full of pictures takes seconds: a finger that rests on a word must not wait for that.
-     */
-    private val texts = LinkedHashMap<Int, Pair<Int, PageText?>>()
-
-    fun lacksText(page: Int) = texts[page]?.first != revision(page)
-
-    private suspend fun textOf(page: Int): PageText? {
-        if (lacksText(page)) {
-            val now = revision(page)
-            val text = engine { runCatching { pageText(page) }.getOrNull() }
-            texts.remove(page)
-            texts[page] = now to text
-            while (texts.size > TEXTS) texts.remove(texts.keys.first())
-            return text
-        }
-        return texts[page]?.second
-    }
-
-    /** A finger has come down on the page and may stay to select something. */
-    fun touched(page: Int) {
-        if (!lacksText(page)) return
-        renderer.makeWay()
-        scope.launch { textOf(page) }
-    }
-
-    private var selecting: Job? = null
-    /** The word that a finger is held on, from which it can go on selecting. */
-    private var heldWord: IntRange? = null
-
-    private fun select(page: Int, find: PageText.() -> IntRange?, then: (Selection) -> Unit = {}) {
-        selecting?.cancel()
-        selecting = scope.launch {
-            val text = textOf(page) ?: return@launch
-            // A page can have so many letters that the screen would falter.
-            val found = withContext(Dispatchers.Default) { text.find()?.let { Selection(page, it, text.placesOf(it), text.areas(it), text.copy(it)) } }?.takeIf { it.quads.isNotEmpty() } ?: return@launch
-            selection = found
-            then(found)
-        }
-    }
-
-    /**
-     * Selects the word nearest to a finger, if one is within [reach], and then calls [onFound]. Returns false when it is known
-     * that there is none.
-     */
-    fun selectWord(page: Int, at: PPoint, reach: Float, onFound: () -> Unit): Boolean {
-        if (!lacksText(page) && texts[page]?.second?.wordAt(at, reach) == null) return false
-        selectedAnnot = null
-        heldWord = null
-        select(page, { wordAt(at, reach) }) {
-            heldWord = it.range
-            onFound()
-        }
-        return true
-    }
-
-    /** Says why no word can be selected on a page that is only a picture. */
-    fun tellOfPicture(page: Int) {
-        if (canEdit && !lacksText(page) && texts[page]?.second?.size == 0) say(R.string.msg_scan_needs_ocr)
-    }
-
-    /** Goes on selecting from the word that [selectWord] has found. */
-    fun extendSelection(page: Int, to: PPoint, stray: Float) {
-        val from = heldWord ?: return
-        select(page, { between(from, to, stray, words = true) })
-    }
-
-    /** Moves one end of the selection to [to], while the letter [fixed] at the other end stays. */
-    fun moveSelection(page: Int, fixed: Int, to: PPoint) = select(page, { upTo(fixed, to) })
-
-    fun selectAlong(page: Int, touch: TextTouch) = select(page, { touch.find(this) })
-
-    fun selectPage(page: Int) = select(page, { if (size > 0) 0..<size else null })
-
-    fun clearSelection() {
-        selecting?.cancel()
-        selection = null
-    }
-
-    private fun copyArea(page: Int, rect: PRect) {
-        scope.launch {
-            areaCopy = engine { PageRenderer.draw(this, page, rect, minOf(300f / 72f, 3000f / maxOf(rect.width, rect.height))) }
-        }
     }
 
     // ---- Printed text -------------------------------------------------------------------------
@@ -1514,8 +1408,6 @@ class ReaderModel(
         const val AI_PAGES = 60
         /** Pixels. */
         const val MAX_PICTURE = 3_000_000f
-        /** So many pages keep their letters ready. */
-        const val TEXTS = 6
         /** So many pages before and after the first one shown are looked at before it appears. */
         const val NEAR = 6
         /** Letters of a new formula, in points. */

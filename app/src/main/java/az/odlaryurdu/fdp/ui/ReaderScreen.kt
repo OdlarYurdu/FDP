@@ -306,7 +306,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         when {
             panel -> panel = false
             model.textEdit != null -> model.finishText()
-            model.selection != null -> model.clearSelection()
+            model.letters.selection != null -> model.letters.clearSelection()
             model.selectedAnnot != null -> model.deselect()
             searching -> { searching = false; model.finder.endSearch() }
             annotating || model.tool != Tool.VIEW -> endModes()
@@ -518,7 +518,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             FieldDialog(model, f)
         }
     }
-    model.areaCopy?.let { AreaDialog(app, it) { model.areaCopy = null } }
+    model.letters.areaCopy?.let { AreaDialog(app, it) { model.letters.areaCopy = null } }
     openLink?.let { uri ->
         ConfirmDialog(stringResource(R.string.open_link), Names.honest(uri), stringResource(R.string.open), { openLink = null }) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.onFailure { model.say(R.string.msg_no_app) }

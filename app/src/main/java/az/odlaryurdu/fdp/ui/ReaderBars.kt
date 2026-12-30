@@ -141,7 +141,7 @@ private fun BoxScope.Floating(vp: Viewport, target: () -> PRect?, content: @Comp
 
 @Composable
 fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String) -> Unit) {
-    val s = model.selection ?: return
+    val s = model.letters.selection ?: return
     if (model.tool.marksText) return
     val vp = model.viewport
     val clipboard = LocalClipboard.current
@@ -152,7 +152,7 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             if (model.canCopy) IconAction(Icons.Rounded.ContentCopy, R.string.copy) {
                 scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, s.text))) }
-                model.clearSelection()
+                model.letters.clearSelection()
             }
             if (model.canAnnotate) {
                 for (t in listOf(Tool.HIGHLIGHT, Tool.UNDERLINE, Tool.STRIKEOUT)) Box {
@@ -160,14 +160,14 @@ fun BoxScope.SelectionBar(model: ReaderModel, speech: Speech, onSearch: (String)
                     InkLine(model.settings.style(t).color, 6.dp)
                 }
             }
-            IconAction(Icons.Rounded.SelectAll, R.string.select_page) { model.selectPage(s.page) }
+            IconAction(Icons.Rounded.SelectAll, R.string.select_page) { model.letters.selectPage(s.page) }
             IconAction(Icons.Rounded.Search, R.string.search) {
                 onSearch(s.text.lineSequence().first().trim())
-                model.clearSelection()
+                model.letters.clearSelection()
             }
             IconAction(Icons.AutoMirrored.Rounded.VolumeUp, R.string.read_aloud) {
                 speech.read(s.page..s.page, model.settings.speechRate, model.aloud, s.place)
-                model.clearSelection()
+                model.letters.clearSelection()
             }
             if (model.canCopy) IconAction(Icons.Rounded.Share, R.string.share) { shareText(context, s.text) }
         }
