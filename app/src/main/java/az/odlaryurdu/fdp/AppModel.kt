@@ -195,21 +195,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val opened = named(withContext(Dispatchers.IO) { files.open(source, hints.remove(source)) })
                 if (opened.isNew || isStray(opened.uri)) made = opened.uri
                 val work = opened.workFile
-                // Getting and converting the file can take long, and meanwhile one can go on writing in the open one.
-                suspend fun later(): Boolean {
-                    snapshotFlow { isBusy() }.first { !it }
-                    if (editor?.isDirty != true) {
-                        closeEditor(reopen = false)
-                        val changed = readerOf(opened.uri)?.takeIf { it.isDirty } ?: return false
-                        work.delete()
-                        switchTo(changed)
-                        return true
-                    }
-                    work.delete()
-                    openNext = opened.uri
-                    return true
-                }
-                if (later()) return@launch
+                if (later(opened)) return@launch
                 val isWord = withContext(Dispatchers.IO) { WordFile.isWord(work) }
                 val isOldSlides = !isWord && withContext(Dispatchers.IO) { OldSlides.isOldSlides(work) }
                 val isSlides = isOldSlides || !isWord && withContext(Dispatchers.IO) { WordFile.isSlides(work) }
@@ -218,56 +204,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val book = if (isOffice) null else withContext(Dispatchers.IO) { converter.bookOf(work, opened.title) }
                 val text = if (isOffice || book != null) null else withContext(Dispatchers.IO) { TextPages.kindOf(work, opened.title) }
                 when {
-                    isOffice -> {
-                        val pdf = files.newWorkFile("x.pdf")
-                        val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
-                        val office = if (isOldWord || isOldSlides) converter.fromOld(work, isOldSlides) else work
-                        try {
-                            withContext(Dispatchers.IO) { WordFile.check(office); if (!isSlides) WordFile.useUsualNames(office) }
-                            if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
-                                // Where one has read before comes with the finished pages.
-                                if (editor == null && library[opened.uri.toString()]?.let { it.page > 0 || it.fraction > 0 } != true) preview = Preview(opened.title, settings.colorMode.isDark) { opener?.cancel() }
-                                val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), office, pdf, preview) else { WordToPdf.convert(getApplication(), office, pdf, preview = preview); true }
-                                // Next time a slide that is missing now may be drawn.
-                                if (whole) withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
-                            }
-                        } catch (e: Throwable) {
-                            office.delete()
-                            pdf.delete()
-                            throw e
-                        }
-                        if (later()) { office.delete(); pdf.delete() } else {
-                            preview?.place()?.let { (page, part) -> library.update(opened.uri.toString(), opened.title) { it.copy(page = page, fraction = part) } }
-                            show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
-                            reader?.let { new ->
-                                withTimeoutOrNull(3000) { snapshotFlow { new.phase }.first { it != ReaderModel.Phase.Loading } }
-                                // Until its first page is drawn as well.
-                                if (preview?.isSeen == true) withTimeoutOrNull(1500) { snapshotFlow { new.phase != ReaderModel.Phase.Ready || new.renderer.base.isNotEmpty() }.first { it } }
-                            }
-                        }
-                    }
-                    book != null -> if (!later()) {
+                    isOffice -> showOffice(opened, isSlides, isOld = isOldWord || isOldSlides)
+                    book != null -> if (!later(opened)) {
                         val source = ReaderModel.TableSource(book, gridFonts, getApplication<Application>().resources.displayMetrics.density) { pdf -> converter.print(book, opened.uri, work, pdf) }
                         show(opened.uri, opened.title, files.newWorkFile("x.pdf"), unsaved = false, word = work, table = source)
                     }
-                    text != null -> {
-                        val pdf = files.newWorkFile("x.pdf")
-                        try {
-                            val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
-                            if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
-                                TextToPdf.convert(getApplication(), work, text, pdf)
-                                withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
-                            }
-                        } catch (e: Throwable) {
-                            work.delete()
-                            pdf.delete()
-                            throw e
-                        }
-                        if (later()) pdf.delete() else show(opened.uri, opened.title, pdf, unsaved = false, word = work)
-                    }
+                    text != null -> showText(opened, text)
                     // Only the editor can ask for the password of a Word document.
                     withContext(Dispatchers.IO) { WordFile.isEncrypted(work, opened.title) } -> {
-                        if (later()) return@launch
+                        if (later(opened)) return@launch
                         library.update(opened.uri.toString(), opened.title) { it.copy(openedAt = System.currentTimeMillis()) }
                         editWord(opened.uri, opened.title, work, unsaved = false, protected = true)
                     }
@@ -277,26 +222,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         if (kind in OldBook.TYPES) withContext(Dispatchers.IO) { converter.oldBook(work) }
                         throw IOException(getApplication<Application>().getString(if (kind in SLIDES_TYPES) R.string.slides_protected else if (kind in XlsxBook.TYPES) R.string.table_protected else R.string.office_old))
                     }
-                    else -> if (!later()) show(opened.uri, opened.title, work, unsaved = false)
+                    else -> if (!later(opened)) show(opened.uri, opened.title, work, unsaved = false)
                 }
             } catch (e: CancellationException) {
                 made?.takeIf(::isStray)?.let(files::forget)
                 throw e
             } catch (e: Throwable) {
-                // A document that is too large for the memory is one that cannot be opened.
-                if (e !is Exception && e !is OutOfMemoryError) throw e
-                messages.trySend(Message.of(e, R.string.msg_cannot_open))
-                // Access was withdrawn or the copy in the app is gone: such an entry is only in the way. Any other document
-                // may be on a card or in a cloud that cannot be reached at the moment.
-                val gone = if (source.scheme == "file") !source.toFile().exists() else e.cause is SecurityException
-                val entry = library[source.toString()]
-                // What the user has pinned or marked stays until the user removes it.
-                if (gone && entry != null && !entry.pinned && entry.bookmarks.isEmpty()) {
-                    library.remove(entry.uri)
-                    files.forget(source)
-                }
-                // A copy of what cannot be opened is nowhere to be seen, so nobody could delete it.
-                made?.takeIf(::isStray)?.let(files::forget)
+                notOpened(e, source, made)
             } finally {
                 preview?.close()
                 preview = null
@@ -309,6 +241,91 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var opener: Job? = null
+
+    /**
+     * Getting and converting the file can take long, and meanwhile one can go on writing in the open one.
+     * @return whether [opened] cannot be shown now; its file is gone then
+     */
+    private suspend fun later(opened: DocumentFiles.Opened): Boolean {
+        snapshotFlow { isBusy() }.first { !it }
+        if (editor?.isDirty != true) {
+            closeEditor(reopen = false)
+            val changed = readerOf(opened.uri)?.takeIf { it.isDirty } ?: return false
+            opened.workFile.delete()
+            switchTo(changed)
+            return true
+        }
+        opened.workFile.delete()
+        openNext = opened.uri
+        return true
+    }
+
+    /** Makes the pages of a document of Word or a presentation, or takes those of the last time, and shows them. */
+    private suspend fun showOffice(opened: DocumentFiles.Opened, isSlides: Boolean, isOld: Boolean) {
+        val work = opened.workFile
+        val pdf = files.newWorkFile("x.pdf")
+        val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
+        val office = if (isOld) converter.fromOld(work, isSlides) else work
+        try {
+            withContext(Dispatchers.IO) { WordFile.check(office); if (!isSlides) WordFile.useUsualNames(office) }
+            if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
+                // Where one has read before comes with the finished pages.
+                if (editor == null && library[opened.uri.toString()]?.let { it.page > 0 || it.fraction > 0 } != true) preview = Preview(opened.title, settings.colorMode.isDark) { opener?.cancel() }
+                val whole = if (isSlides) WordToPdf.convertSlides(getApplication(), office, pdf, preview) else { WordToPdf.convert(getApplication(), office, pdf, preview = preview); true }
+                // Next time a slide that is missing now may be drawn.
+                if (whole) withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+            }
+        } catch (e: Throwable) {
+            office.delete()
+            pdf.delete()
+            throw e
+        }
+        if (later(opened)) { office.delete(); pdf.delete() } else {
+            preview?.place()?.let { (page, part) -> library.update(opened.uri.toString(), opened.title) { it.copy(page = page, fraction = part) } }
+            show(opened.uri, opened.title, pdf, unsaved = false, word = office, isSlides = isSlides)
+            reader?.let { new ->
+                withTimeoutOrNull(3000) { snapshotFlow { new.phase }.first { it != ReaderModel.Phase.Loading } }
+                // Until its first page is drawn as well.
+                if (preview?.isSeen == true) withTimeoutOrNull(1500) { snapshotFlow { new.phase != ReaderModel.Phase.Ready || new.renderer.base.isNotEmpty() }.first { it } }
+            }
+        }
+    }
+
+    /** Makes the pages of a text of the given [kind], or takes those of the last time, and shows them. */
+    private suspend fun showText(opened: DocumentFiles.Opened, kind: String) {
+        val work = opened.workFile
+        val pdf = files.newWorkFile("x.pdf")
+        try {
+            val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
+            if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
+                TextToPdf.convert(getApplication(), work, kind, pdf)
+                withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
+            }
+        } catch (e: Throwable) {
+            work.delete()
+            pdf.delete()
+            throw e
+        }
+        if (later(opened)) pdf.delete() else show(opened.uri, opened.title, pdf, unsaved = false, word = work)
+    }
+
+    /** Says why [source] is not on the screen, and takes away what would only be in the way. */
+    private fun notOpened(e: Throwable, source: Uri, made: Uri?) {
+        // A document that is too large for the memory is one that cannot be opened.
+        if (e !is Exception && e !is OutOfMemoryError) throw e
+        messages.trySend(Message.of(e, R.string.msg_cannot_open))
+        // Access was withdrawn or the copy in the app is gone: such an entry is only in the way. Any other document
+        // may be on a card or in a cloud that cannot be reached at the moment.
+        val gone = if (source.scheme == "file") !source.toFile().exists() else e.cause is SecurityException
+        val entry = library[source.toString()]
+        // What the user has pinned or marked stays until the user removes it.
+        if (gone && entry != null && !entry.pinned && entry.bookmarks.isEmpty()) {
+            library.remove(entry.uri)
+            files.forget(source)
+        }
+        // A copy of what cannot be opened is nowhere to be seen, so nobody could delete it.
+        made?.takeIf(::isStray)?.let(files::forget)
+    }
 
     /**
      * WhatsApp hides what the sender called a document and gives it a number. Its own title is a better name for the copy
