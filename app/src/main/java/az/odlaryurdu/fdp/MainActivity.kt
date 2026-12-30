@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
                             Screen.SCAN -> ScanScreen(app) { app.screen = Screen.HOME }
                         }
                         app.preview?.let { if (it.isSeen) PreviewScreen(app, it) }
-                        if (app.recovered != null) RecoveryDialog(app) else UpdateDialog(app.updates)
+                        if (app.safe.recovered != null) RecoveryDialog(app) else UpdateDialog(app.updates)
                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = BAR_HEIGHT + 8.dp))
                     }
                 }
@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) app.updates.inFront = false
-        if (!isChangingConfigurations) app.onBackground()
+        if (!isChangingConfigurations) app.safe.onBackground()
     }
 
     private companion object {
@@ -223,12 +223,12 @@ internal fun isForeign(uri: Uri, packageName: String) =
 /** Offered on any screen: the app may have been started to open another document. */
 @Composable
 private fun RecoveryDialog(app: AppModel) {
-    val r = app.recovered ?: return
+    val r = app.safe.recovered ?: return
     AlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.recover_title)) },
         text = { Text(stringResource(R.string.recover_text, r.title)) },
-        confirmButton = { TextButton(app::restoreRecovered) { Text(stringResource(R.string.recover)) } },
-        dismissButton = { TextButton(app::discardRecovered) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton(app.safe::restore) { Text(stringResource(R.string.recover)) } },
+        dismissButton = { TextButton(app.safe::discard) { Text(stringResource(R.string.discard), color = MaterialTheme.colorScheme.error) } },
     )
 }

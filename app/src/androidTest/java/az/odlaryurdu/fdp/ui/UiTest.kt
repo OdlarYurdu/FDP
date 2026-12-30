@@ -1091,7 +1091,7 @@ class UiTest {
         shot("05-first-again")
         note("Birinci")
         // The work on both is kept when the app is left.
-        onMain { app.onBackground() }
+        onMain { app.safe.onBackground() }
         until("copies") { listOf("document.pdf", "document-2.pdf").all { File(target.filesDir, "recovery/$it").exists() } }
         // Documents without changes make room for others, and only those.
         for (n in 1..5) {
@@ -2515,7 +2515,7 @@ class UiTest {
         note("Qeyd")
         until("can undo") { model.canUndo }
         // Twice at once, as when the app is left while the work is being kept anyway.
-        onMain { app.onBackground(); app.onBackground() }
+        onMain { app.safe.onBackground(); app.safe.onBackground() }
         until("kept") { !model.canUndo }
         val copy = File(target.filesDir, "recovery/document.pdf")
         until("copy") { copy.exists() && !File(copy.path + ".part").exists() }
