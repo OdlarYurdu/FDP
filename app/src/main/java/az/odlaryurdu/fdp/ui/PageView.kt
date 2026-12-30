@@ -1077,7 +1077,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
                 drawRoundRect(colors.field, Offset(b.x0, b.y0), Size(b.width, b.height), CornerRadius(2.dp.toPx()))
             }
         }
-        model.search.let { s ->
+        model.finder.search.let { s ->
             if (s.hits.isNotEmpty()) for ((i, hit) in s.on(page)) hit.quads.forEach { fill(it, if (i == s.current) colors.currentHit else colors.hit, BlendMode.SrcOver) }
         }
         model.spoken?.takeIf { it.page == page && it.revision == model.revision(page) }?.let { s ->

@@ -409,20 +409,20 @@ class UiTest {
 
         press(R.string.search)
         find(By.clazz("android.widget.EditText")).text = "sürət"
-        until("search results") { model.search.hits.size > 10 && !model.search.running }
+        until("search results") { model.finder.search.hits.size > 10 && !model.finder.search.running }
         shot("07-search")
         // What is found is not behind the bar, and the search key goes on only when it is pressed again.
-        until("the match in sight") { model.viewport.coverTop > model.viewport.topInset && model.isHitVisible }
-        val match = onMain { model.search.current }
+        until("the match in sight") { model.viewport.coverTop > model.viewport.topInset && model.finder.isHitVisible }
+        val match = onMain { model.finder.search.current }
         device.pressEnter()
         device.waitForIdle(1000)
-        assertEquals(match, onMain { model.search.current })
+        assertEquals(match, onMain { model.finder.search.current })
         device.pressEnter()
-        until("the next match") { model.search.current == (match + 1) % model.search.hits.size && model.isHitVisible }
+        until("the next match") { model.finder.search.current == (match + 1) % model.finder.search.hits.size && model.finder.isHitVisible }
         // Alone it stands there ten times, and three times as often inside of longer words.
-        val everywhere = onMain { model.search.hits.size }
+        val everywhere = onMain { model.finder.search.hits.size }
         click(By.text(s(R.string.search_word)))
-        until("whole words") { model.search.options.wholeWord && !model.search.running && model.search.hits.size in 1 until everywhere }
+        until("whole words") { model.finder.search.options.wholeWord && !model.finder.search.running && model.finder.search.hits.size in 1 until everywhere }
         click(By.desc(s(R.string.search_options)))
         find(By.text(s(R.string.search_case_hint)))
         shot("08-search-options")
@@ -445,19 +445,19 @@ class UiTest {
         tap(R.string.find_replace)
         find(By.res("replace-text"))
         find(By.res("search-text")).text = "qüvvə"
-        until("search results") { model.search.hits.size == before && !model.search.running }
+        until("search results") { model.finder.search.hits.size == before && !model.finder.search.running }
         find(By.res("replace-text")).text = "təsir"
         tap(R.string.replace)
-        until("one replaced", SLOW) { model.isDirty && model.search.hits.size == before - 1 }
+        until("one replaced", SLOW) { model.isDirty && model.finder.search.hits.size == before - 1 }
         assertEquals(before - 1, count("qüvvə"))
         shot("09-replace")
         tap(R.string.replace_all)
-        until("all replaced", SLOW) { model.busy == null && !model.search.running && model.search.hits.isEmpty() }
+        until("all replaced", SLOW) { model.busy == null && !model.finder.search.running && model.finder.search.hits.isEmpty() }
         assertEquals(0, count("qüvvə"))
         shot("09-replaced-all")
         // All of them were one step.
         onMain { model.undo() }
-        until("undone", SLOW) { model.busy == null && !model.search.running && model.search.hits.size == before - 1 }
+        until("undone", SLOW) { model.busy == null && !model.finder.search.running && model.finder.search.hits.size == before - 1 }
         assertEquals(before - 1, count("qüvvə"))
         onMain { model.undo() }
         until("as before") { !model.isDirty }
@@ -1606,7 +1606,7 @@ class UiTest {
         onMain {
             model.toggleBookmark(1)
             model.toggleBookmark(3)
-            model.find("qüvvə", jump = false)
+            model.finder.find("qüvvə", jump = false)
         }
         tap(R.string.bar_tools)
         shot("30-tools")
@@ -1621,8 +1621,8 @@ class UiTest {
         until("deleted") { model.pageCount == 9 }
         // Bookmarks and matches go with their pages.
         until("bookmark") { marks() == listOf(1) }
-        until("search") { !model.search.running && model.search.hits.isNotEmpty() }
-        val found = onMain { model.search.hits.map { it.page }.distinct() }
+        until("search") { !model.finder.search.running && model.finder.search.hits.isNotEmpty() }
+        val found = onMain { model.finder.search.hits.map { it.page }.distinct() }
         assertTrue("$found", found.all { p -> runBlocking { model.plainText(p) }.contains("qüvvə", ignoreCase = true) })
 
         // Hold the first page and drop it on the third.
@@ -3559,12 +3559,12 @@ class UiTest {
                 open(demoFile())
                 press(R.string.search)
                 textField().text = "qüvvə"
-                until("search results") { model.search.hits.isNotEmpty() && !model.search.running }
+                until("search results") { model.finder.search.hits.isNotEmpty() && !model.finder.search.running }
                 show("search")
                 // A phone held sideways has room for the page once the keyboard is gone.
-                if (prefix != "low") assertTrue("what is found is out of sight", onMain { model.isHitVisible })
+                if (prefix != "low") assertTrue("what is found is out of sight", onMain { model.finder.isHitVisible })
                 closeKeyboard()
-                until("what is found in sight") { model.isHitVisible }
+                until("what is found in sight") { model.finder.isHitVisible }
                 press(R.string.search_options)
                 show("search-options")
             }

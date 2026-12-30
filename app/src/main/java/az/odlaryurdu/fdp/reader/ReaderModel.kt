@@ -56,8 +56,6 @@ import az.odlaryurdu.fdp.engine.word.NotesDocument
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.PicturePdf
-import az.odlaryurdu.fdp.engine.SearchHit
-import az.odlaryurdu.fdp.engine.SearchOptions
 import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
 import az.odlaryurdu.fdp.engine.WordExport
@@ -86,36 +84,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.hypot
 
-class Message(@param:StringRes val text: Int, vararg val args: Any) {
-    override fun equals(other: Any?) = other is Message && other.text == text && other.args.contentEquals(args)
-    override fun hashCode() = 31 * text + args.contentHashCode()
-
-    companion object {
-        /** What went wrong, in words that help. Only what nobody could foresee is told as the system calls it. */
-        fun of(e: Throwable, @StringRes other: Int = R.string.msg_failed): Message {
-            val causes = generateSequence(e) { it.cause }.take(8).toList()
-            return when {
-                causes.any { c -> c.message.orEmpty().let { "ENOSPC" in it || "No space left" in it || "EDQUOT" in it } } -> Message(R.string.msg_no_space)
-                causes.any { it is OutOfMemoryError } -> Message(R.string.msg_too_large)
-                causes.any { it is SecurityException || it is FileNotFoundException && "EACCES" in it.message.orEmpty() } -> Message(R.string.msg_not_allowed)
-                causes.any { it is FileNotFoundException } -> Message(R.string.msg_no_access)
-                else -> Message(other, e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
-            }
-        }
-    }
-}
-
 /** Selected letters: [range] are their numbers on the page, [place] is where they are in its whole text. */
 class Selection(val page: Int, val range: IntRange, val place: IntRange, val quads: List<PQuad>, val text: String)
-
-/** What is being read aloud: the sentence, and the word if the voice tells which one it says. */
-class Spoken(val page: Int, val revision: Int, val sentence: List<PQuad>, val word: List<PQuad>)
 
 /**
  * A finger that went from [from] to [to] over text. It may begin up to [reach] beside it and then stray from its line by [stray].
@@ -141,34 +116,15 @@ class MarkPicture(val image: ImageBitmap, val area: PRect, val rect: PRect)
 /** A mark in the hand of the user, or just put down and shown until its page has been drawn again with it. */
 class CarriedMark(val page: Int, val rect: PRect, val picture: MarkPicture?, val revision: Int = Int.MAX_VALUE)
 
-data class SearchState(
-    val query: String = "",
-    val options: SearchOptions = SearchOptions(),
-    val hits: List<SearchHit> = emptyList(),
-    val current: Int = -1,
-    val running: Boolean = false,
-    /** There are more than anyone could look through. */
-    val more: Boolean = false,
-) {
-    /** One match on [page] is not there any more, and [found] is what this page has now. The next one is current. */
-    fun replaced(page: Int, found: List<SearchHit>): SearchState {
-        val first = hits.indexOfFirst { it.page == page }
-        if (first < 0) return this
-        val old = hits.count { it.page == page }
-        val all = hits.filter { it.page < page } + found + hits.filter { it.page > page }
-        // What was written may contain what is looked for. That is not found at once again.
-        val next = current + (found.size - (old - 1)).coerceAtLeast(0)
-        return copy(hits = all, current = if (all.isEmpty()) -1 else if (next in all.indices) next else 0)
-    }
+/** What is being read aloud: the sentence, and the word if the voice tells which one it says. */
+class Spoken(val page: Int, val revision: Int, val sentence: List<PQuad>, val word: List<PQuad>)
 
-    /** The matches on [page] with their places in the list, which goes from page to page. */
-    fun on(page: Int): List<IndexedValue<SearchHit>> {
-        val first = hits.binarySearch { if (it.page < page) -1 else 1 }.inv()
-        return (first until hits.size).asSequence().takeWhile { hits[it].page == page }.map { IndexedValue(it, hits[it]) }.toList()
-    }
-}
-
-/** One open document: everything the screens show and every change the user makes. It is empty until [open] is called. */
+/**
+ * One open document: what the screens show of it and how it is changed. It is empty until [open] is called.
+ *
+ * What can be done with it is in parts of their own, such as [finder]. They work through this class, which alone knows
+ * the file, runs what is asked of the engine and brings the screen up to date after a change.
+ */
 @Stable
 class ReaderModel(
     uri: Uri,
@@ -201,7 +157,7 @@ class ReaderModel(
         data object Ready : Phase
     }
 
-    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+    internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     /** Touched on the engine thread only. */
     private var session: PdfSession? = null
     private var password: String? = null
@@ -223,6 +179,10 @@ class ReaderModel(
     val isText get() = isTable || word != null && Names.extension(title) in TextPages.TYPES
     var phase by mutableStateOf<Phase>(Phase.Loading)
         private set
+
+    // ---- Parts --------------------------------------------------------------------------------
+
+    val finder = Finder(this)
 
     // ---- Document facts -----------------------------------------------------------------------
 
@@ -315,8 +275,6 @@ class ReaderModel(
     var pending by mutableStateOf<List<PendingMark>>(emptyList())
         private set
     var carried by mutableStateOf<CarriedMark?>(null)
-    var search by mutableStateOf(SearchState())
-        private set
     var areaCopy by mutableStateOf<Bitmap?>(null)
     /** Name of the running long task and its progress from 0 to 1, or null. */
     var busy by mutableStateOf<Busy?>(null)
@@ -343,7 +301,7 @@ class ReaderModel(
     // ---- Opening and closing ------------------------------------------------------------------
 
     /** Runs [block] on the engine thread. Returns null when the document is gone. */
-    private suspend fun <T> engine(block: PdfSession.() -> T): T? = withContext(Engine.dispatcher) { session?.block() }
+    internal suspend fun <T> engine(block: PdfSession.() -> T): T? = withContext(Engine.dispatcher) { session?.block() }
 
     /** Shows the document for the first time. */
     fun begin() {
@@ -563,7 +521,7 @@ class ReaderModel(
         remember()
         finishText()
         choose(Tool.VIEW)
-        endSearch()
+        finder.endSearch()
         texts.clear()
         renderer.rest()
     }
@@ -694,7 +652,7 @@ class ReaderModel(
         renderer.refresh()
     }
 
-    private inline fun <T> attempt(onProblem: (Message) -> Unit = { messages.trySend(it) }, block: () -> T): T? = try {
+    internal inline fun <T> attempt(onProblem: (Message) -> Unit = { messages.trySend(it) }, block: () -> T): T? = try {
         block()
     } catch (e: CancellationException) {
         throw e
@@ -713,7 +671,7 @@ class ReaderModel(
         messages.trySend(Message(text, *args))
     }
 
-    private suspend fun refreshState() {
+    internal suspend fun refreshState() {
         engine { Triple(canUndo, canRedo, isDirty) }?.let {
             canUndo = it.first
             canRedo = it.second
@@ -754,7 +712,7 @@ class ReaderModel(
         relayout()
     }
 
-    private suspend fun structureChanged() {
+    internal suspend fun structureChanged() {
         sizing?.cancel()
         val (sizes, keys) = engine { pageSizes() to pageKeys() } ?: return
         everythingChanged()
@@ -765,7 +723,7 @@ class ReaderModel(
             pageSizes = sizes
             relayout(viewport.position().let { it.copy(page = it.page.coerceAtMost(sizes.lastIndex)) })
         }
-        searchAgain()
+        finder.searchAgain()
         loadingExtras?.cancel()
         loadingExtras = scope.launch { loadExtras() }
     }
@@ -794,7 +752,7 @@ class ReaderModel(
                     pageInfo.remove(p)
                     pageRevisions[p] = (pageRevisions[p] ?: 0) + 1
                 }
-                searchAgain()
+                finder.searchAgain()
             }
             refreshState()
             renderer.refresh()
@@ -1284,7 +1242,7 @@ class ReaderModel(
     }
 
     /** The text of [page] has changed, and with it perhaps its height. */
-    private suspend fun written(page: Int) {
+    internal suspend fun written(page: Int) {
         resized(page)
         pageInfo.remove(page)
         pageRevisions[page] = (pageRevisions[page] ?: 0) + 1
@@ -1297,7 +1255,7 @@ class ReaderModel(
         if (!withContext(NonCancellable) { show(edit) }) return false
         if (textEdit !== edit) return true
         textEdit = null
-        if (edit.step != null) searchAgain()
+        if (edit.step != null) finder.searchAgain()
         return true
     }
 
@@ -1334,136 +1292,6 @@ class ReaderModel(
         val edit = textEdit ?: return
         if (edit.wanted == edit.original) return edit.choose(whole)
         scope.launch { if (settle(edit)) openText(edit.target.page, edit.at, whole) }
-    }
-
-    // ---- Search -------------------------------------------------------------------------------
-
-    private var searching: Job? = null
-
-    /** What was found stands somewhere else once pages or their text have changed. The page on the screen stays. */
-    private fun searchAgain() {
-        if (search.query.isNotBlank()) find(search.query, search.options, jump = false)
-    }
-
-    /** @param jump whether to go to the first match from the current page on */
-    fun find(query: String, options: SearchOptions = search.options, jump: Boolean = true) {
-        searching?.cancel()
-        search = SearchState(query, options, running = query.isNotBlank())
-        if (query.isBlank()) return
-        val start = currentPage
-        searching = scope.launch {
-            // From the page on the screen to the end and then from the beginning, so that the next match is there at once.
-            val before = ArrayList<SearchHit>()
-            val after = ArrayList<SearchHit>()
-            var shownBefore = 0
-            var shownAt = 0L
-            fun show(running: Boolean, more: Boolean = false) {
-                val now = search
-                search = now.copy(hits = before + after, current = if (now.current < 0) -1 else now.current + before.size - shownBefore, running = running, more = more)
-                shownBefore = before.size
-                shownAt = SystemClock.uptimeMillis()
-                if (search.current >= 0 || search.hits.isEmpty()) return
-                val first = if (after.isNotEmpty()) before.size else 0
-                if (jump) showHit(first, jump = true) else search = search.copy(current = first)
-            }
-            for (page in (start until pageCount) + (0 until start)) {
-                val found = try {
-                    engine { search(page, query, options) }.orEmpty()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Damaged pages are skipped.
-                    emptyList()
-                }
-                if (found.isEmpty()) continue
-                if (page >= start) after += found else before += found
-                if (before.size + after.size >= MAX_HITS) return@launch show(running = false, more = true)
-                // Not after every page: a long list takes time to be copied and shown.
-                if (search.hits.isEmpty() || SystemClock.uptimeMillis() - shownAt > 250) show(running = true)
-            }
-            show(running = false)
-        }
-    }
-
-    fun nextHit(step: Int) {
-        val n = search.hits.size
-        if (n > 0) showHit(Math.floorMod(search.current + step, n))
-    }
-
-    /** Whether the match that is counted as the current one is on the screen, and not behind a bar. */
-    val isHitVisible get() = search.hits.getOrNull(search.current)?.let { viewport.isVisible(it.page, it.quads.first().bounds) } == true
-
-    fun showHit(index: Int, jump: Boolean = false) {
-        val hit = search.hits.getOrNull(index) ?: return
-        search = search.copy(current = index)
-        val target = hit.quads.first().bounds
-        if (!viewport.isVisible(hit.page, target)) goTo(hit.page, target, jump)
-    }
-
-    // ---- Replacing ----------------------------------------------------------------------------
-
-    private var replacing: Job? = null
-
-    /** Puts [new] in the place of the match that is shown, and goes on to the next one. */
-    fun replaceHit(new: String) {
-        val s = search
-        val hit = s.hits.getOrNull(s.current) ?: return
-        if (s.running || replacing?.isActive == true) return
-        replacing = scope.launch {
-            val done = attempt { engine { text.replaceFound(hit.page, listOf(hit.quads), s.query, new) } } ?: return@launch
-            if (done == 0) {
-                say(R.string.msg_not_replaced)
-                return@launch nextHit(1)
-            }
-            written(hit.page)
-            val found = engine { search(hit.page, s.query, s.options) }.orEmpty()
-            // Something else is looked for by now.
-            if (search.query != s.query || search.options != s.options || search.running) return@launch
-            search = search.replaced(hit.page, found)
-            showHit(search.current)
-        }
-    }
-
-    /** Puts [new] in the place of all matches in the document, in one step that can be taken back. */
-    fun replaceAllHits(new: String) {
-        val s = search
-        if (s.hits.isEmpty() || s.running) return
-        longTask(R.string.busy_replacing, cancellable = true) {
-            val which = if (s.more) (0 until pageCount).toList() else s.hits.map { it.page }.distinct()
-            var from: Pair<PdfSession, Int>? = null
-            var done = 0
-            var all = 0
-            var finished = false
-            try {
-                which.forEachIndexed { i, page ->
-                    engine {
-                        if (from == null) from = this to position
-                        val hits = search(page, s.query, s.options)
-                        all += hits.size
-                        if (hits.isNotEmpty()) done += text.replaceFound(page, hits.map { it.quads }, s.query, new)
-                    }
-                    busy = busy?.let { Busy(it.label, (i + 1f) / which.size, it.cancel) }
-                    yield()
-                }
-                finished = true
-            } finally {
-                withContext(NonCancellable) {
-                    engine { from?.takeIf { it.first === this }?.let { joinSince(it.second) } }
-                    if (done > 0) {
-                        structureChanged()
-                        refreshState()
-                    }
-                }
-                // Told here too: it was stopped, but something has changed.
-                if (!finished && done > 0) say(R.string.msg_replaced, done)
-            }
-            if (done == all) say(R.string.msg_replaced, done) else say(R.string.msg_replaced_some, done, all - done)
-        }
-    }
-
-    fun endSearch() {
-        searching?.cancel()
-        search = SearchState(options = search.options)
     }
 
     // ---- Bookmarks ----------------------------------------------------------------------------
@@ -1622,11 +1450,6 @@ class ReaderModel(
         }
     }
 
-    private suspend fun progress(share: Float) {
-        busy = busy?.let { Busy(it.label, share, it.cancel) }
-        yield()
-    }
-
     private val name get() = title.substringBeforeLast('.')
 
     fun split(parts: List<IntRange>) = making(R.string.busy_splitting) { whole, tell ->
@@ -1683,8 +1506,14 @@ class ReaderModel(
 
     // ---- Long tasks ---------------------------------------------------------------------------
 
+    /** Tells how much of the task that is running is done, from 0 to 1, and lets others get their turn. */
+    internal suspend fun progress(share: Float) {
+        busy = busy?.let { Busy(it.label, share, it.cancel) }
+        yield()
+    }
+
     /** @param measured whether it is known how much of it is done */
-    private fun longTask(@StringRes label: Int, cancellable: Boolean = false, measured: Boolean = cancellable, block: suspend () -> Unit) {
+    internal fun longTask(@StringRes label: Int, cancellable: Boolean = false, measured: Boolean = cancellable, block: suspend () -> Unit) {
         if (busy != null) return
         busy = Busy(label, null, null)
         val job = scope.launch {
@@ -2048,8 +1877,6 @@ class ReaderModel(
         const val TEXTS = 6
         /** So many pages before and after the first one shown are looked at before it appears. */
         const val NEAR = 6
-        /** One letter stands in a thick book hundreds of thousands of times. */
-        const val MAX_HITS = 10_000
         /** Letters of a new formula, in points. */
         const val FORMULA_SIZE = 16f
     }

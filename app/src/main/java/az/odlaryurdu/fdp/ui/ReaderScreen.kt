@@ -308,7 +308,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             model.textEdit != null -> model.finishText()
             model.selection != null -> model.clearSelection()
             model.selectedAnnot != null -> model.deselect()
-            searching -> { searching = false; model.endSearch() }
+            searching -> { searching = false; model.finder.endSearch() }
             annotating || model.tool != Tool.VIEW -> endModes()
             model.canGoBack -> model.goBack()
             else -> back()
@@ -343,7 +343,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 )
                 PageMarker(model, showChrome, marker, tabs) { overlay = Overlay.GO_TO }
                 SelectionBar(model, app.speech, onSearch = {
-                    model.find(it)
+                    model.finder.find(it)
                     startSearch()
                 })
                 AnnotationActions(model)
@@ -352,20 +352,20 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                 // The bar for searching is higher than the usual one. What is found must not disappear behind it.
                 var above by remember { mutableIntStateOf(0) }
                 LaunchedEffect(model, searching, above) {
-                    val seen = model.isHitVisible
+                    val seen = model.finder.isHitVisible
                     model.viewport.coverTopBy(if (searching) above.toFloat() else 0f)
-                    if (seen) model.showHit(model.search.current)
+                    if (seen) model.finder.showHit(model.finder.search.current)
                 }
                 DisposableEffect(model) { onDispose { model.viewport.coverTopBy(0f) } }
                 // On a phone held sideways there was no room for it beside the keyboard.
                 val isLow = LocalConfiguration.current.screenHeightDp < 480
-                LaunchedEffect(typing) { if (searching && !typing && isLow) model.showHit(model.search.current) }
+                LaunchedEffect(typing) { if (searching && !typing && isLow) model.finder.showHit(model.finder.search.current) }
                 androidx.compose.animation.AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), slideInVertically(BAR_MOVE) { -it } + fadeIn(), slideOutVertically(BAR_MOVE) { -it } + fadeOut()) {
                     Panel(Modifier.onSizeChanged { above = it.height }.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 720.dp)) {
                         Column {
                             Swap(searching) { search ->
                             if (search) key(searches) {
-                                SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
+                                SearchBar(remember(model) { PdfSearching(model) }, { searching = false; model.finder.endSearch() }, replaces = replacing) { tab = PanelTab.RESULTS; panel = true }
                             } else TopBar(
                             model, onBack = ::back, onOpen = { opening = true }.takeUnless { several }, onSearch = { startSearch() }, onSave = { save() }, onPresent = { overlay = Overlay.PRESENTATION },
                             onMenu = { action ->
@@ -544,13 +544,13 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
 }
 
 private class PdfSearching(private val model: ReaderModel) : Searching {
-    override val state get() = model.search
-    override val count get() = model.search.hits.size
+    override val state get() = model.finder.search
+    override val count get() = model.finder.search.hits.size
     override val canReplace get() = model.canEdit
-    override fun find(query: String, options: SearchOptions) = model.find(query, options)
-    override fun go(step: Int) = model.nextHit(step)
-    override fun replace(new: String) = model.replaceHit(new)
-    override fun replaceAll(new: String) = model.replaceAllHits(new)
+    override fun find(query: String, options: SearchOptions) = model.finder.find(query, options)
+    override fun go(step: Int) = model.finder.nextHit(step)
+    override fun replace(new: String) = model.finder.replaceHit(new)
+    override fun replaceAll(new: String) = model.finder.replaceAllHits(new)
 }
 
 @Composable

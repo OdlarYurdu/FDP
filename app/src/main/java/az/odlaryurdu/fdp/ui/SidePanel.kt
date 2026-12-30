@@ -112,7 +112,7 @@ fun SidePanel(
 ) {
     val tabs = PanelTab.entries.filter {
         when (it) {
-            PanelTab.RESULTS -> model.search.query.isNotEmpty()
+            PanelTab.RESULTS -> model.finder.search.query.isNotEmpty()
             PanelTab.LAYERS -> model.layers.isNotEmpty()
             PanelTab.SIGNATURES -> model.signatures.isNotEmpty()
             PanelTab.ATTACHMENTS -> model.attachments.isNotEmpty()
@@ -395,7 +395,7 @@ private fun BookmarkList(model: ReaderModel, onPicked: () -> Unit) {
 
 @Composable
 private fun Results(model: ReaderModel, onPicked: () -> Unit) {
-    val s = model.search
+    val s = model.finder.search
     if (s.running) LinearProgressIndicator(Modifier.fillMaxWidth())
     Text(
         stringResource(R.string.matches, s.hits.size), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -403,7 +403,7 @@ private fun Results(model: ReaderModel, onPicked: () -> Unit) {
     )
     LazyColumn {
         itemsIndexed(s.hits) { i, hit ->
-            Entry(hit.snippet.ifBlank { s.query }, stringResource(R.string.page_n, hit.page + 1), selected = i == s.current, onClick = { model.showHit(i); onPicked() })
+            Entry(hit.snippet.ifBlank { s.query }, stringResource(R.string.page_n, hit.page + 1), selected = i == s.current, onClick = { model.finder.showHit(i); onPicked() })
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         }
     }
