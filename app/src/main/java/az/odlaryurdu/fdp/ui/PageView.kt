@@ -192,7 +192,7 @@ fun PageView(
             .onGloballyPositioned { marker.page = it.positionInRoot() }
             .onSizeChanged { vp.resize(it.width, it.height, topInset, bottomInset) }
             .pointerInput(model) { awaitEachGesture { with(gestures) { run() } } }
-            .pointerInput(model) { scrollWheel(vp) { model.looksElsewhere = true } },
+            .pointerInput(model) { scrollWheel(vp) { model.aloud.looksElsewhere = true } },
     ) {
         drawRect(colors.desk)
         if (!vp.isReady) return@Canvas
@@ -487,7 +487,7 @@ private class PageGestures(
             }
             if (drags && marker.track > 0) {
                 val page = ((start + moved.y) / marker.track * last).roundToInt().coerceIn(0, last)
-                model.looksElsewhere = true
+                model.aloud.looksElsewhere = true
                 if (page != model.currentPage) vp.restore(vp.position().copy(page = page, fraction = 0f))
             }
         }
@@ -836,7 +836,7 @@ private class PageGestures(
     /** @param y height of the finger on the screen */
     private fun pan(d: Offset, y: Float) {
         motion.heading(d.y)
-        model.looksElsewhere = true
+        model.aloud.looksElsewhere = true
         if (vp.continuous) {
             vp.panBy(d.x, d.y)
             return
@@ -855,7 +855,7 @@ private class PageGestures(
 
     private suspend fun AwaitPointerEventScope.transform(first: PointerEvent) {
         var e = first
-        model.looksElsewhere = true
+        model.aloud.looksElsewhere = true
         while (e.changes.any { it.pressed }) {
             val zoom = e.calculateZoom()
             val pan = e.calculatePan()
@@ -1080,7 +1080,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
         model.finder.search.let { s ->
             if (s.hits.isNotEmpty()) for ((i, hit) in s.on(page)) hit.quads.forEach { fill(it, if (i == s.current) colors.currentHit else colors.hit, BlendMode.SrcOver) }
         }
-        model.spoken?.takeIf { it.page == page && it.revision == model.revision(page) }?.let { s ->
+        model.aloud.spoken?.takeIf { it.page == page && it.revision == model.revision(page) }?.let { s ->
             /** One shape for all lines, or they would be darker where they touch. */
             fun shape(quads: List<PQuad>) = Path().apply {
                 for (q in quads) vp.toScreen(box, q.bounds.inset(-1.5f)).let { addRoundRect(RoundRect(it.x0, it.y0, it.x1, it.y1, CornerRadius(3.dp.toPx()))) }

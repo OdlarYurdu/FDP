@@ -377,10 +377,10 @@ fun SpeechBar(speech: Speech, model: ReaderModel) {
                     speech.changeRate(it)
                 }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-                    IconAction(Icons.Rounded.FastRewind, R.string.previous) { model.looksElsewhere = false; speech.skip(-1) }
+                    IconAction(Icons.Rounded.FastRewind, R.string.previous) { model.aloud.looksElsewhere = false; speech.skip(-1) }
                     val paused = speech.state == Speech.State.PAUSED
                     IconAction(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (paused) R.string.play else R.string.pause) { speech.togglePause() }
-                    IconAction(Icons.Rounded.FastForward, R.string.next) { model.looksElsewhere = false; speech.skip(1) }
+                    IconAction(Icons.Rounded.FastForward, R.string.next) { model.aloud.looksElsewhere = false; speech.skip(1) }
                     IconAction(Icons.Rounded.Stop, R.string.stop) { speech.stop() }
                 }
             }

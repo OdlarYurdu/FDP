@@ -116,9 +116,6 @@ class MarkPicture(val image: ImageBitmap, val area: PRect, val rect: PRect)
 /** A mark in the hand of the user, or just put down and shown until its page has been drawn again with it. */
 class CarriedMark(val page: Int, val rect: PRect, val picture: MarkPicture?, val revision: Int = Int.MAX_VALUE)
 
-/** What is being read aloud: the sentence, and the word if the voice tells which one it says. */
-class Spoken(val page: Int, val revision: Int, val sentence: List<PQuad>, val word: List<PQuad>)
-
 /**
  * One open document: what the screens show of it and how it is changed. It is empty until [open] is called.
  *
@@ -183,6 +180,7 @@ class ReaderModel(
     // ---- Parts --------------------------------------------------------------------------------
 
     val finder = Finder(this)
+    val aloud = ReadAloud(this)
 
     // ---- Document facts -----------------------------------------------------------------------
 
@@ -611,7 +609,7 @@ class ReaderModel(
     fun goTo(page: Int, target: PRect? = null, jump: Boolean = true) {
         if (page !in 0 until pageCount) return
         if (jump) {
-            looksElsewhere = true
+            aloud.looksElsewhere = true
             backStack.addLast(viewport.position())
             if (backStack.size > 50) backStack.removeFirst()
             canGoBack = true
@@ -1752,65 +1750,6 @@ class ReaderModel(
     }
     suspend fun plainText(page: Int): String = attempt { engine { plainText(page) } }.orEmpty()
 
-    // ---- Reading aloud ------------------------------------------------------------------------
-
-    var spoken by mutableStateOf<Spoken?>(null)
-        private set
-    /** Whoever moves the page while it is read aloud is not taken back, until what is read can be seen again. */
-    var looksElsewhere = false
-    private var marking: Job? = null
-
-    /** For [Speech]: reads this document and shows on the page what it says. */
-    val aloud = object : Speech.Source {
-        /** The page that is read, as it was when its text was taken. */
-        private var taken = -1
-
-        override suspend fun textOf(page: Int): String {
-            taken = revision(page)
-            return attempt { engine { pageText(page).text } }.orEmpty()
-        }
-
-        override suspend fun beginOf(page: Int): Int {
-            looksElsewhere = false
-            val box = viewport.visibleBoxes().firstOrNull { it.page == page } ?: return 0
-            val top = viewport.toPage(box, viewport.width / 2f, viewport.upper).y
-            return if (top <= box.crop.y0) 0 else engine { pageText(page).placeBelow(top) } ?: 0
-        }
-
-        override fun show(said: Speech.Said?) {
-            marking?.cancel()
-            if (said == null) {
-                spoken = null
-                return
-            }
-            marking = scope.launch {
-                val now = taken
-                val next = engine { pageText(said.page).run { Spoken(said.page, now, areasOfText(said.sentence), said.word?.let(::areasOfText).orEmpty()) } }
-                // After a change on the page the places are others.
-                spoken = next?.takeIf { it.sentence.isNotEmpty() && revision(it.page) == now }
-                spoken?.let(::follow)
-            }
-        }
-
-        override fun fail() = say(R.string.msg_no_speech)
-    }
-
-    /** Keeps what is read in sight. */
-    private fun follow(s: Spoken) {
-        val area = s.sentence.map { it.bounds }.reduce(PRect::union)
-        val first = (s.word.firstOrNull() ?: s.sentence.first()).bounds
-        val px = viewport.scale * (viewport.visibleBoxes().firstOrNull { it.page == s.page } ?: return goToSpoken(s.page, first)).factor
-        // Of a line that is wider than the screen only its beginning has to be seen.
-        val start = PRect(first.x0, first.y0, minOf(first.x1, first.x0 + viewport.width / px / 3), first.y1)
-        // A sentence comes into view as a whole, unless it is very long.
-        val isShort = s.word.isEmpty() && area.height * px < (viewport.lower - viewport.upper) * 0.6f
-        val target = if (isShort) PRect(start.x0, area.y0, start.x1, area.y1) else start
-        if (viewport.isVisible(s.page, target)) looksElsewhere = false else goToSpoken(s.page, target)
-    }
-
-    private fun goToSpoken(page: Int, target: PRect) {
-        if (!looksElsewhere) goTo(page, target, jump = false)
-    }
     suspend fun contentOf(a: AttachmentInfo): ByteArray? = attempt { engine { attachmentBytes(a.key) } }
 
     fun setLayer(layer: LayerInfo, visible: Boolean) {

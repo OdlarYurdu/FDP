@@ -959,32 +959,32 @@ class UiTest {
         val sentence = onMain { Speech.sentences(text) }.first { "qüvvə" in it.text }
         val word = sentence.text.indexOf("qüvvə").let { sentence.placeOf(it, it + 5) }
         onMain { model.aloud.show(Speech.Said(1, sentence.whole, word)) }
-        until("the page turns to it") { model.spoken?.word?.size == 1 && model.viewport.isVisible(1, model.spoken!!.word.single().bounds) }
+        until("the page turns to it") { model.aloud.spoken?.word?.size == 1 && model.viewport.isVisible(1, model.aloud.spoken!!.word.single().bounds) }
         val at = at("qüvvə", 1)
         shot("17-read-aloud")
-        assertTrue(onMain { model.viewport.run { toScreen(visibleBoxes().first { it.page == 1 }, model.spoken!!.word.single().bounds) } }.inset(-4f).contains(PPoint(at.x.toFloat(), at.y.toFloat())))
+        assertTrue(onMain { model.viewport.run { toScreen(visibleBoxes().first { it.page == 1 }, model.aloud.spoken!!.word.single().bounds) } }.inset(-4f).contains(PPoint(at.x.toFloat(), at.y.toFloat())))
 
         // Whoever looks at something else is left alone, until they are back.
         goTo(4)
         onMain { model.aloud.show(Speech.Said(1, sentence.whole, null)) }
-        until("shown") { model.spoken?.word?.isEmpty() == true }
+        until("shown") { model.aloud.spoken?.word?.isEmpty() == true }
         Thread.sleep(1_000)
         assertEquals(4, onMain { model.currentPage })
         goTo(1)
         onMain { model.aloud.show(Speech.Said(1, sentence.whole, word)) }
-        until("in sight again") { !model.looksElsewhere }
+        until("in sight again") { !model.aloud.looksElsewhere }
         onMain { model.aloud.show(null) }
-        until("the end") { model.spoken == null }
+        until("the end") { model.aloud.spoken == null }
 
         // With a voice or without one: it says something or tells that it cannot.
         onMain { app.speech.read(1..1, 1f, model.aloud) }
-        until("a voice or a message", SLOW) { model.spoken != null || app.speech.state == Speech.State.OFF }
+        until("a voice or a message", SLOW) { model.aloud.spoken != null || app.speech.state == Speech.State.OFF }
         speed("reading aloud: ${onMain { app.speech.state }}")
         if (onMain { app.speech.state != Speech.State.OFF }) {
             shot("18-voice")
             onMain { app.speech.stop() }
         }
-        until("silence") { model.spoken == null && app.speech.state == Speech.State.OFF }
+        until("silence") { model.aloud.spoken == null && app.speech.state == Speech.State.OFF }
     }
 
     /** The first page must not wait for all others, and pages of another size must find their place afterwards. */
