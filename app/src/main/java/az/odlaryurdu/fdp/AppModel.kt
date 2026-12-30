@@ -30,16 +30,11 @@ import az.odlaryurdu.fdp.engine.PageEditor
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.word.WordPasswordException
-import az.odlaryurdu.fdp.table.Book
 import az.odlaryurdu.fdp.table.TableModel
-import az.odlaryurdu.fdp.table.TextBook
 import az.odlaryurdu.fdp.table.XlsxBook
 import az.odlaryurdu.fdp.table.old.OldBook
-import az.odlaryurdu.fdp.table.old.OldBookLocked
-import az.odlaryurdu.fdp.table.old.OldBookTooOld
 import az.odlaryurdu.fdp.text.TextPages
 import az.odlaryurdu.fdp.ui.GridFonts
-import az.odlaryurdu.fdp.web.BookToPdf
 import az.odlaryurdu.fdp.web.TextToPdf
 import kotlinx.coroutines.CancellationException
 import az.odlaryurdu.fdp.engine.PdfSession
@@ -50,10 +45,6 @@ import az.odlaryurdu.fdp.reader.Engine
 import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.engine.word.old.OldWord
 import az.odlaryurdu.fdp.engine.word.old.OldSlides
-import az.odlaryurdu.fdp.engine.word.old.OldSlidesLocked
-import az.odlaryurdu.fdp.engine.word.old.OldWordLocked
-import az.odlaryurdu.fdp.engine.word.old.TooOldSlides
-import az.odlaryurdu.fdp.engine.word.old.TooOldWord
 import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.reader.Ocr
 import az.odlaryurdu.fdp.reader.PickedPicture
@@ -117,6 +108,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val speech = Speech(app, scope)
     private val fonts = BundledFonts(app)
     private val gridFonts = GridFonts(app)
+    private val converter = Converter(app, files, fonts)
 
     var screen by mutableStateOf(Screen.HOME)
     /** All open documents, in the order of their names above the page. */
@@ -255,13 +247,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val isSlides = isOldSlides || !isWord && withContext(Dispatchers.IO) { WordFile.isSlides(work) }
                 val isOldWord = !isWord && !isSlides && withContext(Dispatchers.IO) { OldWord.isOldWord(work) }
                 val isOffice = isWord || isSlides || isOldWord
-                val book = if (isOffice) null else withContext(Dispatchers.IO) { bookOf(work, opened.title) }
+                val book = if (isOffice) null else withContext(Dispatchers.IO) { converter.bookOf(work, opened.title) }
                 val text = if (isOffice || book != null) null else withContext(Dispatchers.IO) { TextPages.kindOf(work, opened.title) }
                 when {
                     isOffice -> {
                         val pdf = files.newWorkFile("x.pdf")
                         val known = withContext(Dispatchers.IO) { files.laidOut(opened.uri, work) }
-                        val office = if (isOldWord || isOldSlides) fromOld(work, isOldSlides) else work
+                        val office = if (isOldWord || isOldSlides) converter.fromOld(work, isOldSlides) else work
                         try {
                             withContext(Dispatchers.IO) { WordFile.check(office); if (!isSlides) WordFile.useUsualNames(office) }
                             if (!withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) {
@@ -287,7 +279,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     book != null -> if (!later()) {
-                        val source = ReaderModel.TableSource(book, gridFonts, getApplication<Application>().resources.displayMetrics.density) { pdf -> printBook(book, opened.uri, work, pdf) }
+                        val source = ReaderModel.TableSource(book, gridFonts, getApplication<Application>().resources.displayMetrics.density) { pdf -> converter.print(book, opened.uri, work, pdf) }
                         show(opened.uri, opened.title, files.newWorkFile("x.pdf"), unsaved = false, word = work, table = source)
                     }
                     text != null -> {
@@ -314,7 +306,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { WordFile.isCompound(work) } -> {
                         val kind = opened.title.substringAfterLast('.').lowercase()
                         // It says itself what is wrong with it.
-                        if (kind in OldBook.TYPES) withContext(Dispatchers.IO) { oldBook(work) }
+                        if (kind in OldBook.TYPES) withContext(Dispatchers.IO) { converter.oldBook(work) }
                         throw IOException(getApplication<Application>().getString(if (kind in SLIDES_TYPES) R.string.slides_protected else if (kind in XlsxBook.TYPES) R.string.table_protected else R.string.office_old))
                     }
                     else -> if (!later()) show(opened.uri, opened.title, work, unsaved = false)
@@ -349,54 +341,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var opener: Job? = null
-
-    /** The document of Word or the presentation of PowerPoint 97 to 2003 in [work] as a DOCX or PPTX, which takes its place. */
-    private suspend fun fromOld(work: File, isSlides: Boolean): File {
-        val new = files.newWorkFile(if (isSlides) "x.pptx" else "x.docx")
-        try {
-            withContext(Dispatchers.IO) { if (isSlides) OldSlides.convert(work, new) else OldWord.convert(work, new) }
-        } catch (e: IOException) {
-            new.delete()
-            val reason = when (e) {
-                is OldWordLocked -> R.string.old_word_locked
-                is OldSlidesLocked -> R.string.slides_protected
-                is TooOldWord, is TooOldSlides -> R.string.office_old
-                else -> throw e
-            }
-            throw IOException(getApplication<Application>().getString(reason), e)
-        }
-        work.delete()
-        return new
-    }
-
-    /** The workbook of Excel 5 to 2003 in [work]. Blocking. */
-    private fun oldBook(work: File): Book = try {
-        OldBook(work)
-    } catch (e: OldBookLocked) {
-        throw IOException(getApplication<Application>().getString(R.string.table_protected), e)
-    } catch (e: OldBookTooOld) {
-        throw IOException(getApplication<Application>().getString(R.string.office_old), e)
-    }
-
-    /** The document as a table, or null when it is none. Blocking. */
-    private fun bookOf(work: File, title: String): Book? {
-        if (XlsxBook.isBook(work)) return XlsxBook(work)
-        if (OldBook.isOldBook(work)) return oldBook(work)
-        val kind = TextPages.kindOf(work, title)
-        return if (kind == "csv" || kind == "tsv") TextBook(work, Names.withoutExtension(title), kind == "tsv") else null
-    }
-
-    /** Makes the pages that show [book], or takes those of the last time. */
-    private suspend fun printBook(book: Book, uri: Uri, work: File, pdf: File) {
-        val known = withContext(Dispatchers.IO) { files.laidOut(uri, work) }
-        if (withContext(Dispatchers.IO) { files.takeLaidOut(known, pdf) }) return
-        try {
-            if (book is TextBook) TextToPdf.convert(getApplication(), work, if (book.isTabbed) "tsv" else "csv", pdf) else BookToPdf.convert(getApplication(), book, fonts, pdf)
-        } catch (e: OutOfMemoryError) {
-            throw IOException(getApplication<Application>().getString(R.string.too_heavy), e)
-        }
-        withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
-    }
 
     /**
      * WhatsApp hides what the sender called a document and gives it a number. Its own title is a better name for the copy
@@ -743,7 +687,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             try {
                 for (part in parts) {
                     try {
-                        val file = pagesOf(part, used)
+                        val file = converter.pagesOf(part, used)
                         withContext(Engine.dispatcher) { whole?.let { it.pages.insertDocument(it.pageCount, file) } ?: run { whole = PdfSession.open(file, null, fonts) } }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -773,29 +717,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 job.cancel()
             }
         }
-    }
-
-    /** The document as a PDF in a file that goes to [used]. */
-    private suspend fun pagesOf(entry: LibraryEntry, used: MutableList<File>): File {
-        var file = files.newWorkFile(entry.title).also(used::add)
-        withContext(Dispatchers.IO) { files.copy(entry.uri.toUri(), file) }
-        val isOldSlides = withContext(Dispatchers.IO) { OldSlides.isOldSlides(file) }
-        if (isOldSlides || withContext(Dispatchers.IO) { OldWord.isOldWord(file) }) file = fromOld(file, isOldSlides).also(used::add)
-        withContext(Dispatchers.IO) { if (XlsxBook.isBook(file)) XlsxBook(file) else if (OldBook.isOldBook(file)) oldBook(file) else null }?.let { book ->
-            return files.newWorkFile("x.pdf").also(used::add).also { BookToPdf.convert(getApplication(), book, fonts, it) }
-        }
-        withContext(Dispatchers.IO) { TextPages.kindOf(file, entry.title) }?.let { kind ->
-            return files.newWorkFile("x.pdf").also(used::add).also { TextToPdf.convert(getApplication(), file, kind, it) }
-        }
-        val isWord = withContext(Dispatchers.IO) { WordFile.isWord(file) }
-        if (!isWord && !withContext(Dispatchers.IO) { WordFile.isSlides(file) }) {
-            if (withContext(Dispatchers.IO) { WordFile.isCompound(file) }) throw WordPasswordException()
-            return file
-        }
-        val pdf = files.newWorkFile("x.pdf").also(used::add)
-        withContext(Dispatchers.IO) { WordFile.check(file); if (isWord) WordFile.useUsualNames(file) }
-        if (isWord) WordToPdf.convert(getApplication(), file, pdf) else WordToPdf.convertSlides(getApplication(), file, pdf)
-        return pdf
     }
 
     val pictures = PictureList(File(app.filesDir, "pictures.json")) { work ->
