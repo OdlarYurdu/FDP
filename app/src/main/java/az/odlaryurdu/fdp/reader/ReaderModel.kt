@@ -106,6 +106,7 @@ class ReaderModel(
     /** Touched on the engine thread only. */
     private var session: PdfSession? = null
     internal var password: String? = null
+        private set
 
     var uri by mutableStateOf(uri)
         private set
