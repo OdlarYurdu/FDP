@@ -305,7 +305,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     BackHandler {
         when {
             panel -> panel = false
-            model.textEdit != null -> model.finishText()
+            model.writing.textEdit != null -> model.writing.finishText()
             model.letters.selection != null -> model.letters.clearSelection()
             model.selectedAnnot != null -> model.deselect()
             searching -> { searching = false; model.finder.endSearch() }
@@ -394,8 +394,8 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                     // On a small phone the panel for text may need all the height there is, but not the place of the clock.
                     Column(Modifier.statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                         SpeechBar(app.speech, model)
-                        Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = if (model.textEdit != null && LocalConfiguration.current.screenHeightDp < 480) 800.dp else 560.dp)) {
-                            val edit = model.textEdit
+                        Panel(Modifier.navigationBarsPadding().imePadding().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp).widthIn(max = if (model.writing.textEdit != null && LocalConfiguration.current.screenHeightDp < 480) 800.dp else 560.dp)) {
+                            val edit = model.writing.textEdit
                             if (edit != null) TextEditPanel(model, edit) else Swap(if (annotating) null else model.tool) { tool -> when (tool) {
                                 null -> AnnotationBar(model, onStamps = { overlay = Overlay.STAMPS }, onClose = ::endModes)
                                 Tool.VIEW -> BottomBar(
@@ -494,7 +494,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
     }
 
     MadeDialog(app, model)
-    model.textEdit?.let { edit ->
+    model.writing.textEdit?.let { edit ->
         val draft = edit.formula
         if (draft != null) FormulaScreen(draft, { edit.formula = null }) { written ->
             if (edit.formula !== draft) return@FormulaScreen

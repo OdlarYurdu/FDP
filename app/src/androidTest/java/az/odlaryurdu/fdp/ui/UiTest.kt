@@ -1426,11 +1426,11 @@ class UiTest {
         field.click()
         shot("21-edit-keyboard")
         field.text = field.text.replace("bir neçə müstəqil", "yeddi müstəqil və etibarlı")
-        until("the page shows it") { model.textEdit?.step != null }
+        until("the page shows it") { model.writing.textEdit?.step != null }
         shot("21-edit-live")
         device.pressBack()
         press(R.string.done)
-        until("new text") { model.textEdit == null && model.isDirty }
+        until("new text") { model.writing.textEdit == null && model.isDirty }
         val text = runBlocking { model.plainText(1) }.replace(Regex("\\s+"), " ")
         assertTrue(text, "yeddi müstəqil və etibarlı mənbədən" in text)
         shot("22-edited")
@@ -1451,12 +1451,12 @@ class UiTest {
         fun words() = runBlocking { model.plainText(1) }.replace(Regex("\\s+"), " ")
         val old = words()
         // The caret is where the finger was.
-        val caret = onMain { model.textEdit!!.text.let { it.text.substring(0, it.selection.start).length } }
-        val place = onMain { model.textEdit!!.text.text.indexOf("bir neçə müstəqil") }
+        val caret = onMain { model.writing.textEdit!!.text.let { it.text.substring(0, it.selection.start).length } }
+        val place = onMain { model.writing.textEdit!!.text.text.indexOf("bir neçə müstəqil") }
         assertTrue("$caret of $place", caret in place..place + 17)
-        onMain { model.textEdit!!.insert(" QWZ ") }
+        onMain { model.writing.textEdit!!.insert(" QWZ ") }
         until("shown") { "QWZ" in words() }
-        until("a change") { model.textEdit != null && model.isDirty }
+        until("a change") { model.writing.textEdit != null && model.isDirty }
         press(R.string.edit_color)
         shot("21-edit-color")
         press(R.string.text_size)
@@ -1464,39 +1464,39 @@ class UiTest {
         press(R.string.edit_look)
         shot("21-edit-look")
         press(R.string.cancel)
-        until("closed") { model.textEdit == null }
+        until("closed") { model.writing.textEdit == null }
         assertEquals(old, words())
         assertFalse(onMain { model.isDirty })
 
-        onMain { model.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
-        until("open again") { model.textEdit != null }
-        onMain { model.textEdit!!.insert(" QWZ "); model.chooseText(whole = false) }
-        until("the line") { model.textEdit?.whole == false }
+        onMain { model.writing.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
+        until("open again") { model.writing.textEdit != null }
+        onMain { model.writing.textEdit!!.insert(" QWZ "); model.writing.chooseText(whole = false) }
+        until("the line") { model.writing.textEdit?.whole == false }
         assertTrue("QWZ" in words())
-        onMain { model.textEdit!!.insert(" XYQ ") }
+        onMain { model.writing.textEdit!!.insert(" XYQ ") }
         // The bar at the top has such a button too.
         device.findObjects(By.desc(s(R.string.more))).maxBy { it.visibleBounds.top }.click()
         shot("21-edit-more")
         device.pressBack()
         // Leaving by Back keeps the text too; the first one only puts the keyboard away.
-        repeat(2) { if (onMain { model.textEdit != null }) { device.pressBack(); SystemClock.sleep(500) } }
-        until("kept") { model.textEdit == null && "XYQ" in words() && "QWZ" in words() }
+        repeat(2) { if (onMain { model.writing.textEdit != null }) { device.pressBack(); SystemClock.sleep(500) } }
+        until("kept") { model.writing.textEdit == null && "XYQ" in words() && "QWZ" in words() }
         // One tap too many on "Delete" takes only one paragraph away.
         onMain { model.undo() }
         until("one step back") { "XYQ" !in words() && "QWZ" in words() }
         onMain { model.undo() }
         until("two steps back") { words() == old }
-        onMain { model.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
-        until("open") { model.textEdit != null }
-        val gone = onMain { model.textEdit!!.target.text.trim().length }
+        onMain { model.writing.editTextAt(1, model.viewport.pageAt(p.x.toFloat(), p.y.toFloat())!!.second) }
+        until("open") { model.writing.textEdit != null }
+        val gone = onMain { model.writing.textEdit!!.target.text.trim().length }
         onMain {
             // The keyboard may still send what was there before.
-            val edit = model.textEdit!!
+            val edit = model.writing.textEdit!!
             val before = edit.text
-            repeat(3) { model.deleteText() }
+            repeat(3) { model.writing.deleteText() }
             edit.write(before)
         }
-        until("deleted") { model.textEdit == null && words().length < old.length }
+        until("deleted") { model.writing.textEdit == null && words().length < old.length }
         assertEquals("one paragraph", (old.length - gone).toFloat(), words().length.toFloat(), 5f)
         onMain { model.undo() }
         until("back") { words() == old }
@@ -1523,19 +1523,19 @@ class UiTest {
         webKey("7")
         webKey(s(R.string.key_next))
         webKey("x")
-        until("written") { model.textEdit?.formula?.latex?.contains("x") == true }
+        until("written") { model.writing.textEdit?.formula?.latex?.contains("x") == true }
         tap(R.string.insert)
-        until("back in the text") { model.textEdit?.formula == null && model.textEdit?.formulas?.size == 1 }
+        until("back in the text") { model.writing.textEdit?.formula == null && model.writing.textEdit?.formulas?.size == 1 }
         textField()
         shot("20-edit-with-integral")
         press(R.string.done)
-        until("new text") { model.textEdit == null && model.isDirty }
+        until("new text") { model.writing.textEdit == null && model.isDirty }
         shot("20-edited-with-integral")
         // The panel has moved the page up, and there it stays.
         val q = at("müstəqil mənbədən", 1)
         device.click(q.x, q.y)
-        until("the same text") { model.textEdit != null }
-        val latex = onMain { model.textEdit!!.formulas.single().second }
+        until("the same text") { model.writing.textEdit != null }
+        val latex = onMain { model.writing.textEdit!!.formulas.single().second }
         assertTrue(latex, Regex("\\\\int_\\{?0\\}?\\^\\{?7\\}?x").matches(latex.replace(" ", "")))
         find(By.textContains(s(R.string.formula) + " 1"))
         shot("20-edit-integral-again")
@@ -3366,7 +3366,7 @@ class UiTest {
         shot("28-printed-formula")
         field.text = field.text.replace("cos", "sin")
         press(R.string.done)
-        until("new text") { model.textEdit == null && model.isDirty }
+        until("new text") { model.writing.textEdit == null && model.isDirty }
         val text = runBlocking { model.plainText(0) }
         assertTrue(text, "sin" in text && "cos" !in text)
         shot("29-printed-formula-edited")
@@ -3575,7 +3575,7 @@ class UiTest {
                 show("edit-choice")
                 reach(R.string.edit_in_place).click()
                 Thread.sleep(700)
-                onMain { model.editTextAt(1, place) }
+                onMain { model.writing.editTextAt(1, place) }
                 textField()
                 show("edit")
                 press(R.string.edit_look)
@@ -3585,7 +3585,7 @@ class UiTest {
                 // At least a row of them.
                 val signs = find(By.res("symbols")).visibleBounds
                 assertTrue("the signs are out of sight: $signs", signs.height() >= 40 * density / 160)
-                onMain { model.cancelText() }
+                onMain { model.writing.cancelText() }
             }
             part("sheets") {
                 open(demoFile())

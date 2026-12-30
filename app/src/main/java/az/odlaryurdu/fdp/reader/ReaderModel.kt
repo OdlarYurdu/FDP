@@ -65,13 +65,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -157,6 +152,7 @@ class ReaderModel(
     // ---- Parts --------------------------------------------------------------------------------
 
     val letters = PageLetters(this)
+    val writing = PageWriting(this)
     val finder = Finder(this)
     val aloud = ReadAloud(this)
     val pages = Pages(this)
@@ -231,8 +227,6 @@ class ReaderModel(
     var selectedAnnot by mutableStateOf<AnnotInfo?>(null)
         internal set
     var openField by mutableStateOf<FormField?>(null)
-    var textEdit by mutableStateOf<TextEdit?>(null)
-        private set
     /** Place of a new note or text box that waits for its words. */
     var newText by mutableStateOf<Pair<Int, PPoint>?>(null)
     /** Unfinished polygon. */
@@ -492,7 +486,7 @@ class ReaderModel(
     /** Another document takes the place of this one on the screen. */
     fun rest() {
         remember()
-        finishText()
+        writing.finishText()
         choose(Tool.VIEW)
         finder.endSearch()
         letters.forget()
@@ -669,7 +663,7 @@ class ReaderModel(
         carried = null
         polygon = null
         pending = emptyList()
-        textEdit = null
+        writing.textEdit = null
     }
 
     /** A page can get longer to make room for text. */
@@ -702,9 +696,18 @@ class ReaderModel(
     /** Lists that come after the first page. */
     private var loadingExtras: Job? = null
 
+    /** The text of [page] has changed, and with it perhaps its height. */
+    internal suspend fun written(page: Int) {
+        resized(page)
+        pageInfo.remove(page)
+        pageRevisions[page] = (pageRevisions[page] ?: 0) + 1
+        refreshState()
+        renderer.refresh()
+    }
+
     fun undo() {
         // What is being written is the last change, even while the page does not show it yet.
-        if (textEdit?.let { it.wanted != it.original } == true) cancelText() else step { undo() }
+        if (writing.textEdit?.let { it.wanted != it.original } == true) writing.cancelText() else step { undo() }
     }
     fun redo() = step { redo() }
 
@@ -1046,122 +1049,6 @@ class ReaderModel(
         renderer.refresh()
     }
 
-    // ---- Printed text -------------------------------------------------------------------------
-
-    fun editTextAt(page: Int, at: PPoint) {
-        scope.launch {
-            val open = textEdit
-            if (open != null && !settle(open)) return@launch
-            if (!openText(page, at) && open == null) say(if (engine { hasText(page) } == true) R.string.msg_no_text_here else R.string.msg_scan_needs_ocr)
-        }
-    }
-
-    private suspend fun openText(page: Int, at: PPoint, whole: Boolean = true): Boolean {
-        val found = attempt {
-            engine {
-                text.lineAt(page, at)?.let { line ->
-                    val paragraph = text.paragraph(line)
-                    TextEdit(at, line, paragraph, whole, text.offsetAt(line, at), text.offsetAt(paragraph, at), text.nextFormula(page))
-                }
-            }
-        } ?: return false
-        textEdit = found
-        scope.launch {
-            // The page follows the writing, a moment after the last letter. A change that has begun is always finished.
-            snapshotFlow { found.wanted }.takeWhile { textEdit === found }.collectLatest {
-                delay(found.pause)
-                withContext(NonCancellable) { show(found) }
-            }
-        }
-        return true
-    }
-
-    private val showing = Mutex()
-
-    /**
-     * Writes the text of [edit] on the page as it is wanted now, in place of what was shown before. So there is only one
-     * step to take back in the end, and what is written so far is saved with the document.
-     * @return false when it cannot be written; the page then has its old text
-     */
-    private suspend fun show(edit: TextEdit): Boolean = showing.withLock {
-        val wanted = edit.wanted
-        if (textEdit !== edit || edit.shown == wanted) return@withLock edit.problem == null
-        val target = edit.target
-        val began = SystemClock.uptimeMillis()
-        var problem: Message? = null
-        val area = attempt({ problem = it }) {
-            engine {
-                edit.step?.let(::takeBack)
-                edit.step = null
-                edit.shown = wanted
-                if (wanted == edit.original) target.rect else {
-                    val before = currentStepId()
-                    text.replace(target, wanted.text, wanted.style, wanted.added)
-                    edit.step = currentStepId().takeIf { it != before }
-                    text.written?.let { PRect(minOf(it.x0, target.rect.x0), target.rect.y0, maxOf(it.x1, target.rect.x0), maxOf(it.y1, target.rect.y0)) } ?: target.rect
-                }
-            }
-        }
-        edit.problem = problem
-        edit.area = area ?: target.rect
-        edit.pause = (SystemClock.uptimeMillis() - began).coerceIn(SHORT_PAUSE, LONG_PAUSE)
-        written(target.page)
-        problem == null
-    }
-
-    /** The text of [page] has changed, and with it perhaps its height. */
-    internal suspend fun written(page: Int) {
-        resized(page)
-        pageInfo.remove(page)
-        pageRevisions[page] = (pageRevisions[page] ?: 0) + 1
-        refreshState()
-        renderer.refresh()
-    }
-
-    /** Ends [edit] with what was written. When that cannot be written on the page, it stays open and says why. */
-    private suspend fun settle(edit: TextEdit): Boolean {
-        if (!withContext(NonCancellable) { show(edit) }) return false
-        if (textEdit !== edit) return true
-        textEdit = null
-        if (edit.step != null) finder.searchAgain()
-        return true
-    }
-
-    /** Puts the last letters on the page before the document is written, and leaves the text open. */
-    private suspend fun showWritten() {
-        textEdit?.let { withContext(NonCancellable) { show(it) } }
-    }
-
-    fun finishText() {
-        val edit = textEdit ?: return
-        scope.launch { settle(edit) }
-    }
-
-    /** The page gets back the text that it had. */
-    fun cancelText() {
-        val edit = textEdit ?: return
-        edit.reset()
-        end(edit)
-    }
-
-    fun deleteText() {
-        val edit = textEdit ?: return
-        edit.clear()
-        end(edit)
-    }
-
-    private fun end(edit: TextEdit) {
-        edit.isEnding = true
-        scope.launch { if (!settle(edit)) edit.isEnding = false }
-    }
-
-    /** Goes from the line to its paragraph or back. What was written until then stays. */
-    fun chooseText(whole: Boolean) {
-        val edit = textEdit ?: return
-        if (edit.wanted == edit.original) return edit.choose(whole)
-        scope.launch { if (settle(edit)) openText(edit.target.page, edit.at, whole) }
-    }
-
     // ---- Pages --------------------------------------------------------------------------------
 
     /** What tells the pages apart wherever they go; empty until [readKeys] has been called. */
@@ -1176,7 +1063,7 @@ class ReaderModel(
 
     /** The document as it is now in a file of its own, which others can work on. */
     internal suspend fun copyTo(file: File) {
-        showWritten()
+        writing.showWritten()
         // Saving leaves the file that was opened as it is, so that alone does not tell what the document is like now.
         if (engine { isDirty || position > 0 } == true) writeTo(file) else withContext(Engine.dispatcher) { workFile.copyTo(file, overwrite = true) }
     }
@@ -1266,7 +1153,7 @@ class ReaderModel(
 
     fun save(to: Uri = uri, encryption: Encryption = Encryption.Keep, then: () -> Unit = {}) = longTask(R.string.busy_saving) {
         finishPolygon()
-        showWritten()
+        writing.showWritten()
         val file = files.newWorkFile(title)
         try {
             val state = if (encryption == Encryption.Keep) writeTo(file) else 0L.also { writeProtected(file, encryption) }
@@ -1322,7 +1209,7 @@ class ReaderModel(
 
     /** A copy with all changes that other apps can read, or null when it failed. A protected document goes on with the file written here. */
     suspend fun sharedCopy(withoutPassword: Boolean = false): File? = attempt {
-        showWritten()
+        writing.showWritten()
         val source = word
         if (source != null && !isDirty && !withoutPassword) return@attempt withContext(Dispatchers.IO) {
             files.shareFile(title).also { if (Names.extension(title).let { e -> e == "doc" || e in OLD_SLIDES }) files.copy(uri, it) else source.copyTo(it) }
@@ -1340,7 +1227,7 @@ class ReaderModel(
 
     /** Whether now is a moment to keep unsaved work safe without anybody noticing. Asked every few seconds. */
     suspend fun wantsKeeping(): Boolean {
-        if (!isDirty || !isPdf || phase != Phase.Ready || busy != null || textEdit != null || workFile.length() > KEEP_UP_TO) return false
+        if (!isDirty || !isPdf || phase != Phase.Ready || busy != null || writing.textEdit != null || workFile.length() > KEEP_UP_TO) return false
         // Where writing ends the history, only leaving the app is worth that.
         val now = engine { if (saver.keepsHistory) this to saver.state else null } ?: return false
         val rests = now.second == seen
@@ -1352,7 +1239,7 @@ class ReaderModel(
 
     /** Keeps unsaved work safe when the system ends the app in the background. */
     suspend fun snapshot(file: File): Boolean {
-        showWritten()
+        writing.showWritten()
         if (!isDirty || !isPdf) return false
         // Writing the same again would end the history of a protected or signed document for nothing.
         if (kept != null && file.exists() && engine { this to saver.state } == kept) return true
@@ -1400,9 +1287,6 @@ class ReaderModel(
         /** Unsaved work is kept safe at most this often, in milliseconds, and by itself only up to this many bytes. */
         const val KEEP_EVERY = 45_000L
         const val KEEP_UP_TO = 30L * 1024 * 1024
-        /** Milliseconds from the last letter until the page shows it. */
-        const val SHORT_PAUSE = 200L
-        const val LONG_PAUSE = 900L
         const val THUMB_WIDTH = 360
         /** So many pages are enough to tell who has written them. */
         const val AI_PAGES = 60

@@ -166,8 +166,8 @@ fun PageView(
 
     LaunchedEffect(model) {
         // What is being written stays in sight above the keyboard.
-        snapshotFlow { model.textEdit?.takeIf { vp.cover > 0f }?.let { Triple(it.target.page, it.caretArea, vp.cover) } }.filterNotNull().distinctUntilChanged()
-            .collectLatest { (page, area) -> if (vp.isReady && page < model.pageCount) motion.reveal(page, area, model.textEdit?.area ?: area) }
+        snapshotFlow { model.writing.textEdit?.takeIf { vp.cover > 0f }?.let { Triple(it.target.page, it.caretArea, vp.cover) } }.filterNotNull().distinctUntilChanged()
+            .collectLatest { (page, area) -> if (vp.isReady && page < model.pageCount) motion.reveal(page, area, model.writing.textEdit?.area ?: area) }
     }
 
     val gestures = remember(model) {
@@ -921,7 +921,7 @@ private class PageGestures(
                 Tool.POLYGON -> model.addPolygonPoint(box.page, at)
                 Tool.NOTE, Tool.TEXT -> model.newText = box.page to at
                 Tool.STAMP -> model.addStamp(box.page, at)
-                Tool.EDIT_TEXT -> model.editTextAt(box.page, at)
+                Tool.EDIT_TEXT -> model.writing.editTextAt(box.page, at)
                 else -> Unit
             }
             return
@@ -1095,7 +1095,7 @@ private fun DrawScope.drawPage(model: ReaderModel, colors: PageColors, box: Page
             points.forEach { drawCircle(colors.accent, 5.dp.toPx(), at(it)) }
         }
         model.letters.selection?.takeIf { it.page == page }?.quads?.forEach { fill(it, colors.selection) }
-        model.textEdit?.takeIf { it.target.page == page }?.let { t ->
+        model.writing.textEdit?.takeIf { it.target.page == page }?.let { t ->
             val b = vp.toScreen(box, t.area.inset(-3f))
             drawRoundRect(colors.accent, Offset(b.x0, b.y0), Size(b.width, b.height), CornerRadius(3.dp.toPx()), Stroke(1.5.dp.toPx()))
         }

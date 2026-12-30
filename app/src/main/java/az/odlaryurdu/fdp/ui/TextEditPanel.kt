@@ -187,8 +187,8 @@ fun TextEditPanel(model: ReaderModel, edit: TextEdit) {
                 More(model, edit)
             }
             Spacer(Modifier.size(4.dp))
-            IconButton(model::cancelText, Modifier.size(48.dp)) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
-            FilledIconButton(model::finishText, Modifier.size(48.dp)) { Icon(Icons.Rounded.Check, stringResource(R.string.done)) }
+            IconButton(model.writing::cancelText, Modifier.size(48.dp)) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
+            FilledIconButton(model.writing::finishText, Modifier.size(48.dp)) { Icon(Icons.Rounded.Check, stringResource(R.string.done)) }
         }
     }
 }
@@ -222,12 +222,12 @@ private fun More(model: ReaderModel, edit: TextEdit) = Box {
     DropdownMenu(open, { open = false }) {
         if (edit.line.canEditParagraph) {
             for ((whole, name) in listOf(true to R.string.edit_paragraph, false to R.string.edit_line)) DropdownMenuItem(
-                { Text(stringResource(name)) }, { open = false; model.chooseText(whole) }, leadingIcon = { RadioButton(edit.whole == whole, null) },
+                { Text(stringResource(name)) }, { open = false; model.writing.chooseText(whole) }, leadingIcon = { RadioButton(edit.whole == whole, null) },
             )
             HorizontalDivider()
         }
         val red = MaterialTheme.colorScheme.error
-        DropdownMenuItem({ Text(stringResource(R.string.edit_delete), color = red) }, { open = false; model.deleteText() }, leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = red) })
+        DropdownMenuItem({ Text(stringResource(R.string.edit_delete), color = red) }, { open = false; model.writing.deleteText() }, leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = red) })
     }
 }
 
