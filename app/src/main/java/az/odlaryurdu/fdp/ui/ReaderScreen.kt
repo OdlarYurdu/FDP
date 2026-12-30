@@ -261,7 +261,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             if (ok) model.say(R.string.msg_saved) else model.say(R.string.msg_failed, a.name)
         }
     }
-    val appendix = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) model.append(it) }
+    val appendix = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) model.pages.append(it) }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
         if (from != null) app.scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { Images.forPdf(app.files.readBytes(from)) }.getOrNull() }

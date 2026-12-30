@@ -75,9 +75,9 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
     var wrong by remember { mutableStateOf(false) }
     val at = selected.maxOrNull()?.plus(1) ?: model.pageCount
 
-    val images = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) model.insertImages(at, it) }
+    val images = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) model.pages.insertImages(at, it) }
     val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { from ->
-        if (from != null) model.insertDocument(at, from) { wrong = false; locked = from }
+        if (from != null) model.pages.insertDocument(at, from) { wrong = false; locked = from }
     }
     val extract = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
         if (to != null) model.copies.extractPages(selected.sorted(), to)
@@ -114,9 +114,9 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
                     Text(stringResource(R.string.hint_pages), Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp, 14.dp), style = MaterialTheme.typography.bodyMedium)
                 } else {
                     Row(Modifier.navigationBarsPadding().height(BAR_HEIGHT).fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                        IconAction(Icons.AutoMirrored.Rounded.RotateLeft, R.string.rotate_left) { model.rotatePages(selected, -90) }
-                        IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { model.rotatePages(selected, 90) }
-                        IconAction(Icons.Rounded.ContentCopy, R.string.duplicate, selected.size == 1) { model.duplicatePage(selected.first()) }
+                        IconAction(Icons.AutoMirrored.Rounded.RotateLeft, R.string.rotate_left) { model.pages.rotate(selected, -90) }
+                        IconAction(Icons.AutoMirrored.Rounded.RotateRight, R.string.rotate_right) { model.pages.rotate(selected, 90) }
+                        IconAction(Icons.Rounded.ContentCopy, R.string.duplicate, selected.size == 1) { model.pages.duplicate(selected.first()) }
                         IconAction(Icons.Rounded.Upload, R.string.extract) { extract.launch(model.title.substringBeforeLast('.') + "-" + selected.minOf { it + 1 } + ".pdf") }
                         IconAction(Icons.Rounded.Delete, R.string.delete, selected.size < model.pageCount) { deleting = true }
                     }
@@ -126,12 +126,12 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
     }
 
     if (deleting) ConfirmDialog(stringResource(R.string.delete_pages, selected.size), null, stringResource(R.string.delete), { deleting = false }, dangerous = true) {
-        model.deletePages(selected)
+        model.pages.delete(selected)
         selected = emptySet()
     }
     if (adding) Sheet({ adding = false }, stringResource(R.string.add_pages)) {
         Text(stringResource(R.string.add_pages_at, at), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyMedium)
-        ActionRow(Icons.Rounded.InsertDriveFile, stringResource(R.string.blank_page)) { adding = false; model.insertBlank(at) }
+        ActionRow(Icons.Rounded.InsertDriveFile, stringResource(R.string.blank_page)) { adding = false; model.pages.insertBlank(at) }
         ActionRow(Icons.Rounded.Image, stringResource(R.string.from_images)) {
             adding = false
             images.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -144,7 +144,7 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
             error = if (wrong) stringResource(R.string.password_wrong) else null,
         ) {
             locked = null
-            model.insertDocument(at, source, it) { wrong = true; locked = source }
+            model.pages.insertDocument(at, source, it) { wrong = true; locked = source }
         }
     }
 }
@@ -160,7 +160,7 @@ private fun PageGrid(model: ReaderModel, selected: Set<Int>, onToggle: (Int) -> 
         List(model.pageCount) { it }, keys ?: (model.pageCount to model.changes), state, "pages", modifier, key = { keys?.getOrNull(it) ?: it },
         onMove = { from, to ->
             onMoved()
-            model.movePage(from, to)
+            model.pages.move(from, to)
         },
     ) { i, page, place ->
         val name = stringResource(R.string.page_n, page + 1)

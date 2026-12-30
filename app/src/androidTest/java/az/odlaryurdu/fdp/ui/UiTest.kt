@@ -1347,7 +1347,7 @@ class UiTest {
         open(demoFile(), "Bölünən.pdf")
         // After saving nothing is unsaved, and the parts must still be those of the changed document.
         val whole = onMain { model.pageCount }
-        onMain { model.deletePages(listOf(0)) }
+        onMain { model.pages.delete(listOf(0)) }
         until("page gone") { model.pageCount == whole - 1 }
         onMain { model.save() }
         until("saved", SLOW) { !model.isDirty && model.busy == null }

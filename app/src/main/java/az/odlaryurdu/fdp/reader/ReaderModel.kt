@@ -40,7 +40,6 @@ import az.odlaryurdu.fdp.engine.Formula
 import az.odlaryurdu.fdp.engine.LayerInfo
 import az.odlaryurdu.fdp.engine.LinkTarget
 import az.odlaryurdu.fdp.engine.NoRoomException
-import az.odlaryurdu.fdp.engine.OcrWord
 import az.odlaryurdu.fdp.engine.OutlineNode
 import az.odlaryurdu.fdp.engine.PPoint
 import az.odlaryurdu.fdp.engine.PQuad
@@ -51,7 +50,6 @@ import az.odlaryurdu.fdp.engine.PageText
 import az.odlaryurdu.fdp.engine.word.NotesDocument
 import az.odlaryurdu.fdp.engine.PasswordRequiredException
 import az.odlaryurdu.fdp.engine.PdfSession
-import az.odlaryurdu.fdp.engine.PicturePdf
 import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
 import az.odlaryurdu.fdp.web.FormulaDraft
@@ -176,6 +174,7 @@ class ReaderModel(
 
     val finder = Finder(this)
     val aloud = ReadAloud(this)
+    val pages = Pages(this)
     val copies = Copies(this)
     val bookmarks = Bookmarks(this, library, movedBookmarks)
 
@@ -619,7 +618,7 @@ class ReaderModel(
     // ---- Edits --------------------------------------------------------------------------------
 
     /** Runs a change of the document, then updates what depends on it. A change can touch a second page [too]. */
-    private fun <T> edit(page: Int? = null, too: Int? = null, after: (T) -> Unit = {}, block: PdfSession.() -> T) {
+    internal fun <T> edit(page: Int? = null, too: Int? = null, after: (T) -> Unit = {}, block: PdfSession.() -> T) {
         scope.launch {
             if (page == null) readKeys()
             val result = attempt { engine(block) }
@@ -1281,82 +1280,6 @@ class ReaderModel(
         if (pageKeys.isEmpty()) pageKeys = keys
     }
 
-    fun rotatePages(which: Collection<Int>, degrees: Int) = edit { pages.rotate(which, degrees) }
-    fun deletePages(which: Collection<Int>) = edit { pages.delete(which) }
-    fun movePage(from: Int, to: Int) = edit { pages.move(from, to) }
-    fun insertBlank(at: Int) = edit { pages.insertBlank(at) }
-    fun duplicatePage(page: Int) = edit { pages.duplicate(page) }
-
-    fun insertImages(at: Int, sources: List<Uri>) = longTask(R.string.busy_adding) {
-        val file = files.newWorkFile("insert.pdf")
-        try {
-            readKeys()
-            var missing = 0
-            withContext(Dispatchers.IO) {
-                PicturePdf(file.outputStream()).use { pdf ->
-                    workAhead(sources, 2, { runCatching { Images.forPage(files.readBytes(it), Images.Quality.MEDIUM) }.getOrNull() }) { _, p -> if (p == null) missing++ else pdf.add(p) }
-                    if (missing < sources.size) pdf.finish()
-                }
-            }
-            if (missing < sources.size) {
-                engine { pages.insertDocument(at, file) }
-                structureChanged()
-                refreshState()
-            }
-            if (missing > 0) say(R.string.msg_pictures_left_out, missing)
-        } finally {
-            file.delete()
-        }
-    }
-
-    /** Puts the pages of another PDF in front of page [at]. */
-    fun insertDocument(at: Int, source: Uri, sourcePassword: String? = null, onPassword: () -> Unit) = longTask(R.string.busy_adding) {
-        val file = files.newWorkFile("insert.pdf")
-        try {
-            readKeys()
-            withContext(Dispatchers.IO) { files.copy(source, file) }
-            val n = engine { pages.insertDocument(at, file, sourcePassword) }
-            structureChanged()
-            refreshState()
-            say(R.string.msg_pages_added, n ?: 0)
-        } catch (_: PasswordRequiredException) {
-            onPassword()
-        } finally {
-            file.delete()
-        }
-    }
-
-    /** Adds other PDFs at the end, one after the other. */
-    fun append(sources: List<Uri>) = longTask(R.string.busy_adding) {
-        readKeys()
-        var added = 0
-        val locked = ArrayList<String>()
-        val bad = ArrayList<String>()
-        val from = engine { position } ?: 0
-        for (source in sources) {
-            val file = files.newWorkFile("insert.pdf")
-            try {
-                withContext(Dispatchers.IO) { files.copy(source, file) }
-                added += engine { pages.insertDocument(this.pageCount, file) } ?: 0
-            } catch (_: PasswordRequiredException) {
-                locked += withContext(Dispatchers.IO) { files.displayName(source) }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                bad += withContext(Dispatchers.IO) { files.displayName(source) }
-            } finally {
-                file.delete()
-            }
-        }
-        if (added > 0) {
-            engine { joinSince(from) }
-            structureChanged()
-            refreshState()
-        }
-        if (added > 0) say(R.string.msg_pages_added, added)
-        if (locked.isNotEmpty()) say(R.string.msg_merge_locked, locked.joinToString())
-        if (bad.isNotEmpty()) say(R.string.msg_merge_failed, bad.joinToString())
-    }
-
     /** The document as it is now in a file of its own, which others can work on. */
     internal suspend fun copyTo(file: File) {
         showWritten()
@@ -1384,39 +1307,6 @@ class ReaderModel(
             }
         }
         if (cancellable && job.isActive) busy = Busy(label, if (measured) 0f else null, job::cancel)
-    }
-
-    fun recognizeText(ocr: Ocr, which: List<Int>) = longTask(R.string.busy_ocr, cancellable = true) {
-        val todo = which.filter { engine { hasText(it) } == false }
-        if (todo.isEmpty()) return@longTask say(R.string.msg_already_text)
-        var words = 0
-        val layers = LinkedHashMap<Int, List<OcrWord>>()
-        try {
-            todo.forEachIndexed { i, page ->
-                val size = pageSizes[page]
-                val scale = minOf(300f / 72f, 4000f / maxOf(size.width, size.height))
-                val image = engine { PageRenderer.draw(this, page, size, scale) } ?: return@forEachIndexed
-                layers[page] = try {
-                    ocr.read(image, scale)
-                } finally {
-                    image.recycle()
-                }
-                words += layers.getValue(page).size
-                busy = busy?.let { Busy(it.label, (i + 1f) / todo.size, it.cancel) }
-                yield()
-            }
-        } finally {
-            // Whatever has been read before a cancel is kept.
-            withContext(NonCancellable) {
-                ocr.rest()
-                if (words > 0) {
-                    engine { pages.addTextLayer(layers) }
-                    structureChanged()
-                    refreshState()
-                }
-            }
-        }
-        say(R.string.msg_ocr_done, words)
     }
 
     // ---- Saving -------------------------------------------------------------------------------

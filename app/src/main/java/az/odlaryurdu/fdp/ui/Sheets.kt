@@ -250,7 +250,7 @@ fun OcrSheet(app: AppModel, model: ReaderModel, onDismiss: () -> Unit) = Sheet(o
     Button(
         {
             onDismiss()
-            model.recognizeText(app.ocr, if (all) (0 until model.pageCount).toList() else listOf(model.currentPage))
+            model.pages.recognizeText(app.ocr, if (all) (0 until model.pageCount).toList() else listOf(model.currentPage))
         },
         Modifier.fillMaxWidth().padding(24.dp, 20.dp, 24.dp, 0.dp),
     ) { Text(stringResource(R.string.start)) }
