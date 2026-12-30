@@ -3,11 +3,9 @@ A free reader and editor of PDF, Word and PowerPoint documents, and a reader of 
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-Erasers for everything, and presentations that also go back.
-- **Every tool has its own eraser**: choose highlight, underline, pen, shapes or a stamp, tap the eraser beside its colours, and only what this tool made goes.
-- **The eraser takes marks on text too**: highlights, underlines, wavy lines and strike-outs, as a whole or letter by letter, and also lines and shapes. Undo brings them back.
-- **Presentation mode**: going back to the slide before no longer closes FDP.
-- **What is hidden in FDP** judges more fairly: it was measured on thousands of texts by people and by machines.
+FDP was put in order inside. It looks and works as before: the two largest parts of its code were split into smaller ones, so that later versions can be made with fewer mistakes.
+
+New in 2.9.0: every tool has its own eraser, which also takes marks on text, and presentations go back without closing FDP.
 
 New in 2.8.0: presentations play with their transitions, animations and moving pictures, documents open faster, and something is hidden.
 
