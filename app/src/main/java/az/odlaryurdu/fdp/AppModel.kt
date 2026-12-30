@@ -1,12 +1,9 @@
 package az.odlaryurdu.fdp
 
-import android.app.ActivityManager
 import android.app.Application
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,16 +17,10 @@ import az.odlaryurdu.fdp.data.BundledFonts
 import az.odlaryurdu.fdp.data.DocumentFiles
 import az.odlaryurdu.fdp.data.Library
 import az.odlaryurdu.fdp.data.LibraryEntry
-import az.odlaryurdu.fdp.data.NoSpace
 import az.odlaryurdu.fdp.data.Names
 import az.odlaryurdu.fdp.data.Recovery
 import az.odlaryurdu.fdp.data.Settings
 import az.odlaryurdu.fdp.data.Updates
-import az.odlaryurdu.fdp.engine.OcrWord
-import az.odlaryurdu.fdp.engine.PageEditor
-import az.odlaryurdu.fdp.engine.Encryption
-import az.odlaryurdu.fdp.engine.PasswordRequiredException
-import az.odlaryurdu.fdp.word.WordPasswordException
 import az.odlaryurdu.fdp.table.TableModel
 import az.odlaryurdu.fdp.table.XlsxBook
 import az.odlaryurdu.fdp.table.old.OldBook
@@ -38,23 +29,13 @@ import az.odlaryurdu.fdp.ui.GridFonts
 import az.odlaryurdu.fdp.web.TextToPdf
 import kotlinx.coroutines.CancellationException
 import az.odlaryurdu.fdp.engine.PdfSession
-import az.odlaryurdu.fdp.engine.Picture
-import az.odlaryurdu.fdp.engine.PictureLayout
-import az.odlaryurdu.fdp.engine.PicturePdf
 import az.odlaryurdu.fdp.reader.Engine
-import az.odlaryurdu.fdp.reader.Images
 import az.odlaryurdu.fdp.engine.word.old.OldWord
 import az.odlaryurdu.fdp.engine.word.old.OldSlides
 import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.reader.Ocr
-import az.odlaryurdu.fdp.reader.PickedPicture
-import az.odlaryurdu.fdp.reader.PictureList
 import az.odlaryurdu.fdp.reader.ReaderModel
-import az.odlaryurdu.fdp.reader.ScanSession
-import az.odlaryurdu.fdp.reader.ScannedPage
 import az.odlaryurdu.fdp.reader.Speech
-import az.odlaryurdu.fdp.reader.workAhead
-import az.odlaryurdu.fdp.scan.onPage
 import az.odlaryurdu.fdp.ui.forgetPictures
 import az.odlaryurdu.fdp.ui.forgetThumbnails
 import az.odlaryurdu.fdp.word.OpenEditor
@@ -72,21 +53,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 enum class Screen { HOME, READER, WORD, SLIDES, SETTINGS, SCAN, PICTURES, ABOUT }
-
-/** A document that is being made of many pictures. */
-class Making(val total: Int, val cancel: () -> Unit) {
-    var done by mutableIntStateOf(0)
-}
 
 /** Holds the app together across screens and configuration changes. */
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -103,9 +77,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val library = Library(File(app.filesDir, "library.json")) { work -> scope.launch(writer + NonCancellable) { work() } }
     val ocr = Ocr(app)
     val speech = Speech(app, scope)
-    private val fonts = BundledFonts(app)
+    internal val fonts = BundledFonts(app)
     private val gridFonts = GridFonts(app)
-    private val converter = Converter(app, files, fonts)
+    internal val converter = Converter(app, files, fonts)
 
     var screen by mutableStateOf(Screen.HOME)
     /** All open documents, in the order of their names above the page. */
@@ -128,7 +102,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     internal val editor: OpenEditor? get() = word ?: slides
     var opening by mutableStateOf(false)
-        private set
+        internal set
     /** The document that is being opened, while its pages are still being made. */
     var preview by mutableStateOf<Preview?>(null)
         private set
@@ -136,6 +110,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val isSeen get() = preview?.isSeen == true || !opening && (screen != Screen.READER || reader?.let { it.phase != ReaderModel.Phase.Loading && (it.phase != ReaderModel.Phase.Ready || it.renderer.base.isNotEmpty()) && it.table?.page != TableModel.Page.Loading } == true)
     /** Unsaved work, for when the system ends the app. */
     val safe = Safekeeping(this, recovery)
+    /** Everything that makes new documents. */
+    val maker = DocumentMaker(this, writer)
     val updates = Updates(app, scope, settings, messages) { safe.storeUnsaved() }
 
     init {
@@ -173,7 +149,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var waiting: Job? = null
 
     /** Closing the document now would end work on it that takes long, like the recognition of its text. */
-    private fun isBusy() = readers.any { it.busy != null } || editor?.busy != null
+    internal fun isBusy() = readers.any { it.busy != null } || editor?.busy != null
 
     private fun readerOf(uri: Uri) = readers.firstOrNull { it.uri == uri }
 
@@ -440,7 +416,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** @param replaced whether the same document is opened anew in its place */
-    private fun end(old: ReaderModel, replaced: Boolean = false) {
+    internal fun end(old: ReaderModel, replaced: Boolean = false) {
         old.close()
         readers -= old
         if (reader === old) reader = null
@@ -538,15 +514,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (reopen) open(saved)
     }
 
-    fun createWord(title: String) {
-        if (opening) return
-        scope.launch {
-            val work = files.newWorkFile(title)
-            withContext(Dispatchers.IO) { WordFile.createBlank(work) }
-            editWord(null, title, work, unsaved = false)
-        }
-    }
-
     fun remove(entry: LibraryEntry) = remove(listOf(entry))
 
     fun remove(gone: List<LibraryEntry>) {
@@ -555,260 +522,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePin(entry: LibraryEntry) = library.update(entry.uri, entry.title) { it.copy(pinned = !it.pinned) }
-
-    /** Creates a document in the app's own folder and opens it. */
-    private fun create(title: String, done: () -> Unit = {}, build: (File) -> Unit) {
-        if (opening) return
-        opening = true
-        scope.launch {
-            try {
-                val file = withContext(Dispatchers.IO) { files.newOwnFile(title) }
-                withContext(Engine.dispatcher) { build(file) }
-                val work = files.newWorkFile(file.name)
-                withContext(Dispatchers.IO) { file.copyTo(work) }
-                // In the list from now on: closing it before it is on the screen must not take it for a leftover.
-                library.update(file.toUri().toString(), file.name)
-                show(file.toUri(), file.name, work, unsaved = false)
-                done()
-            } catch (e: Exception) {
-                messages.trySend(Message.of(e))
-            } finally {
-                opening = false
-            }
-        }
-    }
-
-    fun createBlank(title: String) = create(title) { PageEditor.createBlank(it) }
-
-    // ---- Pictures -----------------------------------------------------------------------------
-
-    /** Not null while a document is being made of pictures. */
-    var making by mutableStateOf<Making?>(null)
-        private set
-
-    /**
-     * Creates a document with one of [items] on every page and opens it. One picture after the other goes into the file,
-     * so there may be any number of them.
-     * @param picture null when it cannot be read; the others are still wanted then
-     * @param expected how many bytes it will have, as far as one can know
-     * @param finish what is left to do with the file when all pages are there; it gets the item of every page
-     */
-    private fun <T> make(
-        title: String, items: List<T>, layout: PictureLayout, atOnce: Int, turns: (T) -> Int, expected: Long, done: () -> Unit,
-        finish: suspend (File, List<T>) -> Unit = { _, _ -> }, picture: suspend (T) -> Picture?,
-    ) {
-        if (opening || making != null || items.isEmpty()) return
-        val job = Job(scope.coroutineContext[Job])
-        val state = Making(items.size, job::cancel)
-        making = state
-        scope.launch(job) {
-            var file: File? = null
-            var work: File? = null
-            var made = false
-            try {
-                // It is written twice: the document and the copy that is worked on.
-                if (expected * 2 > files.freeSpace()) throw NoSpace()
-                val own = withContext(Dispatchers.IO) { files.newOwnFile(title) }
-                file = own
-                val placed = ArrayList<T>()
-                withContext(Dispatchers.IO) {
-                    PicturePdf(own.outputStream(), layout).use { pdf ->
-                        workAhead(items, atOnce, picture) { item, p ->
-                            if (p != null) {
-                                pdf.add(p, turns(item))
-                                placed += item
-                            }
-                            state.done++
-                        }
-                        if (placed.isEmpty()) throw IOException(getApplication<Application>().getString(R.string.msg_bad_image))
-                        pdf.finish()
-                    }
-                    finish(own, placed)
-                    work = files.newWorkFile(own.name).also { own.copyTo(it) }
-                }
-                made = true
-                // In the list from now on: closing it before it is on the screen must not take it for a leftover.
-                library.update(own.toUri().toString(), own.name)
-                // Something else may have been opened from another app meanwhile.
-                if (opening || editor != null) work?.delete() else show(own.toUri(), own.name, checkNotNull(work), unsaved = false)
-                done()
-                if (placed.size < items.size) messages.trySend(Message(R.string.msg_pictures_left_out, items.size - placed.size))
-            } catch (e: IOException) {
-                val full = e is NoSpace || files.freeSpace() < 16L * 1024 * 1024
-                messages.trySend(if (full) Message(R.string.msg_no_space) else Message.of(e))
-            } finally {
-                making = null
-                // Half a document is of no use to anyone and could not be found either.
-                if (!made) {
-                    file?.delete()
-                    work?.delete()
-                }
-                job.cancel()
-            }
-        }
-    }
-
-
-    /** Joins documents to a new one, in this order. Those of Word and slides become pages first. */
-    fun merge(parts: List<LibraryEntry>, title: String) {
-        if (opening || making != null || parts.isEmpty()) return
-        val job = Job(scope.coroutineContext[Job])
-        val state = Making(parts.size, job::cancel)
-        making = state
-        scope.launch(job) {
-            val used = ArrayList<File>()
-            var own: File? = null
-            var whole: PdfSession? = null
-            try {
-                for (part in parts) {
-                    try {
-                        val file = converter.pagesOf(part, used)
-                        withContext(Engine.dispatcher) { whole?.let { it.pages.insertDocument(it.pageCount, file) } ?: run { whole = PdfSession.open(file, null, fonts) } }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        // Which of them is the useful part of what can be told.
-                        if (e is PasswordRequiredException || e is WordPasswordException) messages.trySend(Message(R.string.msg_merge_locked, part.title))
-                        else messages.trySend(Message(R.string.msg_merge_failed, part.title))
-                        return@launch
-                    }
-                    state.done++
-                }
-                val file = withContext(Dispatchers.IO) { files.newOwnFile(title) }
-                own = file
-                withContext(Engine.dispatcher) { whole!!.saver.save(file, Encryption.Remove) }
-                val work = files.newWorkFile(file.name)
-                withContext(Dispatchers.IO) { file.copyTo(work) }
-                library.update(file.toUri().toString(), file.name)
-                own = null
-                if (opening || editor != null) work.delete() else show(file.toUri(), file.name, work, unsaved = false)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                messages.trySend(Message.of(e))
-            } finally {
-                making = null
-                withContext(NonCancellable + Engine.dispatcher) { whole?.close() }
-                used.forEach(File::delete)
-                own?.delete()
-                job.cancel()
-            }
-        }
-    }
-
-    val pictures = PictureList(File(app.filesDir, "pictures.json")) { work ->
-        scope.launch(writer + NonCancellable) { work() }
-    }
-
-    /** Shows the list of pictures with [uris] added to it, when the work on what is open is done. */
-    fun addPictures(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        val busy = { making != null || opening || isBusy() }
-        if (busy()) {
-            messages.trySend(Message(R.string.msg_opens_later))
-            scope.launch {
-                snapshotFlow(busy).first { !it }
-                addPictures(uris)
-            }
-            return
-        }
-        if (editor?.isDirty == true || readers.any { it.isDirty }) {
-            messages.trySend(Message(R.string.msg_save_first))
-            return
-        }
-        closeEditor(reopen = false)
-        speech.stop()
-        readers.toList().forEach { end(it) }
-        val new = pictures.add(uris)
-        screen = Screen.PICTURES
-        scope.launch {
-            // For hundreds of pictures this takes a while, so what is known already is shown.
-            for (some in new.chunked(50)) pictures.learn(withContext(Dispatchers.IO) { some.associate { it.id to files.describe(it) } })
-        }
-    }
-
-    /** How large the document will be, judged by a few of its pictures. Null when nothing is known. */
-    suspend fun expectedSize(items: List<PickedPicture>, quality: Images.Quality): Long? = withContext(Dispatchers.Default) {
-        val known = items.filter { it.size > 0 }
-        if (known.isEmpty()) return@withContext null
-        val step = maxOf(1, known.size / 6)
-        var before = 0L
-        var after = 0L
-        for (p in known.filterIndexed { i, _ -> i % step == 0 }.take(6)) {
-            ensureActive()
-            // The same picture is looked at again and again while others are added.
-            val size = seen.getOrPut(p.uri to quality) { runCatching { Images.forPage(files.readBytes(p.uri), quality).data.size.toLong() }.getOrDefault(0) }
-            if (size == 0L) continue
-            before += p.size
-            after += size
-        }
-        if (before == 0L) null else (items.sumOf { p -> p.size.takeIf { it > 0 } ?: (known.sumOf { it.size } / known.size) } * (after.toDouble() / before)).toLong()
-    }
-
-    private val seen = ConcurrentHashMap<Pair<Uri, Images.Quality>, Long>()
-
-    fun createFromPictures(title: String, expected: Long?) {
-        val quality = settings.pictureQuality
-        make(title, pictures.items, settings.pictureLayout, atOnce(), PickedPicture::turns, expected ?: 0, { pictures.change(emptyList()) }) { p ->
-            val read = { q: Images.Quality -> runCatching { Images.forPage(files.readBytes(p.uri), q) } }
-            // A giant picture is better smaller than not at all.
-            read(quality).recoverCatching { if (it is OutOfMemoryError) read(Images.Quality.SMALL).getOrThrow() else throw it }.getOrNull()
-        }
-    }
-
-    /** How many large pictures can be worked on at the same time. */
-    private fun atOnce(): Int {
-        val memory = ActivityManager.MemoryInfo().also { getApplication<Application>().getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        return if (memory.lowMemory) 1 else (memory.availMem / (300L * 1024 * 1024)).toInt().coerceIn(1, minOf(4, Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1))
-    }
-
-    // ---- Scanning -----------------------------------------------------------------------------
-
-    val scan = ScanSession(File(app.filesDir, "scan"), ocr.scanner, scope, { settings.scanFilter }) { e ->
-        messages.trySend(if (e == null || e is ImageDecoder.DecodeException) Message(R.string.msg_bad_image) else Message.of(e, R.string.msg_bad_image))
-    }
-
-    /** Turns the scanned pages into a document in which one can search. They are given up only once it exists. */
-    fun createFromScan(title: String) {
-        // Several pages are finished at the same time.
-        val words = ConcurrentHashMap<ScannedPage, List<OcrWord>>()
-        val widths = ConcurrentHashMap<ScannedPage, Int>()
-        val all = scan.pages.toList()
-        var placed = emptyList<ScannedPage>()
-        val done: () -> Unit = {
-            // A page that had to be left out stays, to be looked at or taken again.
-            if (placed.size == all.size) endScan() else {
-                scan.removeAll(placed)
-                scope.launch { ocr.rest() }
-            }
-        }
-        make(title, all, PictureLayout.PICTURE, 1, { 0 }, 0, done, finish = { file, pages ->
-            placed = pages
-            if (words.values.any { it.isNotEmpty() }) withContext(Engine.dispatcher) {
-                val part = files.newWorkFile("x.pdf")
-                try {
-                    PdfSession.open(file, null, fonts).use { pdf ->
-                        val sizes = pdf.pageSizes()
-                        pdf.pages.addTextLayer(pages.withIndex().associate { (i, p) -> i to words.getValue(p).onPage(widths.getValue(p), sizes[i].width) })
-                        pdf.saver.save(part)
-                    }
-                    part.copyTo(file, overwrite = true)
-                } finally {
-                    part.delete()
-                }
-            }
-        }) { page ->
-            scan.finished(page)?.let {
-                words[page] = it.words
-                widths[page] = it.picture.width
-                it.picture
-            }
-        }
-    }
-
-    /** Gives up the scanned pages, and the memory of the models with them. */
-    fun endScan() {
-        scan.clear()
-        scope.launch { ocr.rest() }
-    }
 
     private var isNew = true
 
@@ -822,12 +535,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         isNew = false
         if (!comesBack) {
             // The permission to read the pictures of others ends with the app.
-            val old = pictures.items
+            val old = maker.pictures.items
             if (old.isNotEmpty()) scope.launch {
                 val gone = withContext(Dispatchers.IO) { old.filterNot { files.canRead(it.uri) } }
-                if (gone.isNotEmpty()) pictures.remove(gone.mapTo(HashSet()) { it.id })
+                if (gone.isNotEmpty()) maker.pictures.remove(gone.mapTo(HashSet()) { it.id })
             }
-        } else if (scanning || scan.isInterrupted) screen = Screen.SCAN else if (pictures.items.isNotEmpty() && reader == null && editor == null) screen = Screen.PICTURES
+        } else if (scanning || maker.scan.isInterrupted) screen = Screen.SCAN else if (maker.pictures.items.isNotEmpty() && reader == null && editor == null) screen = Screen.PICTURES
     }
 
     // ---- Memory and the end ---------------------------------------------------------------------

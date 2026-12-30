@@ -2380,13 +2380,13 @@ class UiTest {
         onMain {
             old.toWord { made = it }
             assertNotNull(old.busy)
-            app.addPictures(listOf(uri))
+            app.maker.addPictures(listOf(uri))
             assertSame(old, app.reader)
         }
-        until("the pictures", SLOW) { app.screen == Screen.PICTURES && app.pictures.items.size == 1 }
+        until("the pictures", SLOW) { app.screen == Screen.PICTURES && app.maker.pictures.items.size == 1 }
         assertTrue("the work was finished", made!!.length() > 0)
         made!!.delete()
-        onMain { app.pictures.change(emptyList()); app.screen = Screen.HOME }
+        onMain { app.maker.pictures.change(emptyList()); app.screen = Screen.HOME }
     }
 
     /** The copy in the app is all there is of an attachment, also while it waits for its password and is tapped once more. */
@@ -2410,7 +2410,7 @@ class UiTest {
 
     @Test fun givesDocumentsNames() {
         start(Intent(Intent.ACTION_MAIN))
-        onMain { app.createBlank("Adsız.pdf") }
+        onMain { app.maker.createBlank("Adsız.pdf") }
         until("new document") { app.reader?.phase == ReaderModel.Phase.Ready }
         val old = onMain { model.uri.toString() }
         press(R.string.back)
@@ -2581,7 +2581,7 @@ class UiTest {
 
     @Test fun scansPagesIntoADocument() {
         start(Intent(Intent.ACTION_MAIN))
-        onMain { app.endScan(); app.settings.scanFilter = Filter.DOCUMENT }
+        onMain { app.maker.endScan(); app.settings.scanFilter = Filter.DOCUMENT }
         // The camera explains itself before Android asks, and works once it may.
         tap(R.string.scan)
         find(By.res("scan-camera"))
@@ -2599,10 +2599,10 @@ class UiTest {
         if (shutter != null) {
             shot("74-camera")
             shutter.click()
-            until("a photo", SLOW) { app.scan.pages.size == 1 && app.scan.pending == 0 }
+            until("a photo", SLOW) { app.maker.scan.pages.size == 1 && app.maker.scan.pending == 0 }
             find(By.res("scan-count"))
             // What this camera sees is no page. How to do better is told once, and never again if one does not want that.
-            if (onMain { app.scan.checked?.flaw } != null) {
+            if (onMain { app.maker.scan.checked?.flaw } != null) {
                 find(By.res("scan-tip"))
                 shot("74-camera-tip")
                 tap(R.string.tips_off)
@@ -2611,25 +2611,25 @@ class UiTest {
             }
             shot("74-camera-one")
             tap(R.string.done)
-            until("the page of the photo", SLOW) { app.scan.pages.all(app.scan::isReady) }
-            onMain { app.scan.remove(0) }
+            until("the page of the photo", SLOW) { app.maker.scan.pages.all(app.maker.scan::isReady) }
+            onMain { app.maker.scan.remove(0) }
         } else press(R.string.close)
 
         onMain {
             app.screen = Screen.SCAN
-            app.scan.bring(listOf("Birinci", "İkinci").mapIndexed { i, t -> { to -> to.writeBytes(Images.encode(sheet(t, 4f - i * 3))) } })
+            app.maker.scan.bring(listOf("Birinci", "İkinci").mapIndexed { i, t -> { to -> to.writeBytes(Images.encode(sheet(t, 4f - i * 3))) } })
             // What is added while others are still being worked on comes after them.
-            app.scan.bring(listOf { it.writeBytes(Images.encode(sheet("Üçüncü", -2f))) })
+            app.maker.scan.bring(listOf { it.writeBytes(Images.encode(sheet("Üçüncü", -2f))) })
         }
-        until("three pages", SLOW) { app.scan.pages.size == 3 && app.scan.pending == 0 }
+        until("three pages", SLOW) { app.maker.scan.pages.size == 3 && app.maker.scan.pending == 0 }
         val began = System.currentTimeMillis()
-        until("ready pages", SLOW * 2) { app.scan.pages.all(app.scan::isReady) }
+        until("ready pages", SLOW * 2) { app.maker.scan.pages.all(app.maker.scan::isReady) }
         speed("three scanned pages were ready after ${System.currentTimeMillis() - began} ms more")
         shot("74-scan-page")
-        assertTrue(onMain { app.scan.pages.all { it.filter == Filter.DOCUMENT && it.corners != null && it.flaw == null && it.turns == 0 } })
+        assertTrue(onMain { app.maker.scan.pages.all { it.filter == Filter.DOCUMENT && it.corners != null && it.flaw == null && it.turns == 0 } })
         tap(R.string.filter_bw)
         click(By.text(s(R.string.filter_all)))
-        until("all like Word", SLOW * 2) { app.scan.pages.all { it.filter == Filter.BLACK_WHITE && app.scan.isReady(it) } }
+        until("all like Word", SLOW * 2) { app.maker.scan.pages.all { it.filter == Filter.BLACK_WHITE && app.maker.scan.isReady(it) } }
         shot("74-scan-word")
         assertEquals("the next scans too", Filter.BLACK_WHITE, onMain { app.settings.scanFilter })
         tap(R.string.crop)
@@ -2638,18 +2638,18 @@ class UiTest {
         press(R.string.arrange)
         find(By.res("scan-grid"))
         shot("74-scan-order")
-        onMain { app.scan.move(2, 0) }
+        onMain { app.maker.scan.move(2, 0) }
         press(R.string.arrange)
-        until("ready", SLOW) { app.scan.pages.all(app.scan::isReady) }
+        until("ready", SLOW) { app.maker.scan.pages.all(app.maker.scan::isReady) }
         tap(R.string.create_pdf)
-        speed("after the tap: " + onMain { "making ${app.making?.done}, opening ${app.opening}, reader ${app.reader?.phase}, pending ${app.scan.pending}, pages ${app.scan.pages.size}" })
+        speed("after the tap: " + onMain { "making ${app.maker.making?.done}, opening ${app.opening}, reader ${app.reader?.phase}, pending ${app.maker.scan.pending}, pages ${app.maker.scan.pages.size}" })
         shot("74-scan-making")
-        until("the document", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true && app.making == null }
+        until("the document", SLOW) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true && app.maker.making == null }
         assertEquals(3, onMain { model.pageCount })
         assertFalse("already saved", onMain { model.isDirty })
         val texts = runBlocking { (0..2).map { model.plainText(it) } }
         listOf("Üçüncü", "Birinci", "İkinci").zip(texts).forEach { (title, text) -> assertTrue("$title in $text", title in text && "Qaldırıcı qüvvə" in text) }
-        assertTrue(onMain { app.scan.pages.isEmpty() })
+        assertTrue(onMain { app.maker.scan.pages.isEmpty() })
         shot("74-scan-document")
         onMain { app.settings.scanFilter = Filter.DOCUMENT }
     }
@@ -2671,16 +2671,16 @@ class UiTest {
         }
         start(Intent(Intent.ACTION_MAIN))
         onMain {
-            app.pictures.change(emptyList())
+            app.maker.pictures.change(emptyList())
             app.settings.pictureQuality = Images.Quality.MEDIUM
             app.settings.pictureLayout = PictureLayout.PICTURE
             // In the order in which file managers like to give them.
-            app.addPictures(pictures.sortedBy { it.name }.map(app.files::shareUri))
+            app.maker.addPictures(pictures.sortedBy { it.name }.map(app.files::shareUri))
         }
-        until("names", SLOW) { app.pictures.items.size == count && app.pictures.items.all { it.size > 0 && it.name.isNotEmpty() } }
+        until("names", SLOW) { app.maker.pictures.items.size == count && app.maker.pictures.items.all { it.size > 0 && it.name.isNotEmpty() } }
         press(R.string.sort)
         tap(R.string.sort_name)
-        until("sorted") { app.pictures.items.map { it.name } == (1..count).map { "Şəkil $it.jpg" } }
+        until("sorted") { app.maker.pictures.items.map { it.name } == (1..count).map { "Şəkil $it.jpg" } }
         until("size") { device.hasObject(By.res("expected").textContains("B")) }
         shot("80-pictures")
         // One is turned, one is left out.
@@ -2690,14 +2690,14 @@ class UiTest {
         click(By.desc(s(R.string.picture_n, 1)))
         shot("81-pictures-chosen")
         press(R.string.remove)
-        until("one less") { app.pictures.items.size == count - 1 && app.pictures.items[0].turns == 1 }
+        until("one less") { app.maker.pictures.items.size == count - 1 && app.maker.pictures.items[0].turns == 1 }
         val began = System.currentTimeMillis()
         tap(R.string.create_pdf)
         shot("82-pictures-making")
-        until("the document", SLOW * 2) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true && app.making == null }
+        until("the document", SLOW * 2) { app.reader?.let { it.phase == ReaderModel.Phase.Ready && it.viewport.isReady } == true && app.maker.making == null }
         speed("$count pictures in ${System.currentTimeMillis() - began} ms")
         assertEquals(count - 1, onMain { model.pageCount })
-        assertTrue(onMain { app.pictures.items.isEmpty() })
+        assertTrue(onMain { app.maker.pictures.items.isEmpty() })
         shot("83-pictures-document")
         val sizes = runBlocking(Engine.dispatcher) { PdfSession.open(File(checkNotNull(onMain { model.uri }.path)), fonts = BundledFonts(target)).use { it.pageSizes() } }
         sizes.forEachIndexed { i, p -> assertEquals("page ${i + 1}", (i + 2) % 5 == 0 || i == 0, p.width > p.height) }
@@ -3315,7 +3315,7 @@ class UiTest {
     /** A PDF of a new Word document is a copy: the document itself still has to be saved. */
     @Test fun aNewWordDocumentIsNotSavedByItsPdf() {
         start(Intent(Intent.ACTION_MAIN))
-        onMain { app.createWord("Yeni.docx") }
+        onMain { app.maker.createWord("Yeni.docx") }
         until("editor", SLOW) { app.word?.phase == WordModel.Phase.Ready }
         onMain { app.word!!.page.evaluateJavascript("(() => { const v = fdp.touch.editor.view; v.dispatch(v.state.tr.insertText('Salam')) })()", null) }
         until("changed") { app.word!!.isDirty }
@@ -3485,8 +3485,8 @@ class UiTest {
             onMain {
                 if (app.word != null || app.slides != null) app.closeEditor(reopen = false)
                 while (app.reader != null) app.closeReader()
-                app.endScan()
-                app.pictures.change(emptyList())
+                app.maker.endScan()
+                app.maker.pictures.change(emptyList())
             }
             leave()
         }
@@ -3649,12 +3649,12 @@ class UiTest {
             part("scan") {
                 start(Intent(Intent.ACTION_MAIN))
                 onMain {
-                    app.endScan()
+                    app.maker.endScan()
                     app.screen = Screen.SCAN
-                    app.scan.bring(listOf("Birinci", "İkinci").map { t -> { to -> to.writeBytes(Images.encode(sheet(t))) } })
+                    app.maker.scan.bring(listOf("Birinci", "İkinci").map { t -> { to -> to.writeBytes(Images.encode(sheet(t))) } })
                 }
-                until("two pages", SLOW) { app.scan.pages.size == 2 && app.scan.pending == 0 }
-                until("ready pages", SLOW * 2) { app.scan.pages.all(app.scan::isReady) }
+                until("two pages", SLOW) { app.maker.scan.pages.size == 2 && app.maker.scan.pending == 0 }
+                until("ready pages", SLOW * 2) { app.maker.scan.pages.all(app.maker.scan::isReady) }
                 // Started without a page, the screen shows the camera, or asks for it.
                 if (device.hasObject(By.res("scan-camera"))) {
                     show("camera")
@@ -3667,8 +3667,8 @@ class UiTest {
                 val folder = File(target.cacheDir, "share").apply { mkdirs() }
                 val pictures = (1..3).map { n -> File(folder, "Şəkil $n.jpg").apply { writeBytes(Images.encode(sheet("Şəkil $n"))) } }
                 start(Intent(Intent.ACTION_MAIN))
-                onMain { app.addPictures(pictures.map(app.files::shareUri)) }
-                until("pictures", SLOW) { app.pictures.items.size == 3 && app.pictures.items.all { it.size > 0 } }
+                onMain { app.maker.addPictures(pictures.map(app.files::shareUri)) }
+                until("pictures", SLOW) { app.maker.pictures.items.size == 3 && app.maker.pictures.items.all { it.size > 0 } }
                 show("pictures")
                 pictures.forEach { it.delete() }
             }

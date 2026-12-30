@@ -231,7 +231,7 @@ private fun Running(app: AppModel, onBroken: () -> Unit, onGallery: () -> Unit, 
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
-    val scan = app.scan
+    val scan = app.maker.scan
     val s = app.settings
     val main = remember { ContextCompat.getMainExecutor(context) }
     val view = remember {

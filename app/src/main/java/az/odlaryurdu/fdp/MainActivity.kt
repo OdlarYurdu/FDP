@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
         if (intent.type?.startsWith("image/") == true && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
             val pictures = if (intent.action == Intent.ACTION_SEND) listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
             else IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-            return app.addPictures(pictures.filterNotNull().filter { isForeign(it, packageName) })
+            return app.maker.addPictures(pictures.filterNotNull().filter { isForeign(it, packageName) })
         }
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data

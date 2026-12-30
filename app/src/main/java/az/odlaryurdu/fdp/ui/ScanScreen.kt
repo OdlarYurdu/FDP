@@ -118,7 +118,7 @@ import kotlinx.coroutines.withContext
 /** The pages scanned so far: how each will look, and what one can do with it. */
 @Composable
 fun ScanScreen(app: AppModel, onClose: () -> Unit) {
-    val scan = app.scan
+    val scan = app.maker.scan
     val pages = scan.pages
     var camera by rememberSaveable { mutableStateOf(pages.isEmpty() && scan.pending == 0) }
     var cropping by rememberSaveable { mutableStateOf(false) }
@@ -151,7 +151,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
     fun leave() { if (pages.isNotEmpty() || scan.pending > 0) leaving = true else onClose() }
     fun back() { if (cropping) cropping = false else if (arranging) arranging = false else leave() }
     BackHandler(onBack = ::back)
-    val busy = app.making != null
+    val busy = app.maker.making != null
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -263,7 +263,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
                         val label = stringResource(R.string.camera)
                         FilledTonalIconButton({ scan.retaking = null; camera = true }, Modifier.size(ACTION), enabled = !busy) { Icon(Icons.Rounded.AddAPhoto, label) }
                         FilledTonalIconButton(gallery, Modifier.size(ACTION), enabled = !busy) { Icon(Icons.Rounded.AddPhotoAlternate, stringResource(R.string.gallery)) }
-                        Button({ app.createFromScan(name) }, Modifier.weight(1f).height(ACTION), enabled = scan.pending == 0 && !busy) {
+                        Button({ app.maker.createFromScan(name) }, Modifier.weight(1f).height(ACTION), enabled = scan.pending == 0 && !busy) {
                             Icon(Icons.Rounded.PictureAsPdf, null, Modifier.padding(end = 8.dp))
                             Text(stringResource(R.string.create_pdf), maxLines = 1)
                         }
@@ -299,7 +299,7 @@ fun ScanScreen(app: AppModel, onClose: () -> Unit) {
         }
     }
     if (leaving) ConfirmDialog(stringResource(R.string.scan_discard), null, stringResource(R.string.discard), { leaving = false }, dangerous = true) {
-        app.endScan()
+        app.maker.endScan()
         onClose()
     }
     MakingDialog(app)

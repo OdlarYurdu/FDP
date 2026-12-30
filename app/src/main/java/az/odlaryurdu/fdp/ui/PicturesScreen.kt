@@ -127,7 +127,7 @@ fun AddPicturesSheet(onDismiss: () -> Unit, pickers: Pair<() -> Unit, () -> Unit
 /** Pictures on their way into a document: their order, and how they will look on its pages. */
 @Composable
 fun PicturesScreen(app: AppModel) {
-    val list = app.pictures
+    val list = app.maker.pictures
     val items = list.items
     val s = app.settings
     var chosen by rememberSaveable { mutableStateOf(emptyList<Long>()) }
@@ -136,13 +136,13 @@ fun PicturesScreen(app: AppModel) {
     var leaving by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     var expected by remember { mutableStateOf<Long?>(null) }
-    val pickers = rememberPicturePickers(app::addPictures)
+    val pickers = rememberPicturePickers(app.maker::addPictures)
     val grid = rememberLazyGridState()
     val content = items.map { it.id }
 
     LaunchedEffect(items.map { it.uri to it.size }, s.pictureQuality) {
         delay(250)
-        expected = app.expectedSize(items, s.pictureQuality)
+        expected = app.maker.expectedSize(items, s.pictureQuality)
     }
     fun close() {
         list.change(emptyList())
@@ -203,7 +203,7 @@ fun PicturesScreen(app: AppModel) {
                             Modifier.weight(1f).padding(end = 12.dp).testTag("expected"), style = MaterialTheme.typography.bodyMedium,
                         )
                         val name = datedName(stringResource(R.string.from_images))
-                        Button({ app.createFromPictures(name, expected) }, enabled = app.making == null) {
+                        Button({ app.maker.createFromPictures(name, expected) }, enabled = app.maker.making == null) {
                             Icon(Icons.Rounded.PictureAsPdf, null, Modifier.padding(end = 8.dp).size(20.dp))
                             Text(stringResource(R.string.create_pdf))
                         }
@@ -288,7 +288,7 @@ private fun thumbnail(source: ImageDecoder.Source): ImageBitmap = ImageDecoder.d
 /** Shows how far a new document is. The screen stays on: the system stops apps that are not seen. */
 @Composable
 fun MakingDialog(app: AppModel) {
-    val m = app.making ?: return
+    val m = app.maker.making ?: return
     val view = LocalView.current
     DisposableEffect(m) {
         val before = view.keepScreenOn

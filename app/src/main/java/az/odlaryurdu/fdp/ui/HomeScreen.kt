@@ -156,7 +156,7 @@ fun HomeScreen(app: AppModel) {
     val open = rememberFilePicker(app)
     val newTitle = stringResource(R.string.new_document) + ".pdf"
     var adding by rememberSaveable { mutableStateOf(false) }
-    val pictures = rememberPicturePickers(app::addPictures)
+    val pictures = rememberPicturePickers(app.maker::addPictures)
     val entries = app.library.entries
     val finding = !query.isNullOrBlank()
     // What was read last is the likeliest to be wanted again. Alone in the list it needs no second place.
@@ -229,7 +229,7 @@ fun HomeScreen(app: AppModel) {
             if (!finding) item("quick", whole) {
                 Row(Modifier.animateItem(), Arrangement.spacedBy(10.dp)) {
                     Quick(Icons.Rounded.DocumentScanner, R.string.scan, Modifier.weight(1f)) { app.screen = Screen.SCAN }
-                    Quick(Icons.Rounded.Image, R.string.images_to_pdf, Modifier.weight(1f)) { if (app.pictures.items.isEmpty()) adding = true else app.screen = Screen.PICTURES }
+                    Quick(Icons.Rounded.Image, R.string.images_to_pdf, Modifier.weight(1f)) { if (app.maker.pictures.items.isEmpty()) adding = true else app.screen = Screen.PICTURES }
                     Quick(Icons.Rounded.NoteAdd, R.string.new_document, Modifier.weight(1f)) { creating = true }
                 }
             }
@@ -246,15 +246,15 @@ fun HomeScreen(app: AppModel) {
     side?.let { dark -> SideChange(dark) { side = null } }
     if (adding) AddPicturesSheet({ adding = false }, pictures)
     if (creating) Sheet({ creating = false }, stringResource(R.string.new_document)) {
-        ChoiceCard(Icons.Rounded.PictureAsPdf, stringResource(R.string.new_pdf), stringResource(R.string.new_pdf_hint)) { creating = false; app.createBlank(newTitle) }
-        ChoiceCard(Icons.Rounded.Description, stringResource(R.string.new_word), stringResource(R.string.new_word_hint)) { creating = false; app.createWord(newTitle.removeSuffix(".pdf") + ".docx") }
+        ChoiceCard(Icons.Rounded.PictureAsPdf, stringResource(R.string.new_pdf), stringResource(R.string.new_pdf_hint)) { creating = false; app.maker.createBlank(newTitle) }
+        ChoiceCard(Icons.Rounded.Description, stringResource(R.string.new_word), stringResource(R.string.new_word_hint)) { creating = false; app.maker.createWord(newTitle.removeSuffix(".pdf") + ".docx") }
     }
 
     MakingDialog(app)
     // In the order in which they were touched.
     if (merging && chosen.size > 1) MergeSheet(picked.mapNotNull { uri -> chosen.firstOrNull { it.uri == uri } }, { merging = false }) { parts, title ->
         picked = emptyList()
-        app.merge(parts, title)
+        app.maker.merge(parts, title)
     }
     if (removingMany && selecting) {
         val own = chosen.count { app.files.isOwn(it.uri.toUri()) }
