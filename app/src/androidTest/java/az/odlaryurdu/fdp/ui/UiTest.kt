@@ -1602,10 +1602,10 @@ class UiTest {
 
     @Test fun managesPages() {
         open(demoFile())
-        fun marks() = model.bookmarks.map { it.page }
+        fun marks() = model.bookmarks.list.map { it.page }
         onMain {
-            model.toggleBookmark(1)
-            model.toggleBookmark(3)
+            model.bookmarks.toggle(1)
+            model.bookmarks.toggle(3)
             model.finder.find("qüvvə", jump = false)
         }
         tap(R.string.bar_tools)

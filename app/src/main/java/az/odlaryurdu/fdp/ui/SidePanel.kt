@@ -366,12 +366,12 @@ private fun ExportNotes(model: ReaderModel, notes: List<Note>, ready: Boolean) {
 
 @Composable
 private fun BookmarkList(model: ReaderModel, onPicked: () -> Unit) {
-    val marks = model.bookmarks
+    val marks = model.bookmarks.list
     val page = model.currentPage
     /** The page of the bookmark that gets another name. */
     var renaming by rememberSaveable { mutableStateOf<Int?>(null) }
     val marked = marks.any { it.page == page }
-    FilledTonalButton({ model.toggleBookmark(page) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    FilledTonalButton({ model.bookmarks.toggle(page) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Icon(if (marked) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, null)
         Text(stringResource(if (marked) R.string.bookmark_remove else R.string.bookmark_add), Modifier.padding(start = 8.dp))
     }
@@ -381,13 +381,13 @@ private fun BookmarkList(model: ReaderModel, onPicked: () -> Unit) {
             val name = stringResource(R.string.page_n, m.page + 1)
             Entry(m.title.ifBlank { name }, if (m.title.isBlank()) null else name, selected = m.page == page, onClick = { model.goTo(m.page); onPicked() }) {
                 IconAction(Icons.Rounded.Edit, R.string.rename) { renaming = m.page }
-                IconAction(Icons.Rounded.Delete, R.string.delete) { model.removeBookmark(m) }
+                IconAction(Icons.Rounded.Delete, R.string.delete) { model.bookmarks.remove(m) }
             }
         }
     }
     marks.firstOrNull { it.page == renaming }?.let { m ->
         PromptDialog(stringResource(R.string.rename), m.title, { renaming = null }) {
-            model.renameBookmark(m, it.trim())
+            model.bookmarks.rename(m, it.trim())
             renaming = null
         }
     }

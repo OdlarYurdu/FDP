@@ -82,7 +82,7 @@ class Safekeeping(private val app: AppModel, private val recovery: Recovery) {
         val asPdf = doc.word != null
         store(
             slot,
-            { if (asPdf) slot.describe("", doc.title.substringBeforeLast('.') + ".pdf") else slot.describe(doc.uri.toString(), doc.title, bookmarks = doc.movedBookmarks) },
+            { if (asPdf) slot.describe("", doc.title.substringBeforeLast('.') + ".pdf") else slot.describe(doc.uri.toString(), doc.title, bookmarks = doc.bookmarks.moved) },
             doc::snapshot,
         ) { doc in app.readers && doc.isDirty }
     }

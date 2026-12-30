@@ -635,13 +635,13 @@ private fun TopBar(model: ReaderModel, onBack: () -> Unit, onOpen: (() -> Unit)?
         Box {
             IconAction(Icons.Rounded.MoreVert, R.string.more) { menu = true }
             DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp)) {
-                val marked = model.bookmarks.any { it.page == model.currentPage }
+                val marked = model.bookmarks.list.any { it.page == model.currentPage }
                 @Composable
                 fun item(label: Int, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
                     DropdownMenuItem({ Text(stringResource(label)) }, { menu = false; onClick() }, leadingIcon = { Icon(icon, null) }, enabled = enabled)
                 if (searchInMenu) item(R.string.search, Icons.Rounded.Search) { onSearch() }
                 if (inMenu) item(R.string.open_another, Icons.Rounded.Add) { onOpen() }
-                item(if (marked) R.string.bookmark_remove else R.string.bookmark_add, if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder) { model.toggleBookmark(model.currentPage) }
+                item(if (marked) R.string.bookmark_remove else R.string.bookmark_add, if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder) { model.bookmarks.toggle(model.currentPage) }
                 HorizontalDivider()
                 if (model.isPdf) item(if (model.word != null) R.string.word_save_pdf else R.string.save_as, Icons.Rounded.SaveAs) { onMenu(FileAction.SAVE_AS) }
                 item(R.string.share, Icons.Rounded.Share) { onMenu(FileAction.SHARE) }

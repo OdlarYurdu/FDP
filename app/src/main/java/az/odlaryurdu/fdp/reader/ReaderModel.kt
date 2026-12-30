@@ -181,6 +181,7 @@ class ReaderModel(
 
     val finder = Finder(this)
     val aloud = ReadAloud(this)
+    val bookmarks = Bookmarks(this, library, movedBookmarks)
 
     // ---- Document facts -----------------------------------------------------------------------
 
@@ -280,9 +281,6 @@ class ReaderModel(
 
     class Busy(@param:StringRes val label: Int, val progress: Float?, val cancel: (() -> Unit)?)
 
-    var movedBookmarks by mutableStateOf(movedBookmarks)
-        private set
-    val bookmarks by derivedStateOf { this.movedBookmarks ?: library[this.uri.toString()]?.bookmarks.orEmpty() }
     val currentPage by derivedStateOf { viewport.currentPage }
 
     init {
@@ -346,7 +344,7 @@ class ReaderModel(
         val changed = isDirty
         rest()
         if (changed) {
-            bringBookmarksBack()
+            bookmarks.bringBack()
             unsavedBase = false
             isDirty = false
             onSaved()
@@ -498,7 +496,7 @@ class ReaderModel(
     /** Shows the document again as it was opened. */
     fun discardChanges() {
         remember()
-        bringBookmarksBack()
+        bookmarks.bringBack()
         unsavedBase = false
         isDirty = false
         onSaved()
@@ -676,10 +674,7 @@ class ReaderModel(
             isDirty = it.third || unsavedBase
         }
         // All pages are back in the places that they have in the file.
-        if (!isDirty) movedBookmarks?.let { marks ->
-            movedBookmarks = null
-            setBookmarks(marks)
-        }
+        if (!isDirty) bookmarks.settle()
         changes++
     }
 
@@ -714,7 +709,8 @@ class ReaderModel(
         sizing?.cancel()
         val (sizes, keys) = engine { pageSizes() to pageKeys() } ?: return
         everythingChanged()
-        moveBookmarks(keys)
+        bookmarks.follow(pageKeys, keys)
+        pageKeys = keys
         // Other pages may stand in the same places now, with other margins to trim.
         printedOf = null
         if (sizes != pageSizes || settings.trimMargins) {
@@ -1292,56 +1288,17 @@ class ReaderModel(
         scope.launch { if (settle(edit)) openText(edit.target.page, edit.at, whole) }
     }
 
-    // ---- Bookmarks ----------------------------------------------------------------------------
-
-    fun toggleBookmark(page: Int) {
-        val now = bookmarks
-        setBookmarks(if (now.any { it.page == page }) now.filter { it.page != page } else now + Bookmark(page, ""))
-    }
-
-    fun renameBookmark(mark: Bookmark, title: String) = setBookmarks(bookmarks.map { if (it == mark) it.copy(title = title) else it })
-    fun removeBookmark(mark: Bookmark) = setBookmarks(bookmarks - mark)
-
-    private fun setBookmarks(list: List<Bookmark>) {
-        val sorted = list.sortedBy(Bookmark::page)
-        if (movedBookmarks != null) movedBookmarks = sorted else library.update(uri.toString(), title) { it.copy(bookmarks = sorted) }
-    }
+    // ---- Pages --------------------------------------------------------------------------------
 
     /** What tells the pages apart wherever they go; empty until [readKeys] has been called. */
     var pageKeys by mutableStateOf<List<Int>>(emptyList())
         private set
-    /** Bookmarks of deleted pages, for when the user takes that back. */
-    private val bookmarksOfDeleted = HashMap<Int, Bookmark>()
-
     /** Needed before pages move for the first time; until then it can wait, as every page has to be looked up. */
     suspend fun readKeys() {
         if (pageKeys.isNotEmpty()) return
         val keys = engine { pageKeys() }.orEmpty()
         if (pageKeys.isEmpty()) pageKeys = keys
     }
-
-    /** Bookmarks stay with their pages when these move. */
-    private fun moveBookmarks(keys: List<Int>) {
-        val old = pageKeys
-        pageKeys = keys
-        if (keys == old || old.isEmpty()) return
-        val marks = bookmarks
-        val back = bookmarksOfDeleted.keys.filter { it in keys }
-        val places = keys.withIndex().associate { (i, key) -> key to i }
-        val moved = marks.mapNotNull { mark ->
-            val key = old.getOrNull(mark.page) ?: return@mapNotNull null
-            places[key]?.let { mark.copy(page = it) } ?: null.also { bookmarksOfDeleted[key] = mark }
-        } + back.map { bookmarksOfDeleted.remove(it)!!.copy(page = places.getValue(it)) }
-        movedBookmarks = moved.sortedBy(Bookmark::page)
-    }
-
-    /** The changes are given up, and with them where the pages went. */
-    private fun bringBookmarksBack() {
-        movedBookmarks = null
-        bookmarksOfDeleted.clear()
-    }
-
-    // ---- Pages --------------------------------------------------------------------------------
 
     fun rotatePages(which: Collection<Int>, degrees: Int) = edit { pages.rotate(which, degrees) }
     fun deletePages(which: Collection<Int>) = edit { pages.delete(which) }
@@ -1598,7 +1555,7 @@ class ReaderModel(
         if (state != null) return state
         unsavedBase = isDirty
         pageKeys = engine { pageKeys() }.orEmpty()
-        bookmarksOfDeleted.clear()
+        bookmarks.forgetDeleted()
         everythingChanged()
         // The history of the old session is gone.
         refreshState()
@@ -1649,7 +1606,7 @@ class ReaderModel(
                 unsavedBase = false
                 moveTo(to)
                 // They were known by numbers that the pages of the new file no longer have.
-                bookmarksOfDeleted.clear()
+                bookmarks.forgetDeleted()
                 loaded(viewport.position())
             } else {
                 engine { saver.markSaved(state) }
@@ -1667,17 +1624,16 @@ class ReaderModel(
     }
 
     private fun moveTo(to: Uri) {
-        val marks = bookmarks
+        val marks = bookmarks.list
         if (to != uri) {
             // The old file stays as it was.
-            bringBookmarksBack()
+            bookmarks.bringBack()
             word?.delete()
             word = null
             uri = to
             title = files.displayName(to)
         }
-        movedBookmarks = null
-        setBookmarks(marks)
+        bookmarks.settle(marks)
         remember()
     }
 
