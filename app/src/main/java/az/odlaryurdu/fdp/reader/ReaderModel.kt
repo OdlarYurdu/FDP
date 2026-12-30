@@ -32,11 +32,7 @@ import az.odlaryurdu.fdp.engine.AnnotStyle
 import az.odlaryurdu.fdp.engine.AnnotationEditor
 import az.odlaryurdu.fdp.engine.AttachmentInfo
 import az.odlaryurdu.fdp.engine.DocumentInfo
-import az.odlaryurdu.fdp.engine.DocumentSaver
 import az.odlaryurdu.fdp.engine.Letter
-import az.odlaryurdu.fdp.engine.Shrink
-import az.odlaryurdu.fdp.engine.Shrinker
-import androidx.core.net.toUri
 import az.odlaryurdu.fdp.engine.Encryption
 import az.odlaryurdu.fdp.engine.FieldKind
 import az.odlaryurdu.fdp.engine.FormField
@@ -58,7 +54,6 @@ import az.odlaryurdu.fdp.engine.PdfSession
 import az.odlaryurdu.fdp.engine.PicturePdf
 import az.odlaryurdu.fdp.engine.SignatureInfo
 import az.odlaryurdu.fdp.engine.UnsupportedGlyphException
-import az.odlaryurdu.fdp.engine.WordExport
 import az.odlaryurdu.fdp.web.FormulaDraft
 import az.odlaryurdu.fdp.table.Book
 import az.odlaryurdu.fdp.table.TableModel
@@ -135,9 +130,9 @@ class ReaderModel(
     movedBookmarks: List<Bookmark>?,
     parent: CoroutineScope,
     val settings: Settings,
-    private val library: Library,
+    internal val library: Library,
     val files: DocumentFiles,
-    private val fonts: BundledFonts,
+    internal val fonts: BundledFonts,
     private val messages: Channel<Message>,
     source: TableSource? = null,
     private val onSaved: () -> Unit,
@@ -157,7 +152,7 @@ class ReaderModel(
     internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     /** Touched on the engine thread only. */
     private var session: PdfSession? = null
-    private var password: String? = null
+    internal var password: String? = null
 
     var uri by mutableStateOf(uri)
         private set
@@ -181,6 +176,7 @@ class ReaderModel(
 
     val finder = Finder(this)
     val aloud = ReadAloud(this)
+    val copies = Copies(this)
     val bookmarks = Bookmarks(this, library, movedBookmarks)
 
     // ---- Document facts -----------------------------------------------------------------------
@@ -1015,21 +1011,6 @@ class ReaderModel(
 
     suspend fun notesOf(page: Int): List<Note> = engine { runCatching { annotations.notes(page) }.getOrDefault(emptyList()) }.orEmpty()
 
-    /** Writes what was marked and written into a document of its own. */
-    fun exportNotes(asWord: Boolean, to: Uri) = longTask(R.string.busy_saving) {
-        val notes = notes ?: return@longTask
-        val file = files.newWorkFile("notes")
-        try {
-            withContext(Dispatchers.IO) {
-                if (asWord) notes.writeWord(file) else file.writeText(notes.text())
-                files.write(file, to)
-            }
-            say(R.string.msg_saved)
-        } finally {
-            file.delete()
-        }
-    }
-
     fun applyRedactions() = edit(after = { n: Int -> say(if (n > 0) R.string.msg_redacted else R.string.msg_no_redactions) }) {
         annotations.applyRedactions()
     }
@@ -1376,87 +1357,11 @@ class ReaderModel(
         if (bad.isNotEmpty()) say(R.string.msg_merge_failed, bad.joinToString())
     }
 
-    /** Documents that were made of this one and are in the list now. [before] and [after] are bytes, when it is about them. */
-    class Made(val files: List<File>, val before: Long = 0, val after: Long = 0)
-
-    var made by mutableStateOf<Made?>(null)
-
     /** The document as it is now in a file of its own, which others can work on. */
-    private suspend fun copyTo(file: File) {
+    internal suspend fun copyTo(file: File) {
         showWritten()
         // Saving leaves the file that was opened as it is, so that alone does not tell what the document is like now.
         if (engine { isDirty || position > 0 } == true) writeTo(file) else withContext(Engine.dispatcher) { workFile.copyTo(file, overwrite = true) }
-    }
-
-    /** Runs [work], which makes new documents and tells each. They go into the list only when all are there. */
-    private fun making(@StringRes label: Int, work: suspend (whole: File, tell: (File) -> Unit) -> Made?) = longTask(label, cancellable = true) {
-        val whole = files.newWorkFile("whole.pdf")
-        val new = ArrayList<File>()
-        var done = false
-        try {
-            copyTo(whole)
-            made = work(whole) { new += it }?.also { m ->
-                m.files.asReversed().forEach { library.update(it.toUri().toString(), it.name) }
-                done = true
-            }
-        } finally {
-            whole.delete()
-            if (!done) new.forEach(File::delete)
-        }
-    }
-
-    private val name get() = title.substringBeforeLast('.')
-
-    fun split(parts: List<IntRange>) = making(R.string.busy_splitting) { whole, tell ->
-        Made(parts.mapIndexed { i, part ->
-            progress(i.toFloat() / parts.size)
-            val file = withContext(Dispatchers.IO) { files.newOwnFile("$name (${PageParts.name(part)}).pdf") }
-            tell(file)
-            withContext(Engine.dispatcher) { DocumentSaver.take(whole, password, part.toList(), file) }
-            file
-        })
-    }
-
-    /** Writes a smaller copy. The document itself stays as it is. */
-    fun shrink(how: Shrink) = making(R.string.busy_shrinking) { whole, tell ->
-        val shrinker = withContext(Engine.dispatcher) { Shrinker(whole, password, how) }
-        try {
-            val steps = shrinker.pageCount * PAGE_PART + shrinker.pictureCount
-            for (page in 0 until shrinker.pageCount) {
-                withContext(Engine.dispatcher) { shrinker.look(page) }
-                progress(page * PAGE_PART / steps)
-            }
-            for (i in 0 until shrinker.pictureCount) {
-                withContext(Engine.dispatcher) { shrinker.shrink(i) }
-                progress((shrinker.pageCount * PAGE_PART + i) / steps)
-            }
-            val file = withContext(Dispatchers.IO) { files.newOwnFile("$name (${files.word(R.string.small)}).pdf") }
-            tell(file)
-            withContext(Engine.dispatcher) { shrinker.save(file) }
-            val before = whole.length()
-            if (file.length() < before * 0.95f) Made(listOf(file), before, file.length()) else null.also { say(R.string.msg_small_already) }
-        } finally {
-            withContext(NonCancellable + Engine.dispatcher) { shrinker.close() }
-        }
-    }
-
-    fun extractPages(which: List<Int>, to: Uri) = longTask(R.string.busy_saving) {
-        val file = files.newWorkFile("extract.pdf")
-        val whole = files.newWorkFile("whole.pdf")
-        try {
-            // Signed and protected documents cannot go on after being written, so a copy is taken apart instead.
-            if (engine { saver.keepsHistory } == true) {
-                engine { saver.extract(which, file) }
-            } else {
-                copyTo(whole)
-                withContext(Engine.dispatcher) { PdfSession.open(whole, password, fonts).use { it.saver.extract(which, file) } }
-            }
-            withContext(Dispatchers.IO) { files.write(file, to) }
-            say(R.string.msg_saved)
-        } finally {
-            file.delete()
-            whole.delete()
-        }
     }
 
     // ---- Long tasks ---------------------------------------------------------------------------
@@ -1479,22 +1384,6 @@ class ReaderModel(
             }
         }
         if (cancellable && job.isActive) busy = Busy(label, if (measured) 0f else null, job::cancel)
-    }
-
-    /** Makes a Word document out of this one and hands it to [then], which owns it from there on. */
-    fun toWord(then: (File) -> Unit) = longTask(R.string.busy_word, cancellable = true) {
-        val folder = files.newWorkFile("pictures")
-        WordExport(folder, slides = isSlides).use { export ->
-            for (page in 0 until pageCount) {
-                engine { export.add(this, page) }
-                busy = busy?.let { Busy(it.label, (page + 1f) / pageCount, it.cancel) }
-                yield()
-            }
-            if (export.letters == 0) return@longTask say(R.string.word_no_text)
-            val file = files.newWorkFile("x.docx")
-            withContext(Dispatchers.IO) { file.outputStream().use { export.write(it, title) } }
-            then(file)
-        }
     }
 
     fun recognizeText(ocr: Ocr, which: List<Int>) = longTask(R.string.busy_ocr, cancellable = true) {
@@ -1717,37 +1606,6 @@ class ReaderModel(
         }
     }
 
-    fun exportText(to: Uri) = longTask(R.string.busy_saving) {
-        val file = files.newWorkFile("text.txt")
-        try {
-            file.bufferedWriter().use { out ->
-                for (p in 0 until pageCount) {
-                    if (p > 0) out.write("\n\u000C")
-                    out.write(engine { plainText(p) }.orEmpty())
-                }
-            }
-            withContext(Dispatchers.IO) { files.write(file, to) }
-            say(R.string.msg_saved)
-        } finally {
-            file.delete()
-        }
-    }
-
-    fun exportImage(page: Int, to: Uri) = longTask(R.string.busy_saving) {
-        val size = pageSizes[page]
-        val image = engine { PageRenderer.draw(this, page, size, minOf(300f / 72f, 5000f / maxOf(size.width, size.height))) } ?: return@longTask
-        val file = files.newWorkFile("page.png")
-        try {
-            val done = withContext(Dispatchers.IO) {
-                file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.also { if (it) files.write(file, to) }
-            }
-            if (done) say(R.string.msg_saved) else say(R.string.msg_failed, title)
-        } finally {
-            image.recycle()
-            file.delete()
-        }
-    }
-
     /** One page fitted into a box of [width] x [height] px, for the presentation. */
     suspend fun slide(page: Int, width: Int, height: Int): Bitmap? {
         val size = pageSizes.getOrNull(page) ?: return null
@@ -1755,8 +1613,6 @@ class ReaderModel(
     }
 
     private companion object {
-        /** What looking at a page takes, compared with writing a picture anew. */
-        const val PAGE_PART = 0.1f
         /** Unsaved work is kept safe at most this often, in milliseconds, and by itself only up to this many bytes. */
         const val KEEP_EVERY = 45_000L
         const val KEEP_UP_TO = 30L * 1024 * 1024

@@ -350,8 +350,8 @@ private fun ExportNotes(model: ReaderModel, notes: List<Note>, ready: Boolean) {
     val file = "$name (${stringResource(R.string.panel_annotations).lowercase()})"
     val document = NotesDocument(name, notes, { resources.getString(R.string.page_n, it + 1) }, { resources.getString(it.label()) })
     // The list may be read anew when the answer comes, so what is exported waits in the model.
-    val word = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { it?.let { to -> model.exportNotes(true, to) } }
-    val text = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let { to -> model.exportNotes(false, to) } }
+    val word = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { it?.let { to -> model.copies.exportNotes(true, to) } }
+    val text = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let { to -> model.copies.exportNotes(false, to) } }
     Box {
         IconAction(Icons.Rounded.IosShare, R.string.notes_export, ready && notes.isNotEmpty()) { open = true }
         DropdownMenu(open, { open = false }) {

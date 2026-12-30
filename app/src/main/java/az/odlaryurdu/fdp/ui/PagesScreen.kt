@@ -80,7 +80,7 @@ fun PagesScreen(app: AppModel, model: ReaderModel, onClose: () -> Unit) {
         if (from != null) model.insertDocument(at, from) { wrong = false; locked = from }
     }
     val extract = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { to ->
-        if (to != null) model.extractPages(selected.sorted(), to)
+        if (to != null) model.copies.extractPages(selected.sorted(), to)
     }
     // Page numbers have changed after an edit.
     LaunchedEffect(model.pageCount) { selected = selected.filter { it < model.pageCount }.toSet() }

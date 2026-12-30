@@ -476,7 +476,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Edits a Word copy of the PDF in the reader. The PDF itself is never changed. */
     fun editAsWord() {
         val doc = reader ?: return
-        doc.toWord { file -> editWord(null, doc.title.substringBeforeLast('.') + ".docx", file, unsaved = true, fromPdf = true) }
+        doc.copies.toWord { file -> editWord(null, doc.title.substringBeforeLast('.') + ".docx", file, unsaved = true, fromPdf = true) }
     }
 
     internal fun editWord(uri: Uri?, title: String, work: File, unsaved: Boolean, protected: Boolean = false, fromPdf: Boolean = false) {

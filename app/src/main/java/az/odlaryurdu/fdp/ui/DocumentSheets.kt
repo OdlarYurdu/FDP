@@ -82,7 +82,7 @@ fun SplitSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, str
         if (many) stringResource(R.string.split_many, PageParts.MOST) else stringResource(R.string.split_n, parts.size), Modifier.padding(24.dp, 12.dp, 24.dp, 0.dp),
         if (many) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
     )
-    Button({ onDismiss(); model.split(parts) }, Modifier.fillMaxWidth().padding(24.dp, 16.dp, 24.dp, 0.dp), enabled = parts.isNotEmpty() && !many && parts != listOf(0 until model.pageCount)) {
+    Button({ onDismiss(); model.copies.split(parts) }, Modifier.fillMaxWidth().padding(24.dp, 16.dp, 24.dp, 0.dp), enabled = parts.isNotEmpty() && !many && parts != listOf(0 until model.pageCount)) {
         Text(stringResource(R.string.split))
     }
 }
@@ -91,17 +91,17 @@ fun SplitSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, str
 @Composable
 fun ShrinkSheet(model: ReaderModel, onDismiss: () -> Unit) = Sheet(onDismiss, stringResource(R.string.shrink)) {
     Text(stringResource(R.string.shrink_text), Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp), style = MaterialTheme.typography.bodyMedium)
-    ChoiceCard(Icons.Rounded.Tune, stringResource(R.string.shrink_medium), stringResource(R.string.shrink_medium_hint)) { onDismiss(); model.shrink(Shrink.MEDIUM) }
-    ChoiceCard(Icons.Rounded.HighQuality, stringResource(R.string.shrink_light), stringResource(R.string.shrink_light_hint)) { onDismiss(); model.shrink(Shrink.LIGHT) }
-    ChoiceCard(Icons.Rounded.Compress, stringResource(R.string.shrink_strong), stringResource(R.string.shrink_strong_hint)) { onDismiss(); model.shrink(Shrink.STRONG) }
+    ChoiceCard(Icons.Rounded.Tune, stringResource(R.string.shrink_medium), stringResource(R.string.shrink_medium_hint)) { onDismiss(); model.copies.shrink(Shrink.MEDIUM) }
+    ChoiceCard(Icons.Rounded.HighQuality, stringResource(R.string.shrink_light), stringResource(R.string.shrink_light_hint)) { onDismiss(); model.copies.shrink(Shrink.LIGHT) }
+    ChoiceCard(Icons.Rounded.Compress, stringResource(R.string.shrink_strong), stringResource(R.string.shrink_strong_hint)) { onDismiss(); model.copies.shrink(Shrink.STRONG) }
 }
 
 /** What has been made of a document, and what to do with it. */
 @Composable
 fun MadeDialog(app: AppModel, model: ReaderModel) {
-    val made = model.made ?: return
+    val made = model.copies.made ?: return
     val context = LocalContext.current
-    val close = { model.made = null }
+    val close = { model.copies.made = null }
     val one = made.files.singleOrNull()
     AlertDialog(
         onDismissRequest = close,

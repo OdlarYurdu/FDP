@@ -1360,9 +1360,9 @@ class UiTest {
         find(By.res("split-field")).text = "1, 2-$count"
         shot("16-split-pages")
         confirm(R.string.split)
-        until("two documents", SLOW) { model.made?.files?.size == 2 }
+        until("two documents", SLOW) { model.copies.made?.files?.size == 2 }
         shot("16-split-done")
-        val parts = onMain { model.made!!.files }
+        val parts = onMain { model.copies.made!!.files }
         val pages = runBlocking(Engine.dispatcher) { parts.map { f -> PdfSession.open(f, fonts = BundledFonts(target)).run { pageCount.also { close() } } } }
         assertEquals(listOf(1, count - 1), pages)
         assertEquals(before + 2, onMain { app.library.entries.size })
@@ -1375,11 +1375,11 @@ class UiTest {
         // The document has hardly any pictures, so there may be nothing to gain: then no file is left behind.
         until("shrunk", SLOW) { model.busy == null }
         shot("16-shrink-done")
-        val made = onMain { model.made }
+        val made = onMain { model.copies.made }
         assertEquals(before + if (made == null) 2 else 3, onMain { app.library.entries.size })
         if (made != null) assertTrue("${made.before} -> ${made.after}", made.after < made.before)
         onMain {
-            model.made = null
+            model.copies.made = null
             app.remove(app.library.entries.filter { e -> (parts + made?.files.orEmpty()).any { Uri.fromFile(it).toString() == e.uri } })
         }
         assertFalse(onMain { model.isDirty })
@@ -2361,7 +2361,7 @@ class UiTest {
         var made: File? = null
         val next = store(demoFile("teqdimat.pptx"), "Sonra.pptx", SLIDES_TYPES.getValue("pptx"))
         onMain {
-            old.toWord { made = it }
+            old.copies.toWord { made = it }
             assertNotNull(old.busy)
             app.open(next)
             assertSame(old, app.reader)
@@ -2378,7 +2378,7 @@ class UiTest {
         val picture = File(target.cacheDir, "wait.png").apply { writeBytes(Images.encode(Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888))) }
         val uri = store(picture, "Gözləyən.png", "image/png")
         onMain {
-            old.toWord { made = it }
+            old.copies.toWord { made = it }
             assertNotNull(old.busy)
             app.maker.addPictures(listOf(uri))
             assertSame(old, app.reader)

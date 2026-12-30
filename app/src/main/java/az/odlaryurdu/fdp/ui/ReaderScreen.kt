@@ -242,7 +242,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
         model.afterSaveAs = {}
         model.saveAsProtection = Encryption.Keep
     }
-    val textOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let(model::exportText) }
+    val textOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { it?.let(model.copies::exportText) }
     val wordOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
         val from = model.wordFile
         model.wordFile = null
@@ -252,7 +252,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
             from.delete()
         }
     }
-    val imageOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { it?.let { to -> model.exportImage(model.currentPage, to) } }
+    val imageOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { it?.let { to -> model.copies.exportImage(model.currentPage, to) } }
     val attachmentOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { to ->
         val a = model.attachment
         if (to != null && a != null) app.scope.launch {
@@ -373,7 +373,7 @@ private fun OpenDocument(app: AppModel, model: ReaderModel) {
                                     FileAction.SAVE_AS -> saveAs.launch(model.title.substringBeforeLast('.') + ".pdf")
                                     FileAction.SHARE -> model.send(print = false)
                                     FileAction.PRINT -> model.send(print = true)
-                                    FileAction.WORD -> model.toWord { model.wordFile = it; wordOut.launch(model.title.substringBeforeLast('.') + ".docx") }
+                                    FileAction.WORD -> model.copies.toWord { model.wordFile = it; wordOut.launch(model.title.substringBeforeLast('.') + ".docx") }
                                     FileAction.TEXT -> textOut.launch(model.title.substringBeforeLast('.') + ".txt")
                                     FileAction.IMAGE -> imageOut.launch("${model.title.substringBeforeLast('.')}-${model.currentPage + 1}.png")
                                     FileAction.PASSWORD -> overlay = Overlay.PASSWORD
