@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,7 +88,7 @@ class WordModel(
     sealed interface Phase {
         data object Loading : Phase
         data class Password(val wrong: Boolean) : Phase
-        data class Failed(val reason: String) : Phase
+        data class Failed(@param:StringRes val reason: Int, val detail: String? = null) : Phase
         data object Ready : Phase
     }
 
@@ -196,11 +197,13 @@ class WordModel(
                 written = earlier + it.optInt("changes")
                 saved?.complete(it.optString("error").ifEmpty { null })
             }
-            "error" -> if (phase != Phase.Ready) phase = Phase.Failed(value?.toString().orEmpty()) else say(R.string.msg_failed, value?.toString().orEmpty())
+            "error" -> if (phase != Phase.Ready) phase = Phase.Failed(R.string.msg_damaged, value?.toString()) else say(R.string.msg_unexpected)
+            "badImage" -> say(R.string.msg_bad_image)
+            "old" -> phase = Phase.Failed(R.string.webview_old)
             "gone" -> {
                 saved?.completeExceptionally(IOException("The Word page stopped"))
                 // A web view that crashes before the page has even appeared is too old for it; else the memory was too short.
-                if (phase == Phase.Loading) phase = Phase.Failed(context.getString(if (value == true) R.string.webview_old else R.string.too_heavy)) else resume()
+                if (phase == Phase.Loading) phase = Phase.Failed(if (value == true) R.string.webview_old else R.string.too_heavy) else resume()
             }
         }
     }
@@ -209,7 +212,7 @@ class WordModel(
     private fun resume() {
         val now = SystemClock.elapsedRealtime()
         if (phase != Phase.Ready || now - resumedAt < 60_000) {
-            phase = Phase.Failed(context.getString(R.string.word_stopped))
+            phase = Phase.Failed(R.string.word_stopped)
             return
         }
         resumedAt = now

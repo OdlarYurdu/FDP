@@ -23,13 +23,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
@@ -44,7 +42,6 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatAlignJustify
 import androidx.compose.material.icons.rounded.FormatBold
@@ -110,7 +107,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun WordScreen(app: AppModel, model: WordModel) {
     when (val phase = model.phase) {
-        is WordModel.Phase.Failed -> Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        is WordModel.Phase.Failed -> NotOpened(phase.reason, phase.detail) {
             var leaving by rememberSaveable { mutableStateOf(false) }
             val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCX_TYPE)) { to ->
                 if (to != null) model.save(to, model.afterSave)
@@ -121,9 +118,6 @@ fun WordScreen(app: AppModel, model: WordModel) {
                 saveCopy.launch(model.title.substringBeforeLast('.') + ".docx")
             }
             BackHandler { if (model.isDirty) leaving = true else app.closeEditor() }
-            Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
-            Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
-            Text(phase.reason, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
             Button(model::retry) { Text(stringResource(R.string.try_again)) }
             TextButton({ if (model.isDirty) leaving = true else app.closeEditor() }) { Text(stringResource(R.string.back)) }
             if (leaving) UnsavedDialog({ leaving = false }, onDiscard = app::closeEditor) { saveCopy(app::closeEditor) }

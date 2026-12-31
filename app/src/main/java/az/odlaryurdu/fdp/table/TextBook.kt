@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.table
 
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.text.DelimitedText
 import az.odlaryurdu.fdp.text.TextPages
 import java.io.File
@@ -14,7 +16,7 @@ class TextBook(private val file: File, name: String, val isTabbed: Boolean, priv
 
     @Throws(IOException::class)
     override fun load(tab: Int): Sheet {
-        if (file.length() > LIMIT) throw TextPages.TooLarge()
+        if (file.length() > LIMIT) throw KnownProblem(R.string.too_heavy)
         val all = DelimitedText.rows(TextPages.decode(file.readBytes()), if (isTabbed) '\t' else null)
         val columns = (all.maxOfOrNull { it.size } ?: 0).coerceAtMost(Names.MOST_COLUMNS)
         val most = (MOST_CELLS / columns.coerceAtLeast(1)).coerceAtMost(Names.MOST_ROWS)

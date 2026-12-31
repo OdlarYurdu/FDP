@@ -82,6 +82,7 @@
     <string name="crop_hint">Nöqtələri vərəqin künclərinə çəkin</string>
     <string name="cut">Kəs</string>
     <string name="damaged_title">Bu sənəd açılmır</string>
+    <string name="details">Təfərrüat</string>
     <string name="delete">Sil</string>
     <string name="delete_file">Fayl silinsin?</string>
     <string name="delete_file_text">Bu sənəd yalnız FDP-də var. O, birdəfəlik silinəcək.</string>
@@ -221,8 +222,9 @@
     <string name="movement">Səhifə keçidi</string>
     <string name="msg_already_text">Bu səhifələrdə artıq mətn var</string>
     <string name="msg_bad_image">Bu şəkil oxunmur</string>
-    <string name="msg_cannot_open">Fayl açılmadı: %1$s</string>
+    <string name="msg_bad_formula">Bu düstur əlavə edilə bilmir. Onu qeyri-adi işarələr olmadan yoxlayın.</string>
     <string name="msg_closed_for_room">“%1$s” bağlandı: ən çoxu %2$d sənəd açıq qala bilər</string>
+    <string name="msg_damaged">Fayl zədələnib və ya FDP-nin tanımadığı növdəndir.</string>
     <string name="msg_failed">Alınmadı: %1$s</string>
     <string name="msg_flattened">Qeydlər artıq səhifənin hissəsidir</string>
     <string name="msg_link_blocked">Bu keçid internet ünvanı deyil, ona görə açılmadı</string>
@@ -255,9 +257,12 @@
     <string name="msg_scan_needs_ocr">Bu səhifə şəkildir. Axtarış və kopyalama üçün “Mətni tanı” alətini işə salın.</string>
     <string name="msg_small_already">Bu sənəd onsuz da ən kiçik ölçüdədir</string>
     <string name="msg_too_large">Bu, telefonun yaddaşı üçün çox böyükdür</string>
+    <string name="msg_unexpected">Alınmadı. Yenidən cəhd edin.</string>
     <string name="msg_too_many_open">Ən çoxu %1$d sənəd açıq qala bilər. Əvvəlcə birini saxlayıb bağlayın.</string>
     <string name="msg_up_to_date">Sizdə ən son versiyadır</string>
-    <string name="msg_update_failed">Yenilənmə alınmadı: %1$s</string>
+    <string name="msg_update_failed">Yenilənmə alınmadı. Bir az sonra yenidən cəhd edin.</string>
+    <string name="msg_update_cut">Yükləmə dayandı. İnternet varmı?</string>
+    <string name="msg_update_refused">Android yeniləməni quraşdırmadı (kod %1$d). Bir az sonra yenidən cəhd edin.</string>
     <string name="msg_update_unreachable">Yeni versiyanı yoxlamaq alınmadı. İnternet varmı?</string>
     <string name="msg_word_locked">Müəllif bu sənədi dəyişikliklərdən qoruyub</string>
     <string name="n_of_m">%1$d / %2$d</string>
@@ -269,8 +274,8 @@
     <string name="next">Növbəti</string>
     <string name="ocr_pages">Səhifələr</string>
     <string name="ocr_text">Skan olunmuş səhifələrdə axtarış etməyə imkan verir. Səhifənin görünüşü dəyişmir, görünməz mətn qatı əlavə olunur. İnternetsiz işləyir.</string>
-    <string name="office_old">bu, köhnə Office formatıdır. Əvvəlcə .docx, .pptx və ya .xlsx kimi saxlayın.</string>
-    <string name="old_word_locked">bu sənəd parolla qorunur. Əvvəlcə Word-də parolu götürün.</string>
+    <string name="office_old">Bu, köhnə Office formatıdır. Əvvəlcə .docx, .pptx və ya .xlsx kimi saxlayın.</string>
+    <string name="old_word_locked">Bu sənəd parolla qorunur. Əvvəlcə Word-də parolu götürün.</string>
     <string name="ok">OK</string>
     <string name="opacity">Qeyri-şəffaflıq</string>
     <string name="open">Aç</string>
@@ -396,7 +401,7 @@
     <string name="signature_unsigned">İmzalanmayıb</string>
     <string name="slides_hint">Dəyişmək üçün mətnə toxunun</string>
     <string name="slides_no_text">Bu slaydda dəyişdirilə bilən mətn yoxdur</string>
-    <string name="slides_protected">bu təqdimat parolla qorunur. Əvvəlcə PowerPoint-də parolu götürün.</string>
+    <string name="slides_protected">Bu təqdimat parolla qorunur. Əvvəlcə PowerPoint-də parolu götürün.</string>
     <string name="slides_text_after">Növbəti mətn</string>
     <string name="slides_text_before">Əvvəlki mətn</string>
     <string name="small">kiçik</string>
@@ -501,7 +506,7 @@
     <string name="update_title">Yeni versiya var</string>
     <string name="update_save_first">Əvvəlcə açıq sənədi saxlayın</string>
     <string name="table_cut">Burada göstərilmir: %1$d sətir, %2$d sütun</string>
-    <string name="too_heavy">bu sənəd bu telefon üçün çox ağırdır.</string>
+    <string name="too_heavy">Bu sənəd bu telefon üçün çox ağırdır.</string>
     <string name="webview_old">Bu telefondakı Android System WebView bunun üçün köhnədir. Onu Play Store-da yeniləyin.</string>
     <string name="welcome_text">PDF, Word sənədi, təqdimat, elektron kitab və ya komiks açın, kağız skan edin, yaxud boş səhifədən başlayın.</string>
     <string name="welcome_title">FDP-yə xoş gəlmisiniz</string>
@@ -557,7 +562,7 @@
     <string name="chart">Diaqram</string>
     <string name="chart_hint">Dəyərləri görmək üçün diaqrama toxunun</string>
     <string name="drawing_open">Aç: %s</string>
-    <string name="table_protected">bu cədvəl parolla qorunur. Əvvəlcə Excel-də parolu götürün.</string>
+    <string name="table_protected">Bu cədvəl parolla qorunur. Əvvəlcə Excel-də parolu götürün.</string>
     <plurals name="table_rows">
         <item quantity="one">%d sətir</item>
         <item quantity="other">%d sətir</item>

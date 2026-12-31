@@ -6,9 +6,10 @@ import android.net.Uri
 import android.util.Base64
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.web.OfflinePage
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 
 /** SuperDoc, the free Word editor, with one document. */
@@ -74,7 +75,7 @@ class WordPage(
         synchronized(lock) {
             if (id != savingAs) return
             left -= bytes.size
-            if (left < 0) throw IOException("The document is too large")
+            if (left < 0) throw KnownProblem(R.string.too_heavy)
             saving?.appendBytes(bytes)
         }
     }

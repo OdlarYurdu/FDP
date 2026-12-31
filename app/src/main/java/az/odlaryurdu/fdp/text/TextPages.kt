@@ -1,7 +1,8 @@
 package az.odlaryurdu.fdp.text
 
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import java.io.File
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
@@ -17,8 +18,6 @@ object TextPages {
      * @property margin of the paper
      */
     class Sheet(val html: String, val width: Int = A4_WIDTH, val height: Int = A4_HEIGHT, val margin: Int = 72)
-
-    class TooLarge : IOException()
 
     private const val A4_WIDTH = 794
     private const val A4_HEIGHT = 1123
@@ -55,7 +54,7 @@ object TextPages {
 
     /** @param more says that so many rows and columns of a table are left out */
     fun sheet(file: File, kind: String, more: (rows: Int, columns: Int) -> String): Sheet {
-        if (file.length() > LIMIT) throw TooLarge()
+        if (file.length() > LIMIT) throw KnownProblem(R.string.too_heavy)
         val bytes = file.readBytes()
         return when (kind) {
             // Pages within the page are never loaded, and would only say so.

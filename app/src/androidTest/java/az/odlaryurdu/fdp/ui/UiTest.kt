@@ -2753,6 +2753,17 @@ class UiTest {
             until("an end of ${sent.first}", SLOW) { !app.opening && app.reader?.phase != ReaderModel.Phase.Loading }
             println("wrong file $n: ${onMain { app.reader?.title }}")
         }
+        // Nothing of this one can be shown. That is told in plain words, and what the system calls it only to who asks.
+        val noise = store(file("noise.pdf", "%PDF-1.7\nnoise".toByteArray()), "noise.pdf", "application/pdf")
+        onMain { app.open(noise) }
+        until("no document", SLOW) { !app.opening && app.reader?.phase is ReaderModel.Phase.Failed }
+        find(By.text(s(R.string.msg_damaged)))
+        val detail = onMain { (app.reader!!.phase as ReaderModel.Phase.Failed).detail!! }
+        assertFalse(device.hasObject(By.text(detail)))
+        shot("87-not-opened")
+        tap(R.string.details)
+        find(By.text(detail))
+        tap(R.string.back)
         val good = store(demoFile("formula.pdf"), "Düzgün.pdf", "application/pdf")
         onMain { app.open(good) }
         until("a good document", SLOW) { app.reader?.let { it.title.startsWith("Düzgün") && it.phase == ReaderModel.Phase.Ready } == true }

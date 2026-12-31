@@ -128,7 +128,7 @@ class DocumentMaker(private val app: AppModel, private val writer: CoroutineDisp
                             }
                             state.done++
                         }
-                        if (placed.isEmpty()) throw IOException(app.getApplication<Application>().getString(R.string.msg_bad_image))
+                        if (placed.isEmpty()) throw KnownProblem(R.string.msg_bad_image)
                         pdf.finish()
                     }
                     finish(own, placed)

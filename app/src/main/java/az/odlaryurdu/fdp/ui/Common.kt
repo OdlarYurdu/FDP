@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -45,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -111,7 +113,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.times
 import az.odlaryurdu.fdp.R
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -412,3 +413,18 @@ fun timeAgo(time: Long): String =
 /** Keeps clear of what is beside the content: a camera hole or, in landscape, the navigation buttons. */
 @Composable
 fun Modifier.sideInsetsPadding(): Modifier = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+
+/** A document that cannot be shown: [reason] in plain words, and what the system calls it only for who asks. The [buttons] lead away. */
+@Composable
+fun NotOpened(@StringRes reason: Int, detail: String?, buttons: @Composable () -> Unit) =
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(56.dp), MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.damaged_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(reason), Modifier.padding(vertical = 12.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        buttons()
+        if (!detail.isNullOrBlank()) {
+            var isOpen by rememberSaveable { mutableStateOf(false) }
+            if (isOpen) Text(detail, Modifier.padding(top = 12.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            else TextButton({ isOpen = true }) { Text(stringResource(R.string.details)) }
+        }
+    }

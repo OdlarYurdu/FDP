@@ -2,6 +2,7 @@ package az.odlaryurdu.fdp.table
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -9,7 +10,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.graphics.createBitmap
+import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.SearchOptions
+import az.odlaryurdu.fdp.reader.Message
 import az.odlaryurdu.fdp.reader.SearchState
 import az.odlaryurdu.fdp.ui.CanvasPen
 import az.odlaryurdu.fdp.ui.GridColours
@@ -33,7 +36,7 @@ import java.util.Locale
 class TableModel(val book: Book, val scope: CoroutineScope, val fonts: GridFonts, private val density: Float) : Searching {
     sealed interface Page {
         data object Loading : Page
-        class Failed(val reason: String) : Page
+        class Failed(@param:StringRes val reason: Int) : Page
         class Ready(val view: SheetView) : Page
     }
 
@@ -75,7 +78,7 @@ class TableModel(val book: Book, val scope: CoroutineScope, val fonts: GridFonts
                 throw e
             } catch (e: Throwable) {
                 if (e !is Exception && e !is OutOfMemoryError) throw e
-                pages[tab] = Page.Failed(e.message.orEmpty())
+                pages[tab] = Page.Failed(Message.of(e, R.string.msg_damaged).text)
                 null
             }
         }

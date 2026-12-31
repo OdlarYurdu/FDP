@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.table
 
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
@@ -34,7 +36,7 @@ internal class ZipParts(private val file: File) {
             override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) used(it) }
             private fun used(n: Int) {
                 left -= n
-                if (left < 0) throw IOException("The document is too large")
+                if (left < 0) throw KnownProblem(R.string.too_heavy)
             }
         }, knows)
     }

@@ -5,6 +5,7 @@ import android.print.PdfPrint
 import android.os.SystemClock
 import android.print.PrintAttributes
 import android.view.View
+import az.odlaryurdu.fdp.KnownProblem
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.office.OfficePdf
 import az.odlaryurdu.fdp.reader.Engine
@@ -76,7 +77,8 @@ object WordToPdf {
                 }
                 "password" -> sizes.completeExceptionally(WordPasswordException())
                 "error" -> sizes.completeExceptionally(IOException(value.toString()))
-                "gone" -> sizes.completeExceptionally(IOException(context.getString(R.string.too_heavy)))
+                "old" -> sizes.completeExceptionally(KnownProblem(R.string.webview_old))
+                "gone" -> sizes.completeExceptionally(KnownProblem(R.string.too_heavy))
             }
         }
         shown = page
@@ -87,14 +89,14 @@ object WordToPdf {
             // A long document takes longer, but every page and slide of it is told.
             fun goesOn() = SystemClock.elapsedRealtime().let { it - heard < TIMEOUT && it - began < LONGEST }
             while (!sizes.isCompleted && goesOn()) withTimeoutOrNull(STEP) { sizes.join() }
-            if (!sizes.isCompleted) throw IOException(context.getString(R.string.too_heavy))
+            if (!sizes.isCompleted) throw KnownProblem(R.string.too_heavy)
             val pages = sizes.await()
             if (pages.isEmpty()) throw IOException("No pages")
             // Printing keeps the page busy, and nothing would be seen of it until the end.
             if (isShown) withTimeoutOrNull(PAINTING) { painted.await() }
             print(page, pages, target)
         } catch (e: TimeoutCancellationException) {
-            throw IOException(context.getString(R.string.too_heavy), e)
+            throw KnownProblem(R.string.too_heavy, e)
         } finally {
             if (preview?.page !== page) page.close()
         }

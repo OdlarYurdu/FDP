@@ -10,6 +10,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import az.odlaryurdu.fdp.KnownProblem
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.text.TextPages
 import kotlinx.coroutines.CompletableDeferred
@@ -18,7 +19,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
-import java.io.IOException
 
 /**
  * Prints text, Markdown, tables and web pages into a PDF, so that they can be read like one. A web page may come from
@@ -32,11 +32,7 @@ object TextToPdf {
 
     suspend fun convert(context: Context, source: File, kind: String, target: File) {
         val sheet = withContext(Dispatchers.IO) {
-            try {
-                TextPages.sheet(source, kind) { rows, columns -> context.getString(R.string.table_cut, rows, columns) }
-            } catch (e: TextPages.TooLarge) {
-                throw IOException(context.getString(R.string.too_heavy), e)
-            }
+            TextPages.sheet(source, kind) { rows, columns -> context.getString(R.string.table_cut, rows, columns) }
         }
         print(context, sheet, target)
     }
@@ -62,7 +58,7 @@ object TextToPdf {
                 PdfPrint(attributes).write(page.createPrintDocumentAdapter("FDP"), target) { done.complete(it) }
                 withTimeout(TIMEOUT) { done.await() }?.let { throw it }
             } catch (e: TimeoutCancellationException) {
-                throw IOException(context.getString(R.string.too_heavy), e)
+                throw KnownProblem(R.string.too_heavy, e)
             } finally {
                 page.stopLoading()
                 page.destroy()
@@ -111,7 +107,7 @@ object TextToPdf {
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                ready.completeExceptionally(IOException(context.getString(R.string.too_heavy)))
+                ready.completeExceptionally(KnownProblem(R.string.too_heavy))
                 return true
             }
         }

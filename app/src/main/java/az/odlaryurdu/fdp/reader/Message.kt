@@ -1,6 +1,7 @@
 package az.odlaryurdu.fdp.reader
 
 import androidx.annotation.StringRes
+import az.odlaryurdu.fdp.KnownProblem
 import az.odlaryurdu.fdp.R
 import java.io.FileNotFoundException
 
@@ -10,16 +11,18 @@ class Message(@param:StringRes val text: Int, vararg val args: Any) {
     override fun hashCode() = 31 * text + args.contentHashCode()
 
     companion object {
-        /** What went wrong, in words that help. Only what nobody could foresee is told as the system calls it. */
-        fun of(e: Throwable, @StringRes other: Int = R.string.msg_failed): Message {
+        /** What went wrong, in words that help. What nobody could foresee is told as [unforeseen], and only the log has the rest. */
+        fun of(e: Throwable, @StringRes unforeseen: Int = R.string.msg_unexpected): Message {
             val causes = generateSequence(e) { it.cause }.take(8).toList()
-            return when {
-                causes.any { c -> c.message.orEmpty().let { "ENOSPC" in it || "No space left" in it || "EDQUOT" in it } } -> Message(R.string.msg_no_space)
-                causes.any { it is OutOfMemoryError } -> Message(R.string.msg_too_large)
-                causes.any { it is SecurityException || it is FileNotFoundException && "EACCES" in it.message.orEmpty() } -> Message(R.string.msg_not_allowed)
-                causes.any { it is FileNotFoundException } -> Message(R.string.msg_no_access)
-                else -> Message(other, e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
-            }
+            fun says(vararg words: String) = causes.any { c -> words.any { it in c.message.orEmpty() } }
+            return Message(when {
+                says("ENOSPC", "No space left", "EDQUOT", "not enough space") -> R.string.msg_no_space
+                causes.any { it is KnownProblem } -> causes.firstNotNullOf { it as? KnownProblem }.text
+                causes.any { it is OutOfMemoryError } -> R.string.msg_too_large
+                causes.any { it is SecurityException || it is FileNotFoundException && "EACCES" in it.message.orEmpty() } -> R.string.msg_not_allowed
+                causes.any { it is FileNotFoundException } -> R.string.msg_no_access
+                else -> unforeseen.also { e.printStackTrace() }
+            })
         }
     }
 }

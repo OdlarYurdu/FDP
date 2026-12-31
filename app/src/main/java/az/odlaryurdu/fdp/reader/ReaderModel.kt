@@ -98,7 +98,7 @@ class ReaderModel(
         /** It is looked at as a table, and not as pages. */
         data object Table : Phase
         data class Password(val wrong: Boolean) : Phase
-        data class Failed(val reason: String) : Phase
+        data class Failed(@param:StringRes val reason: Int, val detail: String? = null) : Phase
         data object Ready : Phase
     }
 
@@ -310,7 +310,7 @@ class ReaderModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                phase = Phase.Failed(e.message.orEmpty())
+                phase = Phase.Failed(Message.of(e, R.string.msg_damaged).text, e.message)
             }
         }
     }

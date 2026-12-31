@@ -446,7 +446,7 @@ window.fdp = {
       // The picture may take the place of an equation that is held with the finger.
       equations.command(() => touch.editor.commands.setImage({ src, alt: '', size: { width: Math.round(img.width * k), height: Math.round(img.height * k) } }));
     };
-    img.onerror = () => post('error', 'Unknown picture');
+    img.onerror = () => post('badImage');
     img.src = src;
   },
   /**

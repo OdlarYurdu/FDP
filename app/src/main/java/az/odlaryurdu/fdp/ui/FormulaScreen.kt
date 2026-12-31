@@ -65,7 +65,7 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, drawn: Boolean = 
     var ready by remember { mutableStateOf(false) }
     var canUndo by remember { mutableStateOf(false) }
     var canRedo by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<Int?>(null) }
     var leaving by remember { mutableStateOf(false) }
 
     var pages by remember { mutableIntStateOf(0) }
@@ -95,9 +95,10 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, drawn: Boolean = 
                     runCatching {
                         val drawing = if (drawn) Formula(o.getString("latex"), number("x"), number("bottom"), number("width"), number("height"), o.getString("ops"), o.getString("omml")) else null
                         WrittenFormula(drawing, o.getString("omml"))
-                    }.onSuccess(onDone).onFailure { problem = it.message.orEmpty() }
+                    }.onSuccess(onDone).onFailure { problem = R.string.msg_bad_formula }
                 }
-                "failed", "error" -> problem = value?.toString().orEmpty()
+                "failed" -> problem = R.string.msg_bad_formula
+                "old" -> problem = R.string.webview_old
                 // The system has ended the page, or it is too old and never came. What was written goes on in a new one.
                 "gone" -> if (ready) {
                     ready = false
@@ -134,7 +135,7 @@ fun FormulaScreen(draft: FormulaDraft<*>, onClose: () -> Unit, drawn: Boolean = 
                 }
             }
             problem?.let {
-                Text(stringResource(R.string.msg_failed, it), Modifier.fillMaxWidth().padding(16.dp, 6.dp), scheme.error, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                Text(stringResource(it), Modifier.fillMaxWidth().padding(16.dp, 6.dp), scheme.error, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             }
             Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
                 key(page) { AndroidView<WebView>({ page }, Modifier.fillMaxSize().testTag("formula-page")) }

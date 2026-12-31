@@ -45,7 +45,7 @@ class Converter(private val app: Application, private val files: DocumentFiles, 
                 is TooOldWord, is TooOldSlides -> R.string.office_old
                 else -> throw e
             }
-            throw IOException(app.getString(reason), e)
+            throw KnownProblem(reason, e)
         }
         work.delete()
         return new
@@ -55,9 +55,9 @@ class Converter(private val app: Application, private val files: DocumentFiles, 
     fun oldBook(work: File): Book = try {
         OldBook(work)
     } catch (e: OldBookLocked) {
-        throw IOException(app.getString(R.string.table_protected), e)
+        throw KnownProblem(R.string.table_protected, e)
     } catch (e: OldBookTooOld) {
-        throw IOException(app.getString(R.string.office_old), e)
+        throw KnownProblem(R.string.office_old, e)
     }
 
     /** The document as a table, or null when it is none. Blocking. */
@@ -75,7 +75,7 @@ class Converter(private val app: Application, private val files: DocumentFiles, 
         try {
             if (book is TextBook) TextToPdf.convert(app, work, if (book.isTabbed) "tsv" else "csv", pdf) else BookToPdf.convert(app, book, fonts, pdf)
         } catch (e: OutOfMemoryError) {
-            throw IOException(app.getString(R.string.too_heavy), e)
+            throw KnownProblem(R.string.too_heavy, e)
         }
         withContext(Dispatchers.IO) { files.keepLaidOut(pdf, known) }
     }

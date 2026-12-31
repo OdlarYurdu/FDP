@@ -3,6 +3,7 @@ package az.odlaryurdu.fdp.word
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,7 +48,7 @@ class SlidesModel(
 ) : OpenEditor {
     sealed interface Phase {
         data object Loading : Phase
-        data class Failed(val reason: String) : Phase
+        data class Failed(@param:StringRes val reason: Int, val detail: String? = null) : Phase
         data object Ready : Phase
     }
 
@@ -133,10 +134,11 @@ class SlidesModel(
                 }
             }
             "chosen" -> chosen = (value as? JSONObject)?.let { Chosen(it.getInt("id"), it.getString("text")) }
-            "error" -> phase = Phase.Failed(value?.toString().orEmpty())
+            "error" -> phase = Phase.Failed(R.string.msg_damaged, value?.toString())
+            "old" -> phase = Phase.Failed(R.string.webview_old)
             "gone" -> {
                 val now = SystemClock.elapsedRealtime()
-                if (phase != Phase.Ready || now - resumedAt < 60_000) phase = Phase.Failed(context.getString(if (value == true) R.string.webview_old else R.string.too_heavy))
+                if (phase != Phase.Ready || now - resumedAt < 60_000) phase = Phase.Failed(if (value == true) R.string.webview_old else R.string.too_heavy)
                 else {
                     retry()
                     if (isDirty) messages.trySend(Message(R.string.word_resumed))

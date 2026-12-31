@@ -183,7 +183,7 @@ fun TableScreen(app: AppModel, model: ReaderModel) {
                 when (val page = table.page) {
                     TableModel.Page.Loading -> Waiting()
                     is TableModel.Page.Failed -> Text(
-                        stringResource(R.string.damaged_title) + "\n" + page.reason, Modifier.align(Alignment.Center).padding(32.dp), scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                        stringResource(R.string.damaged_title) + "\n" + stringResource(page.reason), Modifier.align(Alignment.Center).padding(32.dp), scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                     )
                     is TableModel.Page.Ready -> {
                         val hits = table.hits

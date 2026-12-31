@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import az.odlaryurdu.fdp.BuildConfig
+import az.odlaryurdu.fdp.KnownProblem
 import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.reader.Message
 import kotlinx.coroutines.CancellationException
@@ -154,11 +155,10 @@ class Updates(
                 // The same answer comes when the user says no and when something like Samsung's Auto Blocker does.
                 PackageInstaller.STATUS_FAILURE_ABORTED, PackageInstaller.STATUS_FAILURE_BLOCKED -> state = State.Stopped
                 else -> {
-                    val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Status $status"
-                    val again = profiled
-                    failed(IOException(why), isTold = again == null || "DEX_METADATA" !in why)
+                    val again = profiled?.takeIf { "DEX_METADATA" in intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty() }
+                    failed(if (again != null) null else if (status == PackageInstaller.STATUS_FAILURE_STORAGE) Message(R.string.msg_no_space) else Message(R.string.msg_update_refused, status))
                     // The profile only makes the app faster. It must never be the reason for having no update.
-                    if (again != null && "DEX_METADATA" in why) {
+                    if (again != null) {
                         state = State.Offered(again)
                         install()
                     }
@@ -197,7 +197,7 @@ class Updates(
         // The question may come after all, when FDP has given up already.
         state = State.Installing
         watch()
-        runCatching { context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure(::failed)
+        runCatching { context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { failed(Message(R.string.msg_update_failed)) }
     }
 
     init {
@@ -254,7 +254,7 @@ class Updates(
             var id = -1
             try {
                 // Better to know before the download. Until its end there can be new work, so it is asked again.
-                if (!beforeInstall()) throw IOException(context.getString(R.string.update_save_first))
+                if (!beforeInstall()) throw KnownProblem(R.string.update_save_first)
                 withContext(Dispatchers.IO) {
                     // An earlier attempt may have ended at the question, and its copy of the app takes much space.
                     installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
@@ -270,7 +270,7 @@ class Updates(
                     }
                     if (profile != null) profiled = release
                 }
-                if (!beforeInstall()) throw IOException(context.getString(R.string.update_save_first))
+                if (!beforeInstall()) throw KnownProblem(R.string.update_save_first)
                 state = State.Installing
                 session = id
                 watch()
@@ -281,7 +281,8 @@ class Updates(
             } catch (e: Exception) {
                 if (id >= 0) runCatching { installer.abandonSession(id) }
                 if (e is CancellationException) throw e
-                failed(e)
+                // Android's own refusals say nothing about a file, as the usual words for them would.
+                failed(if (e is IOException) Message.of(e, R.string.msg_update_cut) else Message(R.string.msg_update_failed))
             }
         }
     }
@@ -341,11 +342,11 @@ class Updates(
         state = State.None
     }
 
-    private fun failed(e: Throwable, isTold: Boolean = true) {
+    private fun failed(told: Message?) {
         state = State.None
         if (profiled != null) isPlain = true
         profiled = null
-        if (isTold) messages.trySend(Message(R.string.msg_update_failed, e.message ?: e.javaClass.simpleName))
+        told?.let(messages::trySend)
     }
 
     private fun connect(url: String): HttpURLConnection {

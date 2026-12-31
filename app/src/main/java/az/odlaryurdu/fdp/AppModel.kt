@@ -58,7 +58,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.io.IOException
 
 enum class Screen { HOME, READER, WORD, SLIDES, SETTINGS, SCAN, PICTURES, ABOUT }
 
@@ -220,7 +219,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         val kind = opened.title.substringAfterLast('.').lowercase()
                         // It says itself what is wrong with it.
                         if (kind in OldBook.TYPES) withContext(Dispatchers.IO) { converter.oldBook(work) }
-                        throw IOException(getApplication<Application>().getString(if (kind in SLIDES_TYPES) R.string.slides_protected else if (kind in XlsxBook.TYPES) R.string.table_protected else R.string.office_old))
+                        throw KnownProblem(if (kind in SLIDES_TYPES) R.string.slides_protected else if (kind in XlsxBook.TYPES) R.string.table_protected else R.string.office_old)
                     }
                     else -> if (!later(opened)) show(opened.uri, opened.title, work, unsaved = false)
                 }
@@ -313,7 +312,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun notOpened(e: Throwable, source: Uri, made: Uri?) {
         // A document that is too large for the memory is one that cannot be opened.
         if (e !is Exception && e !is OutOfMemoryError) throw e
-        messages.trySend(Message.of(e, R.string.msg_cannot_open))
+        messages.trySend(Message.of(e, R.string.msg_damaged))
         // Access was withdrawn or the copy in the app is gone: such an entry is only in the way. Any other document
         // may be on a card or in a cloud that cannot be reached at the moment.
         val gone = if (source.scheme == "file") !source.toFile().exists() else e.cause is SecurityException

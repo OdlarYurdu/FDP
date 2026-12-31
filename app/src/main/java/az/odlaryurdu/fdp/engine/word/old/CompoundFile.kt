@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.engine.word.old
 
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -103,7 +105,7 @@ internal class CompoundFile(file: File) : Closeable {
             n = table[n]
         }
         val length = minOf(size, places.size.toLong() * sector)
-        if (length > LARGEST) throw IOException("The document is too large")
+        if (length > LARGEST) throw KnownProblem(R.string.too_heavy)
         val all = ByteArray(length.toInt())
         places.forEachIndexed { i, p -> read(p).copyInto(all, i * sector, 0, minOf(sector, all.size - i * sector)) }
         return all

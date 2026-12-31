@@ -15,7 +15,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import az.odlaryurdu.fdp.R
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
@@ -155,7 +154,7 @@ abstract class OfflinePage(
 
         override fun onPageFinished(view: WebView, url: String) {
             // The script answers before the page counts as finished, unless the web view does not understand it.
-            main.postDelayed({ if (!closed && !loaded) on("error", context.getString(R.string.webview_old)) }, 3000)
+            main.postDelayed({ if (!closed && !loaded) on("old", null) }, 3000)
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

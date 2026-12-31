@@ -83,6 +83,7 @@
     <string name="crop_hint">Drag the dots onto the corners of the paper</string>
     <string name="cut">Cut</string>
     <string name="damaged_title">This document cannot be opened</string>
+    <string name="details">Details</string>
     <string name="delete">Delete</string>
     <string name="delete_file">Delete file?</string>
     <string name="delete_file_text">This document exists only in FDP. It will be deleted for good.</string>
@@ -222,8 +223,9 @@
     <string name="movement">Turning pages</string>
     <string name="msg_already_text">These pages already have text</string>
     <string name="msg_bad_image">This image cannot be read</string>
-    <string name="msg_cannot_open">Cannot open the file: %1$s</string>
+    <string name="msg_bad_formula">This formula cannot be inserted. Try it without unusual signs.</string>
     <string name="msg_closed_for_room">“%1$s” was closed: up to %2$d documents can be open</string>
+    <string name="msg_damaged">The file is damaged, or of a kind that FDP does not know.</string>
     <string name="msg_failed">It did not work: %1$s</string>
     <string name="msg_flattened">Annotations are now part of the pages</string>
     <string name="msg_link_blocked">This link does not lead to the web, so it was not opened</string>
@@ -256,9 +258,12 @@
     <string name="msg_scan_needs_ocr">This page is a picture. Run “Recognize text” to search and copy it.</string>
     <string name="msg_small_already">This document is already as small as it can be</string>
     <string name="msg_too_large">This is too large for the memory of the phone</string>
+    <string name="msg_unexpected">It did not work. Please try again.</string>
     <string name="msg_too_many_open">Up to %1$d documents can be open. Save and close one first.</string>
     <string name="msg_up_to_date">You have the latest version</string>
-    <string name="msg_update_failed">The update failed: %1$s</string>
+    <string name="msg_update_failed">The update did not work. Please try again later.</string>
+    <string name="msg_update_cut">The download has stopped. Is there an internet connection?</string>
+    <string name="msg_update_refused">Android did not install the update (code %1$d). Please try again later.</string>
     <string name="msg_update_unreachable">Could not check for updates. Is there an internet connection?</string>
     <string name="msg_word_locked">The author has protected this document against changes</string>
     <string name="n_of_m">%1$d of %2$d</string>
@@ -270,8 +275,8 @@
     <string name="next">Next</string>
     <string name="ocr_pages">Pages</string>
     <string name="ocr_text">Makes scanned pages searchable. The pages look the same; an invisible text layer is added. Works offline.</string>
-    <string name="office_old">this is an old Office format. Save it as .docx, .pptx or .xlsx first.</string>
-    <string name="old_word_locked">this document is protected with a password. Remove the password in Word first.</string>
+    <string name="office_old">This is an old Office format. Save it as .docx, .pptx or .xlsx first.</string>
+    <string name="old_word_locked">This document is protected with a password. Remove the password in Word first.</string>
     <string name="ok">OK</string>
     <string name="opacity">Opacity</string>
     <string name="open">Open</string>
@@ -397,7 +402,7 @@
     <string name="signature_unsigned">Not signed</string>
     <string name="slides_hint">Tap a text to change it</string>
     <string name="slides_no_text">This slide has no text that can be changed</string>
-    <string name="slides_protected">this presentation is protected with a password. Remove the password in PowerPoint first.</string>
+    <string name="slides_protected">This presentation is protected with a password. Remove the password in PowerPoint first.</string>
     <string name="slides_text_after">Next text</string>
     <string name="slides_text_before">Previous text</string>
     <string name="small">small</string>
@@ -502,7 +507,7 @@
     <string name="update_title">Update available</string>
     <string name="update_save_first">Save the open document first</string>
     <string name="table_cut">Not shown here: %1$d rows, %2$d columns</string>
-    <string name="too_heavy">this document is too large for this phone.</string>
+    <string name="too_heavy">This document is too large for this phone.</string>
     <string name="webview_old">The Android System WebView on this phone is too old for this. Update it in the Play Store.</string>
     <string name="welcome_text">Open a PDF, Word document, presentation, e-book or comic, scan paper, or start with an empty page.</string>
     <string name="welcome_title">Welcome to FDP</string>
@@ -558,7 +563,7 @@
     <string name="chart">Chart</string>
     <string name="chart_hint">Touch the chart to read its values</string>
     <string name="drawing_open">Open: %s</string>
-    <string name="table_protected">this workbook is protected with a password. Remove the password in Excel first.</string>
+    <string name="table_protected">This workbook is protected with a password. Remove the password in Excel first.</string>
     <plurals name="table_rows">
         <item quantity="one">%d row</item>
         <item quantity="other">%d rows</item>

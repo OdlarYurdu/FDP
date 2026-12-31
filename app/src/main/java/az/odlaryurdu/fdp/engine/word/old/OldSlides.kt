@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.engine.word.old
 
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.word.DocxWriter.Companion.escape
 import az.odlaryurdu.fdp.engine.remembered
 import java.io.File
@@ -61,7 +63,7 @@ internal class OldSlidesWriter(private val deck: OldDeck) {
         fun put(name: String, xml: String) {
             // The same slide can be named any number of times.
             left -= xml.length
-            if (left < 0) throw IOException("The document is too large")
+            if (left < 0) throw KnownProblem(R.string.too_heavy)
             put(name, (HEAD + xml).toByteArray())
         }
 
@@ -106,7 +108,7 @@ internal class OldSlidesWriter(private val deck: OldDeck) {
         for ((n, type) in types) if (type != null) {
             val bytes = deck.pictures[n - 1]()?.bytes ?: ByteArray(0)
             room -= bytes.size
-            if (room < 0) throw IOException("The document is too large")
+            if (room < 0) throw KnownProblem(R.string.too_heavy)
             put("ppt/media/image$n.$type", bytes)
         }
         put("[Content_Types].xml", contents())

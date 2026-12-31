@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.table
 
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -246,7 +248,7 @@ internal class XmlScanner(input: InputStream, private val knows: (String) -> Boo
     fun here(): Node {
         var left = MOST_NODES
         fun node(): Node {
-            if (--left < 0) throw IOException("The document is too large")
+            if (--left < 0) throw KnownProblem(R.string.too_heavy)
             val own = name
             val k = Array(attributes) { keys[it] }
             val v = Array(attributes) { values[it] }

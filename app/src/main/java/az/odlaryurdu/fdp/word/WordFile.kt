@@ -1,5 +1,7 @@
 package az.odlaryurdu.fdp.word
 
+import az.odlaryurdu.fdp.KnownProblem
+import az.odlaryurdu.fdp.R
 import az.odlaryurdu.fdp.engine.word.DocxWriter
 import az.odlaryurdu.fdp.engine.word.WordDocument
 import java.io.File
@@ -130,7 +132,7 @@ object WordFile {
                         val n = input.read(buffer)
                         if (n < 0) break
                         left -= n
-                        if (left < 0) throw IOException("The document is too large")
+                        if (left < 0) throw KnownProblem(R.string.too_heavy)
                         out.write(buffer, 0, n)
                     }
                 }
@@ -200,7 +202,7 @@ object WordFile {
                         if (n < 0) break
                         size += n
                         total += n
-                        if (total > MAX_UNPACKED || (size > MAX_XML && (entry.name.endsWith(".xml") || entry.name.endsWith(".rels")))) throw IOException("The document is too large")
+                        if (total > MAX_UNPACKED || (size > MAX_XML && (entry.name.endsWith(".xml") || entry.name.endsWith(".rels")))) throw KnownProblem(R.string.too_heavy)
                     }
                 }
             }

@@ -9,6 +9,7 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import az.odlaryurdu.fdp.reader.Message
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.concurrent.thread
@@ -29,7 +30,7 @@ fun printPdf(context: Context, title: String, file: File, pages: Int) {
                     file.inputStream().use { input -> FileOutputStream(to.fileDescriptor).use { input.copyTo(it) } }
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: java.io.IOException) {
-                    callback.onWriteFailed(e.message)
+                    callback.onWriteFailed(Message.of(e).let { context.getString(it.text, *it.args) })
                 }
             }
         }
