@@ -3,7 +3,9 @@ A free reader and editor of PDF, Word and PowerPoint documents, and a reader of 
 **Samsung phones:** if nothing happens after you press Update, turn off Settings → Security and privacy → Auto Blocker, update, and turn it on again. Since 2.3.0 FDP tells you so itself.
 
 ## What's new
-FDP was put in order inside. It looks and works as before: the two largest parts of its code were split into smaller ones, so that later versions can be made with fewer mistakes.
+When something goes wrong, FDP now says it in plain words. A document that cannot be opened has a “Details” button for whoever wants to report it. There is also a private way to report a security problem: see [SECURITY.md](https://github.com/OdlarYurdu/FDP/blob/main/SECURITY.md).
+
+New in 2.9.1: FDP was put in order inside. It looks and works as before.
 
 New in 2.9.0: every tool has its own eraser, which also takes marks on text, and presentations go back without closing FDP.
 

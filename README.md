@@ -98,6 +98,7 @@ Hesab, reklam və izləmə yoxdur. Sənədləriniz cihazdan çıxmır: internet 
 - Skanın modellərini işlədən kitabxana (ONNX Runtime) FDP üçün açıq mənbə kodundan yığılır: içində yalnız skana lazım olan hissələr var, statistika və şəbəkə kodu yoxdur. Hər APK-da məhz bu kitabxananın olduğu yoxlanılır.
 - Səsli oxu yalnız telefonun özündə işləyən səslərdən istifadə edir.
 - Parollu sənədin şəkli son fayllar siyahısında göstərilmir; sənədlər və imza bulud ehtiyat nüsxəsinə düşmür.
+- Açıq tapmısınızsa, onu gizli bildirin: [SECURITY.md](SECURITY.md). Yayımlanan APK-nın imzasını necə yoxlamaq da oradadır.
 - Hər APK imzalanmazdan əvvəl yoxlanılır: adı, versiyası və yalnız bu icazələrin olması (`.github/inspect.sh`).
 - Yığma: GitHub Actions addımları, Gradle və bütün kitabxanalar yoxlama cəmi ilə bərkidilib (`gradle/verification-metadata.xml`). Kitabxana yenilənəndə cəmlər də boş keşlə yenilənir, yoxsa siyahı natamam qalır: `GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 :app:assembleRelease :app:lintDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest`.
 
